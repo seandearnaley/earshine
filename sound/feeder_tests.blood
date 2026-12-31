@@ -322,3 +322,26 @@ test "what follows is asked for once, and early" {
         }
     }
 }
+
+test "a long pause keeps the place" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        rig { cmds, news, line =>
+            tell(cmds, .Open { id: 1, path: data("whole.wav"), at: 0.0 })
+            assert next_news(news) == .Some(.Started { id: 1, seconds: 6.0 })
+            wait_ms(500)
+            Out.play(0)
+            wait_ms(3600)
+            let before = heard_now(line) ?? Heard { id: 0, seconds: 0.0 }
+            assert before.id == 1 && before.seconds > 0.4 && before.seconds < 0.8
+            // A seek is seen at once, though nothing plays.
+            tell(cmds, .Seek { seconds: 3.0 })
+            wait_ms(200)
+            let after = heard_now(line) ?? Heard { id: 0, seconds: 0.0 }
+            assert after.id == 1 && std.f64.abs(after.seconds - 3.0) < 0.001
+            Out.play(1)
+            wait_ms(500)
+            let later = heard_now(line) ?? Heard { id: 0, seconds: 0.0 }
+            assert later.seconds > 3.2 && later.seconds < 3.6
+        }
+    }
+}

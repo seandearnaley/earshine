@@ -29,6 +29,7 @@ fn run(o: Options) -> u8
         let feeder = fork { sound.feed(cmds, news, line, rate) ?? () }
         pass_on(mut a, cmds)
         code = window(mut a, o, cmds, news, line)
+        sound.fade_out()
         let _ = cmds.send(.Quit)
         let _ = feeder.join_ok()
     }

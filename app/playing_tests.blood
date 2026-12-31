@@ -24,7 +24,8 @@ fn play_list(names: [str]) -> Played needs { sound.Out, sound.Source, std.tasks.
     let last: u64 = 0
     scope {
         let feeder = fork { sound.feed(cmds, news, line, rate) ?? () }
-        for _ in 0..1600 {
+        let begun = sound.Out.now()
+        while sound.Out.now() - begun < 8000000000 {
             pass_on(mut a, cmds)
             std.tasks.sleep(std.time.millis(5)) ?? ()
             listen(mut a, news, line)

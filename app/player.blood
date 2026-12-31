@@ -38,7 +38,7 @@ pub fn Player.hear(mut p: Player, n: sound.News) -> Option<sound.Cmd> {
         .Failed { id, why } => {
             if id / ROUND != p.round { return .None }
             p.waiting = false
-            p.message = "${track_name(p.files[id % ROUND])} could not be played. ${why}"
+            p.message = "${ui.tokens.fit(track_name(p.files[id % ROUND]), 40, .Right)} could not be played. ${why}"
             .None
         }
         .Wants { after } => if after / ROUND == p.round { .Some(p.after(after % ROUND)) } else { .None }

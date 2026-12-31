@@ -211,3 +211,30 @@ test "without a sound device the window says so" {
     a.output = false
     assert a.note() == "There is nothing to play sound through. Waiting for a device."
 }
+
+/// Where the play button is in a window just drawn.
+fn play_at(a: App) -> ui.Rect {
+    let w = ui.Scene.open<Msg>(64, WIDTH, HEIGHT)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    w.rect_of(ui.key("root").child("controls").child("play")) ?? ui.Rect.zero()
+}
+
+test "a long message leaves the buttons where they are" {
+    let a = App.new(["/m/A very long name of a song that goes on and on, live at the big hall (remastered).mp3", "b.mp3"], 1.0)
+    let before = play_at(a)
+    on(mut a, .News { news: .Failed { id: id(a, 0), why: "This is not a sound file Earshine can read." } })
+    let after = play_at(a)
+    assert before.h > 0.0 && before.y == after.y
+    assert after.y + after.h <= HEIGHT - 16.0
+    a.output = false
+    assert play_at(a).y == before.y
+}
+
+test "a long name is cut in a message, not the reason" {
+    let a = App.new(["/m/A very long name of a song that goes on and on, live at the big hall (remastered).mp3"], 1.0)
+    on(mut a, .News { news: .Failed { id: id(a, 0), why: "The file is empty." } })
+    assert std.text.starts_with(a.message, "A very long name of a song")
+    assert std.text.ends_with(a.message, "… could not be played. The file is empty.")
+    assert a.message.len() < 90
+}

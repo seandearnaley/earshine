@@ -274,3 +274,118 @@ test "the program knows how long it has been running" {
         assert b - a >= 90000000 && b - a < 1000000000
     }
 }
+
+/// Polls for changes, as the feeder does, for `ms` milliseconds.
+fn poll(ms: u64) -> u32 needs { Out, std.tasks.Tasks } {
+    let seen: u32 = 0
+    let until = Out.now() + ms * 1000000
+    while Out.now() < until {
+        let c = Out.changed()
+        if c != 0 { seen = c }
+        wait_ms(5)
+    }
+    seen
+}
+
+/// Frames the output plays in 200 ms.
+fn alive() -> u64 needs { Out, std.tasks.Tasks } {
+    let tape: Vec<f32> = []
+    collect(mut tape)
+    tape.clear()
+    poll(200)
+    collect(mut tape)
+    tape.len() / 2
+}
+
+test "a paused output lets go of the device and carries on from there" {
+    provide { Out, std.tasks.PoolTasks } {
+        let _ = Out.open(OUT_NULL)
+        Out.push(tone(440.0, 48000))
+        let _ = start()
+        poll(200)
+        Out.play(0)
+        assert poll(1000) == 0
+        assert alive() > 0  // a short pause keeps it
+        assert poll(2500) == 0
+        assert alive() == 0
+        assert Out.rate() == 48000  // there still is a device
+        let at = Out.heard(Out.now())
+        assert at > 9000 && at < 30000
+        Out.finish()
+        Out.play(1)
+        assert poll(50) == 0
+        let rest = start()
+        assert poll(1000) == 0
+        collect(mut rest)
+        // All that was left, and the fade in at its start.
+        let last: u64 = 0
+        for i in 0..rest.len() / 2 { if rest[i * 2] != 0.0 { last = i } }
+        assert last > 47900 - at.to_u64() && last < 48100 - at.to_u64()
+        assert biggest_step(rest) < 0.04
+        assert Out.gaps() == 0
+        Out.close()
+    }
+}
+
+test "after the end the output lets go of the device" {
+    provide { Out, std.tasks.PoolTasks } {
+        let _ = Out.open(OUT_NULL)
+        Out.push(tone(440.0, 4800))
+        Out.finish()
+        let _ = start()
+        poll(3500)
+        assert alive() == 0
+        Out.push(tone(440.0, 9600))
+        poll(50)
+        assert alive() > 0
+        Out.close()
+    }
+}
+
+test "a new choice wakes a resting output, even when paused" {
+    provide { Out, std.tasks.PoolTasks } {
+        let _ = Out.open(OUT_NULL)
+        Out.push(tone(440.0, 48000))
+        let _ = start()
+        Out.play(0)
+        poll(3500)
+        assert alive() == 0
+        Out.drop()
+        poll(100)
+        // The place now is where the new sound will begin.
+        assert Out.heard(Out.now()) == 48000
+        assert Out.space() == 65536
+        Out.close()
+    }
+}
+
+test "a resting output comes back at the new device's rate" {
+    provide { Out, std.tasks.PoolTasks } {
+        let _ = Out.open(OUT_NULL)
+        Out.push(tone(440.0, 48000))
+        let _ = start()
+        Out.play(0)
+        poll(3500)
+        Out.fake_change(44100)
+        assert poll(200) == 0
+        assert alive() == 0  // a change alone does not wake it
+        Out.play(1)
+        assert poll(200) == 44100
+        Out.close()
+    }
+}
+
+test "closing fades out" {
+    provide { Out, std.tasks.PoolTasks } {
+        let _ = Out.open(OUT_NULL)
+        Out.push(tone(440.0, 48000))
+        let tape = start()
+        wait_ms(200)
+        fade_out()
+        collect(mut tape)
+        assert loudest(tape) > 0.4
+        assert loudest(tape[tape.len() - 960..tape.len()]) == 0.0
+        assert biggest_step(tape) < 0.04
+        Out.close()
+    }
+}

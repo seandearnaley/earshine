@@ -53,3 +53,9 @@ pub fn source_error() -> str needs { Source } {
     let n = Source.error(mut buf)
     std.text.from_utf8_lossy(buf[0..n])
 }
+
+/// Ends the sound without a click. Call it before `Out.close`.
+pub fn fade_out() needs { Out, std.tasks.Tasks } {
+    Out.play(0)
+    std.tasks.sleep(std.time.millis(150)) ?? ()  // the fade, and its way to the speaker
+}

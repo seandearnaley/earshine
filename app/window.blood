@@ -143,7 +143,7 @@ pub fn clock(seconds: f64) -> str {
 }
 
 pub const WIDTH: f32 = 560.0
-pub const HEIGHT: f32 = 188.0
+pub const HEIGHT: f32 = 204.0
 priv const EDGE: f32 = 24.0
 priv const VOLUME_W: f32 = 120.0
 
@@ -165,8 +165,9 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let quiet = v.style(ui.Style { color: .Some(t.subtle) })
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(EDGE) })
     v.col("root", ui.Box { h: .Fill, gap: 14.0, style: root }) { mut v =>
-        v.text("name", ui.tokens.fit(a.name(), 48, .Right), v.style(ui.Style { font: ui.Font { size_pt: 20.0 } }))
-        v.text("note", a.note(), quiet)
+        v.text_box("name", ui.tokens.fit(a.name(), 48, .Right), .Fill, .Fixed { pt: 26.0 }, v.style(ui.Style { font: ui.Font { size_pt: 20.0 } }))
+        // Always room for two lines, so that a message moves nothing.
+        v.text_box("note", a.note(), .Fill, .Fixed { pt: 34.0 }, quiet)
         let done = if a.player.seconds > 0.0 { (a.at / a.player.seconds).to_f32() } else { 0.0 }
         let seconds = a.player.seconds
         bar(mut v, "place", "Position", done, wide, t) { r => .SeekTo { seconds: r.to_f64() * seconds } }

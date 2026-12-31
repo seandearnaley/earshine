@@ -221,6 +221,11 @@ static uint32_t kind;
 static _Atomic uint32_t changed, open_rate;  // open_rate: 0 while no device is open
 static _Atomic uint64_t look_at;  // when to act on it: changes come in bursts
 
+// An open device keeps the computer awake, so after a while with nothing to play it is closed.
+#define REST_NS 3000000000u
+static uint32_t resting;
+static uint64_t busy_at;  // when the device was last needed
+
 static void halt(void) {
     if (kind == 1) null_stop();
     else sys_close();
@@ -228,7 +233,10 @@ static void halt(void) {
 
 static uint32_t begin(void) {
     uint32_t hz = kind == 1 ? atomic_load(&null_rate) : sys_open();
-    if (hz) atomic_store(&rate, hz);
+    if (hz && hz != atomic_load(&rate)) {
+        es_out_drop();  // before it can be played at the wrong speed
+        atomic_store(&rate, hz);
+    }
     gain = 0;
     flowing = starved = 0;
     if (hz && !(kind == 1 ? null_start() : sys_start())) hz = 0;
@@ -251,6 +259,8 @@ uint32_t es_out_open(uint32_t k) {
     atomic_store(&tape_rd, 0);
     atomic_store(&changed, 0);
     atomic_store(&null_rate, 48000);
+    resting = 0;
+    busy_at = now_ns();
     kind = k;
     uint32_t hz = begin();
     if (!hz) out_changed();  // es_out_changed() keeps trying
@@ -274,13 +284,39 @@ void es_out_fake_change(uint32_t hz) {
     out_changed();
 }
 
+// Something is to be played, or to be forgotten: that too shows only once the output has run.
+static int needed(void) {
+    uint64_t r = atomic_load(&rd);
+    return r < atomic_load(&drop_to) || (atomic_load(&playing) && r < atomic_load(&wr));
+}
+
 uint32_t es_out_changed(void) {
-    if (!atomic_load(&changed) || now_ns() < atomic_load(&look_at)) return 0;
-    atomic_store(&changed, 0);
-    if (kind != 1 && sys_same()) return 0;
-    halt();
-    es_out_drop();  // before the new device can play any of it at the wrong speed
-    uint32_t hz = begin();
+    uint64_t now = now_ns();
+    uint32_t hz;
+    if (resting) {
+        if (!needed()) return 0;
+        uint32_t before = atomic_load(&rate);
+        resting = 0;
+        busy_at = now;
+        atomic_store(&changed, 0);
+        hz = begin();
+        if (hz) return hz == before ? 0 : hz;
+        es_out_drop();
+    } else {
+        if (needed()) busy_at = now;
+        if (!atomic_load(&changed) || now < atomic_load(&look_at)) {
+            if (atomic_load(&open_rate) && now - busy_at > REST_NS) {
+                halt();
+                resting = 1;
+            }
+            return 0;
+        }
+        atomic_store(&changed, 0);
+        if (kind != 1 && sys_same()) return 0;
+        halt();
+        es_out_drop();
+        hz = begin();
+    }
     if (!hz) {
         atomic_store(&look_at, now_ns() + 500000000);
         atomic_store(&changed, 1);
