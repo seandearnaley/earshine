@@ -101,9 +101,11 @@ fn pass_on(mut a: App, cmds: std.sync.Channel<sound.Cmd>) needs { sound.Out } {
 /// Prints what the run cost.
 fn report(begun: u64) needs { std.sys.Stdio, sound.Out, sound.Use } {
     let took = (sound.Out.now() - begun).to_f64()
+    // From the moment the system started the program, before main.
     let first = sound.Out.first()
+    let silent = if first > 0 { sound.Use.age() - (sound.Out.now() - first) } else { 0 }
     say("gaps ${sound.Out.gaps()}")
-    say("first_sound_ms ${if first > begun { (first - begun) / 1000000 } else { 0 }}")
+    say("first_sound_ms ${silent / 1000000}")
     say("memory_mb ${std.f64.round(sound.Use.memory().to_f64() / 104857.6) / 10.0}")
     say("cpu_percent ${std.f64.round(sound.Use.cpu().to_f64() / took * 1000.0) / 10.0}")
 }

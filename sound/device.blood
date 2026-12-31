@@ -31,6 +31,8 @@ pub shareable extern service Use {
     fn memory() -> u64 = "es_use_memory"
     /// Nanoseconds on all processors together.
     fn cpu() -> u64 = "es_use_cpu"
+    /// Nanoseconds since the system started the program.
+    fn age() -> u64 = "es_use_age"
 }
 
 /// Files, decoded to stereo at their own rate.

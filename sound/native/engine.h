@@ -29,6 +29,7 @@ uint64_t es_out_first(void);  // when the first sound was heard, or 0
 // What the whole program uses.
 uint64_t es_use_memory(void);  // bytes that are ours alone
 uint64_t es_use_cpu(void);     // nanoseconds, all threads
+uint64_t es_use_age(void);     // nanoseconds since the system started the program
 
 // Files, decoded to stereo at their own rate. One thread at a time.
 uint64_t es_src_open(const uint8_t *path, size_t len, uint32_t *rate, uint64_t *frames);  // 0 on failure

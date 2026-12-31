@@ -4,6 +4,8 @@
 #include <CoreAudio/CoreAudio.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <libproc.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -148,4 +150,12 @@ uint64_t es_use_memory(void) {
     task_vm_info_data_t v;
     mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
     return task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&v, &n) == KERN_SUCCESS ? v.phys_footprint : 0;
+}
+
+uint64_t es_use_age(void) {
+    struct proc_bsdinfo p;
+    if (proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, &p, sizeof p) != sizeof p) return 0;
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    return ((uint64_t)t.tv_sec - p.pbi_start_tvsec) * 1000000000u + (uint64_t)t.tv_nsec - p.pbi_start_tvusec * 1000u;
 }

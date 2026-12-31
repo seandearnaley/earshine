@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 struct Dec {
     char *path;
@@ -274,4 +276,17 @@ uint64_t es_use_memory(void) {  // our own pages, without those shared with othe
     while (f && fgets(line, sizeof line, f)) if (sscanf(line, "Private_%*[^:]: %llu", &kb) == 1) sum += kb;
     if (f) fclose(f);
     return sum * 1024;
+}
+
+uint64_t es_use_age(void) {
+    FILE *f = fopen("/proc/self/stat", "r");
+    char line[1024];
+    unsigned long long began = 0;  // in ticks since the machine started
+    // The program's name comes second, in brackets, and may hold anything. The start time is field 22.
+    char *p = f && fgets(line, sizeof line, f) ? strrchr(line, ')') : NULL;
+    if (p) sscanf(p + 2, "%*c %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %llu", &began);
+    if (f) fclose(f);
+    struct timespec t;
+    clock_gettime(CLOCK_BOOTTIME, &t);
+    return !began ? 0 : (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec - began * (1000000000u / (uint64_t)sysconf(_SC_CLK_TCK));
 }

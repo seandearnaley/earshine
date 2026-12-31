@@ -569,3 +569,10 @@ uint64_t es_use_memory(void) {  // what Task Manager shows
     PROCESS_MEMORY_COUNTERS_EX2 m = {.cb = sizeof m};
     return K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&m, sizeof m) ? m.PrivateWorkingSetSize : 0;
 }
+
+uint64_t es_use_age(void) {
+    FILETIME made, ended, kernel, user, now;
+    if (!GetProcessTimes(GetCurrentProcess(), &made, &ended, &kernel, &user)) return 0;
+    GetSystemTimePreciseAsFileTime(&now);
+    return (((uint64_t)now.dwHighDateTime << 32 | now.dwLowDateTime) - ((uint64_t)made.dwHighDateTime << 32 | made.dwLowDateTime)) * 100;
+}

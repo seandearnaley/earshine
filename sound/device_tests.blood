@@ -264,3 +264,13 @@ test "the rate says whether there is a device" {
         assert Out.rate() == 0
     }
 }
+
+test "the program knows how long it has been running" {
+    provide { Use, std.tasks.PoolTasks } {
+        let a = Use.age()
+        assert a > 0 && a < 60000000000
+        wait_ms(100)
+        let b = Use.age()
+        assert b - a >= 90000000 && b - a < 1000000000
+    }
+}
