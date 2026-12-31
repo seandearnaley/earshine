@@ -302,6 +302,6 @@ Also: `"a track that ends moves on"` (after `Started` for track 2, `App` shows t
 
 - [ ] **Step 1:** On each machine's own screen (not Remote Desktop, not locked), record program size, memory after 60 s, CPU, and launch to first sound (middle of 5 runs).
 - [ ] **Step 2:** On Linux, watch the window for 5 minutes on the real screen. Expected: the time never stops moving. If it does, that blocks stage 2.
-- [ ] **Step 3:** The owner listens to an album they know, on speakers and on headphones, and unplugs the headphones mid-song.
-- [ ] **Step 4:** Compare with the limits in the [build plan](../build-plan.md) and ask the owner to confirm or change them.
+- [x] **Step 3:** The owner listens to an album they know, on speakers and on headphones, and unplugs the headphones mid-song.
+- [x] **Step 4:** Compare with the limits in the [build plan](../build-plan.md) and ask the owner to confirm or change them.
 - [ ] **Step 5:** Commit `docs: record stage 1 measurements`, then write the stage 2 plan.

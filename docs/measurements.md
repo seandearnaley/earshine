@@ -6,7 +6,7 @@ What Earshine costs, measured with `--report`. Every number comes from a real ru
 
 The plain window (560x204), playing four 6-second files (WAV, MP3, FLAC, M4A) in a row, volume zero, release build.
 
-| | macOS | Linux | Windows | Proposed limit |
+| | macOS | Linux | Windows | Limit |
 |---|---|---|---|---|
 | Machine | M1 Pro, macOS 27.2.1 | Intel UHD 630, Ubuntu 26.04 | i7-7700K, GTX 1060, Windows 11 | |
 | Gaps in 60 s | 0 | 0 | 0 | 0 |
@@ -31,8 +31,12 @@ The plain window (560x204), playing four 6-second files (WAV, MP3, FLAC, M4A) in
 
 - **Linux** ran on a virtual screen, because the machine's own was locked. **Windows** ran in a Remote Desktop session.
   Both still need a run at the machine.
-- Nobody has listened yet. All runs were silent.
-- Unplugging headphones was only simulated, in the tests.
+- Linux and Windows have only been run silently, and a real device change has not been tried there.
+
+### Listening, 2026-12-31
+
+The owner played an AAC album on the Mac and reported that all four checks worked: track changes, quick seeking, plugging in and
+pulling out headphones mid-song, and playing again after a long pause.
 
 ### Moving window on Linux
 

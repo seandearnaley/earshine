@@ -3,10 +3,10 @@
 How the app in [PRODUCT.md](../PRODUCT.md) gets built. PRODUCT.md says what and why; this says how and in what order.
 It rests on the [first-sound test](../spikes/first-sound/README.md), which played a song with a visual in time on macOS, Linux and Windows.
 
-**Status:** draft for the owner to approve. Written 2026-12-30 against Blood 0.0.28.
+**Status:** approved by the owner on 2026-12-30. Written against Blood 0.0.28.
 
-Everything here is a proposal except where it quotes a Decided item. Only [stage 1](plans/stage-1-sound.md) is
-planned step by step. Each later stage gets its own detailed plan when the one before it is finished, because Blood
+Everything here is a proposal except where it quotes a Decided item. [Stage 1](plans/stage-1-sound.md) is built, and
+[stage 2](plans/stage-2-player.md) is planned step by step. Each later stage gets its own detailed plan when the one before it is finished, because Blood
 releases every day or two and the details would be out of date.
 
 ## The approach
@@ -38,12 +38,13 @@ With A, each piece of C sits behind a small Blood interface. When Blood gains th
 
 | Package | Job | Language |
 |---|---|---|
+| `tags` | Names, lengths and covers from the files. | Blood |
 | `core` | Queue, playlist, edits. No access to files, sound or screen, so every rule is tested on its own. | Blood |
 | `sound` | Decoding, feeding, output, and the clock that says which sample is being heard. | Blood, with C in `sound/native/` |
 | `ears` | Turns sound into one shared set of signals for every visual. | Blood |
 | `visual` | Loads visuals, builds their controls, runs their scripts, draws them. | Blood, with C in `visual/native/` |
 | `look` | Colours, type, motion and our own controls. | Blood |
-| `desk` | What Blood's windows lack: dropped files, Linux file dialogs, media keys. | Blood, with C in `desk/native/` |
+| `desk` | What Blood's windows lack: dropped files, Linux file dialogs and title bar, media keys. | Blood, with C in `desk/native/` |
 | `app` | Windows, keyboard, wiring. | Blood |
 
 ### Rules that come from the test
@@ -80,6 +81,8 @@ tracks. Detailed in [stage-1-sound.md](plans/stage-1-sound.md).
 headphones mid-song recovers, and size, memory and start-up are measured.
 
 ### Stage 2: The player
+
+Detailed in [stage-2-player.md](plans/stage-2-player.md).
 
 1. **Pick the look first.** Three directions as pictures, chosen by the owner before any styling code.
 2. Playlist: add files and folders, drag to reorder, remove, save, reload where you left off. M3U8 files, so playlists open in other players.
@@ -128,9 +131,10 @@ Edits are kept as a list of instructions ("use this stretch, fade it"), so the o
 Installers for each system, signing, an icon, a website or README worth showing, and a final pass at each machine's own
 screen and speakers. On Linux it carries its own small FFmpeg, so it does not depend on which version the user has.
 
-## Lightweight limits (proposed)
+## Lightweight limits
 
-PRODUCT.md asks for real limits after measuring. These are based on the test, and stage 1 confirms or changes them.
+The owner confirmed two on 2026-12-31: 1 s to first sound, and 100 MB without a visual. The other two are proposals until they can
+be measured. The last column is from the first test; [measurements.md](measurements.md) has the current numbers.
 
 | | Limit | Measured in the test (macOS / Linux / Windows) |
 |---|---|---|
@@ -139,8 +143,6 @@ PRODUCT.md asks for real limits after measuring. These are based on the test, an
 | Launch to first sound | 1 s | 0.5 s / about 0.2 s / 1.0 to 1.3 s |
 | Download size | 25 MB | not packaged yet; program plus libraries was 2 to 8 MB |
 
-Windows start-up is over the limit today. It was measured over Remote Desktop, so stage 1 measures it again at the PC.
-
 ## Risks
 
 | Risk | What we do |
@@ -148,6 +150,7 @@ Windows start-up is over the limit today. It was measured over Remote Desktop, s
 | Blood changes under us almost daily | Rule 6. The C layer is ours, so sound does not depend on Blood's drafts. |
 | Blood's Linux window can freeze within a second | The workaround works on Intel and AMD graphics only, so NVIDIA is unknown. Report it to Blood (drafted for the owner's approval first), re-check at each upgrade. |
 | Pictures on Linux and Windows are copied through memory | Costs about 1 ms a frame at normal size and 2.5 ms at 2200x1440, plus a frame of delay. Acceptable until Blood can share pictures directly ([#420](https://github.com/anomalyco/blood/issues/420)). |
+| On GNOME, Blood's window has no title bar | Open it as an X11 window, which the desktop frames. Tried for 16 s on a virtual screen. Sharpness at 125% or 150% scaling and full screen are not checked. |
 | Slow graphics chips | The test's Linux machine managed only 38 frames a second at 2200x1440. Rule 4 lowers the resolution when a visual runs late. |
 | Windows and Linux have not been seen on their own screens | Stage 1 ends with a run at each machine. |
 | Linux on ARM is in the brief, but none of our machines runs it | Build it, and call it untested until someone tries it. |

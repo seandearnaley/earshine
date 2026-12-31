@@ -86,7 +86,7 @@ They are not meant to be equal parts.
 **Decided**
 - The first version runs on macOS, Linux and Windows. No platform is an afterthought.
 - One main window holds the player, playlist, visualizer and editor. The visualizer can pop out into its own window or go full screen.
-- "Lightweight" gets real limits for size, memory and startup time, set after measuring an early build.
+- "Lightweight" gets real limits, set after measuring an early build. Set on 2026-12-31: first sound within 1 second of launch, and at most 100 MB of memory while playing without a visual.
 - Free and open source.
 
 **Proposed**
@@ -128,7 +128,7 @@ They are not meant to be equal parts.
 | Question | Why it matters | Suggested default |
 |---|---|---|
 | Which open-source license? | Decides which libraries can be used and how others can reuse the code | MIT, the same as Blood |
-| What are the lightweight limits? | The numbers are to be set after measuring an early build | Decide once size, memory and startup time are measured on each platform |
+| What are the limits for memory with a visual, and for download size? | Neither can be measured yet | 150 MB and 25 MB, as in the build plan. Decide in stages 3 and 6 |
 | Do true stems (vocals, drums, bass) come later? | They likely need a machine-learning model | Revisit after the first version, as an optional download |
 
 ## Vocabulary
