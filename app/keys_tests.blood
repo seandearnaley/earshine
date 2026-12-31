@@ -193,6 +193,7 @@ test "Space presses the button Tab reached" {
     assert tab_to(mut a, mut w, "keys shuffle") && w.focus_visible()
     strike(mut a, mut w, .Space, NONE)
     assert a.player.order.shuffles() && a.playing
+    hold(mut a, 4)
     strike(mut a, mut w, .Enter, NONE)
     assert !a.player.order.shuffles() && w.focused() == at_way("keys shuffle")
     // The other keys still do what they always do.
@@ -430,11 +431,11 @@ test "a playlist never replaces another without asking" {
     let a = full(1)
     // The system's dialog has asked about the name it was given, not about the one with an ending.
     for (name, fresh) in [("/m/evening", true), ("/m/evening.m3u8", false), ("/m/evening.M3U", false)] {
-        a.asks.clear()
+        a.lists.clear()
         on(mut a, .Ask { dialog: .Save })
         a.dialog = .None
         on(mut a, .Desk { event: .Picked { paths: [name.clone()] } })
-        assert a.asks[0] is .Write { fresh: f, .. } && f == fresh
+        assert a.lists[0] is .List { fresh: f, .. } && f == fresh
     }
 }
 
@@ -496,4 +497,34 @@ test "what never played stands at its start, what played to its end" {
         assert !a.playing && a.player.ended
         same_text(if bad { "never played" } else { "played" }, clock(a.at), if bad { "0:00" } else { "3:20" })
     }
+}
+
+test "a key that is held switches no more than twice" {
+    // The system sends it again after half a second, then 30 times a second, and Blood does not say that it is the same press.
+    let a = full(3)
+    let w = shown(mut a, 880.0, 600.0)
+    strike(mut a, mut w, .Space, NONE)
+    assert !a.playing
+    hold(mut a, 10)
+    let seen: Vec<bool> = []
+    for _ in 0..30 {
+        strike(mut a, mut w, .Space, NONE)
+        seen.push(a.playing)
+        hold(mut a, 1)
+    }
+    assert seen.all(|p| p == seen[0])
+    // Let go, and pressed again: it works at once.
+    hold(mut a, 6)
+    let was = a.playing
+    strike(mut a, mut w, .Space, NONE)
+    assert a.playing != was
+    // Another key is another press, however soon.
+    let shuffled = a.player.order.shuffles()
+    letter(mut a, mut w, 's')
+    assert a.player.order.shuffles() != shuffled
+    // One press of N is one track, held or not.
+    letter(mut a, mut w, 'n')
+    let there = a.name()
+    letter(mut a, mut w, 'n')
+    assert a.name() == there
 }

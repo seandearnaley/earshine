@@ -270,3 +270,40 @@ fn long_song(path: str, song: [u8]) -> bool needs { std.sys.Fs } fails { std.sys
     std.sys.Fs.close(move fd)?
     n == head.len() + word(song, moov)
 }
+
+test "a picture frame that ends at once does no harm" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        for v in [2u8, 3, 4] {
+            for size in 0..4u64 {
+                let name = if v == 2 { "PIC" } else { "APIC" }
+                // The frame says that it has 100 bytes, and the file ends after `size` of them.
+                let cut = frame(v, name, Vec.filled(100, 0u8))
+                cut.truncate(cut.len() - 100 + size)
+                assert cover_in(dir, id3(v, 0, cut)) == .None
+                assert cover_in(dir, id3(v, 0, frame(v, name, Vec.filled(size, 0u8)))) == .None
+            }
+        }
+        std.r#test.TempDir.close(move dir)?
+    }
+}
+
+test "damage anywhere in a tag does no harm" {
+    provide { std.sys.Host } {
+        for file in ["tagged.mp3", "v24.mp3", "tagged.m4a", "tagged.flac", "tagged.wav"] {
+            let good = std.slice.to_vec(std.sys.Fs.read(data(file))?)
+            provide { std.sys.MemFs } {
+                for cut in 0..std.num.min(good.len(), 1200) { let _ = try_out(good[0..cut])? }
+                // Always the same damage, so that a failure can be found again.
+                let rng = std.rand.seeded(28)
+                for _ in 0..600 {
+                    let bad = good.clone()
+                    for _ in 0..rng.below(8) + 1 { bad[rng.below(std.num.min(bad.len(), 1200))] = rng.below(256).to_u8() }
+                    if rng.below(3) == 0 { bad.truncate(rng.below(bad.len())) }
+                    let cost = try_out(bad)?
+                    assert cost.1 < 1000000000
+                }
+            }
+        }
+    }
+}

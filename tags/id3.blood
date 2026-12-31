@@ -169,6 +169,7 @@ priv fn decode(encoding: u8, b: [u8]) -> str {
 
 /// Encoding, kind of file, what it shows, a description, then the picture.
 priv fn picture_frame(mut f: Found, body: [u8], v: u8) {
+    if body.len() == 0 { return }
     let i: u64 = 1
     if v == 2 { i = 4 } else {
         while i < body.len() && body[i] != 0 { i += 1 }

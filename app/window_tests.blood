@@ -260,7 +260,7 @@ test "nothing to play does nothing" {
 }
 
 fn files(mut a: App, round: u64, paths: [str]) { on(mut a, .Found { found: .Files { round, paths: std.slice.to_vec(paths) } }) }
-fn done(mut a: App, round: u64) { on(mut a, .Found { found: .Done { round, skipped: 0 } }) }
+fn done(mut a: App, round: u64) { on(mut a, .Found { found: .Done { round, skipped: 0, shut: 0 } }) }
 
 test "dropped files go to the end, and nothing starts by itself" {
     let a = App.new(Session {}, 1)
@@ -445,4 +445,73 @@ test "files dropped together are put in order" {
         .Find { round: 1, paths: ["/m/2.mp3", "/m/10.mp3", "/m/a", "/m/B"] }, .Find { round: 2, paths: ["/m/2.mp3", "/m/10.mp3"] }
         .Find { round: 3, paths: ["/m/10.mp3", "/m/2.mp3"] }
     ]
+}
+
+test "several tracks that fail in a row are one message" {
+    let a = playing(["/m/1.mp3", "/m/2.mp3", "/m/3.mp3", "/m/4.mp3"])
+    let said: Vec<str> = []
+    let id = now(a)
+    for _ in 0..3 {
+        on(mut a, .News { news: .Failed { id, why: "The file is empty." } })
+        if said.is_empty() || said[said.len() - 1] != a.message { said.push(a.message.clone()) }
+        id = wants(mut a, id)
+    }
+    started(mut a, id, 9.0)
+    said.push(a.message.clone())
+    assert said == ["1 could not be played. The file is empty.", "3 tracks could not be played."]
+}
+
+test "undo gives the list its room back" {
+    let a = full(40)
+    on(mut a, .Size { w: 880.0, h: 600.0 })
+    let room = a.list.height
+    for some in [true, false] {
+        on(mut a, .Add { paths: ["/m"], play: false })
+        if some { files(mut a, a.rounds, ["/m/x.mp3"]) }
+        hold(mut a, FINDING_TICKS)
+        assert a.list.height < room
+        on(mut a, .Undo)
+        assert a.list.height == room && a.player.list.len() == 40
+    }
+}
+
+test "a folder that cannot be opened is not called empty" {
+    if std.os.target() == .Windows { return }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        put(dir.path(), ["open/1.mp3", "shut/2.mp3"]) ?? ()
+        let _ = shell_line("chmod 000 '${dir.path()}/shut'")
+        for (path, message) in [("shut", "That folder could not be opened."), ("", "1 folder could not be opened. Its music is not in the list.")] {
+            let a = App.new(Session {}, 1)
+            on(mut a, .Add { paths: ["${dir.path()}/${path}"], play: false })
+            find_all(mut a)
+            same_text(path, a.message, message)
+        }
+        let _ = shell_line("chmod 700 '${dir.path()}/shut'")
+        std.r#test.TempDir.close(move dir)?
+    }
+}
+
+/// Lets the real finder do what the window asked for.
+fn find_all(mut a: App) needs { std.sys.Fs, std.tasks.Tasks } {
+    let asks: std.sync.Channel<Ask> = std.sync.Channel.new(64)
+    let finds: std.sync.Channel<Found> = std.sync.Channel.new(64)
+    a.asks = send(asks, std.mem.take(mut a.asks))
+    scope {
+        let task = fork { scan(asks, finds) }
+        while a.lookups.len() > 0 { if finds.recv_timeout(1000000000) is .Ok(f) { on(mut a, .Found { found: move f }) } else { a.lookups.clear() } }
+        asks.close()
+        finds.close()
+        let _ = task.join_ok()
+    }
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move finds)
+}
+
+fn shell_line(line: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, line)
+    let _ = std.sys.Process.run(cmd) catch { _ => return false }
+    true
 }

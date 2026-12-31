@@ -217,6 +217,7 @@ fn metal<Msg>(mut v: ui.View<Msg>, k: Knob) {
 /// What a row of the list shows.
 pub struct Row {
     pub number: str
+    pub number_w: f32
     pub title: str
     pub artist: str
     pub length: str
@@ -234,7 +235,7 @@ pub fn row<Msg>(mut v: ui.View<Msg>, ix: u64, r: Row, w: f32) {
     let main = if r.playing { glow() } else if r.wrong { wrong() } else { ink() }
     let side = if r.playing { glow() } else if r.wrong { wrong() } else { quiet() }
     let title_w = std.f32.round(w * TITLE_PART)
-    let artist_w = w - LIST_EDGE * 2.0 - NUMBER_W - 14.0 - title_w - LENGTH_W
+    let artist_w = w - LIST_EDGE * 2.0 - r.number_w - 14.0 - title_w - LENGTH_W
     let strong = font(STRONG, 15.5)
     let plain = font(PLAIN, 15.5)
     if r.length == "" { artist_w += LENGTH_W }
@@ -249,13 +250,13 @@ pub fn row<Msg>(mut v: ui.View<Msg>, ix: u64, r: Row, w: f32) {
         v.describe_label(r.told)
         v.describe(if r.selected { ui.SELECTED } else { 0 }, "")
         if r.playing {
-            v.col("number", ui.Box { w: .Fixed { pt: NUMBER_W }, h: .Fixed { pt: h }, pad: ui.Insets { left: 8.0, top: 7.0 } }) { mut v =>
+            v.col("number", ui.Box { w: .Fixed { pt: r.number_w }, h: .Fixed { pt: h }, pad: ui.Insets { left: r.number_w - 16.0, top: 7.0 } }) { mut v =>
                 v.decorative()
                 icon(mut v, "it", .Play, 14.0, glow(), ui.StyleId.none())
             }
         } else {
             let right = v.style(ui.Style { font: font(PLAIN, 14.5), color: .Some(side), text_align: .Some(.Right) })
-            v.text_box("number", r.number, .Fixed { pt: NUMBER_W }, .Fixed { pt: h }, right)
+            v.text_box("number", r.number, .Fixed { pt: r.number_w }, .Fixed { pt: h }, right)
             v.decorative()
         }
         v.spacer("gap", .Fixed { pt: 14.0 }, .Fixed { pt: h })

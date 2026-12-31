@@ -14,6 +14,8 @@ pub struct Player {
     /// What the feeder was given: the track that is heard, or will be first, then what follows it.
     priv given: Vec<Start> = []
     priv stops: bool = false  // it knows that nothing follows the last of them
+    /// Nothing is played, and the track cannot be: it waits for the person, and does not go through the list.
+    pub held: bool = false
     priv quiet: bool = false  // it came to an end while something new was on its way to it
     priv count: u64 = 0       // starts so far
     priv last: core.Track = core.Track { id: 0, path: "" }  // the playing track, for when the list forgets it
@@ -21,6 +23,7 @@ pub struct Player {
 
 /// Every start has a number of its own: a track can follow itself, and news about an older choice can be told apart.
 struct Start {
+    /// 0 for a missing track that was passed over: the feeder never heard of it.
     number: u64
     track: u64
     failed: bool = false
@@ -46,6 +49,7 @@ pub fn Player.open(mut p: Player, at: f64) -> Option<sound.Cmd> {
     p.given = [Start { number: p.count, track: t.id }]
     p.stops = false
     p.quiet = false
+    p.held = false
     p.waiting = true
     p.ended = false
     p.seconds = t.info.seconds
@@ -60,6 +64,7 @@ pub fn Player.idle(p: Player) -> bool { p.given.is_empty() }
 pub fn Player.drop(mut p: Player) {
     p.given = []
     p.quiet = false
+    p.held = false
     p.waiting = false
     p.ended = false
     p.seconds = 0.0
@@ -75,12 +80,28 @@ pub fn Player.id_track(p: Player) -> u64 { if p.given.is_empty() { 0 } else { p.
 /// What the feeder calls the playing track.
 pub fn Player.id_now(p: Player) -> u64 { if p.given.is_empty() { 0 } else { p.given[0].number } }
 
+/// The track the feeder has cannot be played, and nothing was heard since.
+pub fn Player.stuck(p: Player) -> bool { !p.given.is_empty() && p.given[0].failed }
+
+/// It goes from one track that cannot be played to the next.
+pub fn Player.tries(p: Player) -> bool { !p.held && !p.stops && p.given.any(|s| s.failed) }
+
+/// What is known of the track with this number.
+pub fn Player.state_of(p: Player, number: u64) -> Option<core.State> {
+    if p.find(number) is .Some(k) { .Some(p.list.get(p.given[k].track).state) } else { .None }
+}
+
 /// Takes the feeder's news and gives what to answer.
 pub fn Player.hear(mut p: Player, n: sound.News) -> Option<sound.Cmd> {
     match n {
         .Started { id, seconds } => {
             let .Some(k) = p.find(id) else { return .None }
-            for i in 0..k { let _ = step(mut p.order, p.given[i]) }
+            let bad: u64 = 0
+            for i in 0..k {
+                let _ = step(mut p.order, p.given[i])
+                if p.given[i].failed { bad += 1 }
+            }
+            p.sum_up(bad)
             p.given.drop_front(k)
             let track = p.given[0].track
             if p.order.current() != .Some(track) { let _ = p.order.play(track) }
@@ -99,11 +120,12 @@ pub fn Player.hear(mut p: Player, n: sound.News) -> Option<sound.Cmd> {
             p.given[k].failed = true
             p.waiting = false
             let t = p.list.get(p.given[k].track)
-            p.message = "${ui.tokens.fit(title_of(t), 40, .Right)} could not be played. ${why}"
+            // One message is enough for all in a row.
+            if p.fails() == 1 { p.message = "${ui.tokens.fit(title_of(t), 40, .Right)} could not be played. ${why}" }
             p.list.set(t.id, t.info.clone(), if why == sound.GONE { .Missing } else { .Broken }, why)
             .None
         }
-        .Wants { after } => if !p.given.is_empty() && p.given[p.given.len() - 1].number == after { p.answer() } else { .None }
+        .Wants { after } => if p.newest() == after { p.answer() } else { .None }
         .Ended => {
             if p.waiting || p.given.is_empty() { return .None }
             if p.stops { p.end() } else { p.quiet = true }
@@ -120,7 +142,7 @@ pub fn Player.replan(mut p: Player) -> Option<sound.Cmd> {
         let next = step(mut o, p.given[i])
         let last = i + 1 == p.given.len()
         if last && !p.stops { return .None }  // it has not asked yet
-        let same = if last { next == .None || p.all_failed() } else { next == .Some(p.given[i + 1].track) }
+        let same = if last { next == .None || p.all_failed(p.fails()) } else { next == .Some(p.given[i + 1].track) }
         if same { continue }
         p.given.truncate(i + 1)
         p.stops = false
@@ -140,6 +162,7 @@ pub fn Player.skip(mut p: Player) -> bool {
 priv fn Player.end(mut p: Player) {
     p.quiet = false
     p.ended = true
+    p.sum_up(p.fails())
     // A track that is no longer in the list is not played again.
     if p.order.current() is .Some(id) { if p.list.index_of(id) == .None { let _ = p.order.back() } }
 }
@@ -157,13 +180,21 @@ priv fn Player.answer(mut p: Player) -> Option<sound.Cmd> {
     let o = p.order.clone()
     let next: Option<u64> = .None
     for s in p.given { next = step(mut o, s) }
-    let after = p.given[p.given.len() - 1].number
-    if next is .Some(id) {
-        if !p.all_failed() {
+    let after = p.newest()
+    let fails = p.fails()
+    while next is .Some(id) {
+        if p.all_failed(fails) { break }
+        let t = p.list.get(id)
+        if fails == 0 || t.state != .Missing {
             p.count += 1
             p.given.push(Start { number: p.count, track: id })
-            return .Some(.Then { after, id: p.count, path: p.list.get(id).path })
+            return .Some(.Then { after, id: p.count, path: t.path })
         }
+        // After one that cannot be played, those known to be missing are passed over: asking for each takes a while.
+        let over = Start { number: 0, track: id, failed: true }
+        next = step(mut o, over)
+        p.given.push(move over)
+        fails += 1
     }
     p.stops = true
     if p.quiet { p.end() }  // the feeder says this only once
@@ -171,11 +202,26 @@ priv fn Player.answer(mut p: Player) -> Option<sound.Cmd> {
 }
 
 /// As many starts in a row failed as there are tracks. Without this, a list of broken files would go round forever.
-priv fn Player.all_failed(p: Player) -> bool {
+priv fn Player.all_failed(p: Player, fails: u64) -> bool { fails > 0 && fails >= p.list.len() }
+
+/// How many of the last starts failed, in a row.
+priv fn Player.fails(p: Player) -> u64 {
     let n: u64 = 0
     while n < p.given.len() && p.given[p.given.len() - 1 - n].failed { n += 1 }
-    n > 0 && n >= p.list.len()
+    n
 }
+
+/// The last number the feeder was given, or 0.
+pub fn Player.newest(p: Player) -> u64 {
+    for i in 0..p.given.len() {
+        let n = p.given[p.given.len() - 1 - i].number
+        if n > 0 { return n }
+    }
+    0
+}
+
+/// A single track has told what is wrong with it.
+priv fn Player.sum_up(mut p: Player, bad: u64) { if bad > 1 { p.message = "${bad} tracks could not be played." } }
 
 /// What to call a track.
 pub fn title_of(t: core.Track) -> str { if t.info.title != "" { t.info.title.clone() } else { track_name(t.path) } }

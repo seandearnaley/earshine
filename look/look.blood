@@ -88,6 +88,7 @@ pub const BAR_H: f32 = 20.0
 pub const WORD_KEY_H: f32 = 30.0
 pub const ROW: f64 = 28.0
 pub const LIST_EDGE: f32 = 14.0
-pub const NUMBER_W: f32 = 24.0
+/// The room for a row's number, for the longest one in a list of `count`.
+pub fn number_w(count: u64) -> f32 { std.num.max<f32>(24.0, "${count}".len().to_f32() * 8.0) }
 pub const TITLE_PART: f32 = 0.42
 pub const LENGTH_W: f32 = 60.0

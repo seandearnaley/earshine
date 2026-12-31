@@ -20,16 +20,12 @@ fn perform(mut a: App, l: Lines, seconds: u64, mut tape: Vec<f32>, step: |mut Ap
     scope {
         let feeder = fork { sound.feed(l.cmds, l.news, line, rate) ?? () }
         let begun = sound.Out.now()
-        let ticks: u64 = 0
+        let ticked = begun
         while sound.Out.now() - begun < seconds * 1000000000 {
             if !step(mut a) { break }
             pass_on(mut a, l)
             std.tasks.sleep(std.time.millis(5)) ?? ()
-            if (sound.Out.now() - begun) * TICKS_PER_SECOND / 1000000000 > ticks {
-                ticks += 1
-                listen(mut a, l, line)
-                on(mut a, .Tick)
-            }
+            turn(mut a, l, line, mut ticked)
             loop {
                 let n = sound.Out.tape(mut buf)
                 if n == 0 { break }
@@ -257,7 +253,7 @@ test "a hanging disk does not keep the program alive" {
         let kept = l.saves.try_recv()
         assert !all && took >= FINISH_NS && took < FINISH_NS + 300000000
         assert kept is .Ok(_)
-        if kept is .Ok(s) { assert s == some_app().session() }
+        if kept is .Ok(s) { assert s == Keep.Session { it: some_app().session() } }
         l.release()
         let m = Lines.new()
         for p in [Part.Finder, .Keeper, .Music] { let _ = m.over.try_send(p) }
@@ -267,3 +263,108 @@ test "a hanging disk does not keep the program alive" {
 }
 
 fn some_app() -> App { App.new(some_session(), 1) }
+
+/// Tracks on a drive that is not there. The session still calls them good.
+fn away(n: u64) -> Session {
+    let s = Session {}
+    for i in 0..n { s.tracks.push(core.Track { id: 0, path: "/no such drive/${i}.mp3", state: .Ready, info: core.Info { title: "Song ${i}", seconds: 200.0 } }) }
+    s
+}
+
+test "a drive that is away does not mean a long silence" {
+    provide { std.sys.Host, sound.Out, sound.Source, std.tasks.PoolTasks } {
+        let s = away(2000)
+        s.tracks.push(core.Track { id: 0, path: data(["mono.wav"])[0].clone() })
+        let a = App.new(move s, 1)
+        on(mut a, .Play { id: 1 })
+        let l = Lines.new()
+        let tape: Vec<f32> = []
+        scope {
+            let finder = fork { scan(l.asks, l.finds) }
+            let _ = perform(mut a, l, 6, mut tape, |mut a: App| -> bool { a.player.order.current() != .Some(2001) })
+            l.asks.close()
+            l.finds.close()
+            let _ = finder.join_ok()
+        }
+        l.release()
+        assert a.player.order.current() == .Some(2001) && a.playing
+        assert a.message == "2000 tracks could not be played."
+    }
+}
+
+test "after nothing could be played, seeking does not make Play dead" {
+    provide { std.sys.Host, sound.Out, sound.Source, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let path = "${dir.path()}/song.wav"
+        let a = App.new(Session { tracks: [core.Track { id: 0, path: path.clone(), state: .Ready, info: core.Info { seconds: 200.0 } }] }, 1)
+        on(mut a, .Play { id: 1 })
+        assert play_app(mut a).ended
+        on(mut a, .Skip { by: SKIP })
+        assert !a.playing && a.player.ended
+        std.sys.Fs.write(path, tone(700.0, 6.0)) ?? ()
+        on(mut a, .Toggle)
+        let p = play_app(mut a)
+        std.r#test.TempDir.close(move dir)?
+        assert p.ended && p.frames > 47000 && p.frames < 49000  // from the place that was chosen
+    }
+}
+
+test "starting without the drive keeps the track and the place" {
+    provide { std.sys.Host, sound.Out, sound.Source, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let path = "${dir.path()}/long.wav"
+        let s = away(3)
+        s.tracks[1].path = path.clone()
+        s.playing = .Some(1)
+        s.at = 0.5
+        let a = App.new(move s, 1)
+        a.resume()
+        let l = Lines.new()
+        let tape: Vec<f32> = []
+        let _ = perform(mut a, l, 1, mut tape, |mut _: App| -> bool { true })
+        l.release()
+        assert a.session().at == 0.5 && a.session().playing == .Some(1) && a.name() == "Song 1" && !a.playing
+        assert a.message == "Song 1 could not be played. ${sound.GONE}"
+        // The drive is back. It goes on where it was.
+        std.sys.Fs.write(path, tone(700.0, 1.0)) ?? ()
+        on(mut a, .Toggle)
+        let p = play_app(mut a)
+        std.r#test.TempDir.close(move dir)?
+        assert p.frames > 23000 && p.frames < 25000
+    }
+}
+
+test "a playlist saved just before closing is written" {
+    provide { std.sys.Host, sound.Out, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let a = full(300)
+        on(mut a, .Ask { dialog: .Save })
+        a.dialog = .None
+        on(mut a, .Desk { event: .Picked { paths: ["${dir.path()}/evening"] } })
+        let folder = "${dir.path()}/session"
+        let l = Lines.new()
+        let _ = l.over.try_send(.Music)
+        pass_on(mut a, l)
+        l.asks.close()  // the finder is still busy when the window closes
+        let all = false
+        scope {
+            let finder = fork {
+                scan(l.asks, l.finds)
+                let _ = l.over.try_send(.Finder)
+            }
+            let keeper = fork {
+                keep(l.saves, l.finds, folder)
+                let _ = l.over.try_send(.Keeper)
+            }
+            all = finish(a, l)
+            let _ = finder.join_ok()
+            let _ = keeper.join_ok()
+        }
+        l.release()
+        let text = text_of("${dir.path()}/evening.m3u8")
+        let kept = Session.load(folder)
+        std.r#test.TempDir.close(move dir)?
+        assert all && kept.tracks.len() == 300
+        assert text.starts_with("#EXTM3U") && text.ends_with("299.mp3\n")
+    }
+}

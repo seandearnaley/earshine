@@ -1,4 +1,5 @@
 // Linux: MPRIS. The desktop finds the player on the session bus, shows its music and passes the media keys on.
+#define _GNU_SOURCE  // pthread_timedjoin_np
 #include "desk.h"
 #include <dbus/dbus.h>
 #include <poll.h>
@@ -22,6 +23,7 @@ static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
 static Now now;            // behind the gate
 static int over;           // behind the gate
 static uint64_t version;   // behind the gate
+static uintptr_t serving;  // behind the gate: the number of the thread that may go on
 static int bell = -1;      // wakes the thread
 static int runs_already;   // the window's thread only
 static pthread_t thread;
@@ -265,15 +267,15 @@ static DBusConnection *join(void) {
     return c;
 }
 
-static void *serve(void *unused) {
+static void *serve(void *number) {
     DBusConnection *c = join();
-    if (!c) return unused;
+    if (!c) return NULL;
     uint64_t told = 0;
     for (;;) {
         DBusMessage *m;
         int alive = dbus_connection_read_write(c, 0);
         pthread_mutex_lock(&gate);
-        int stop = over;
+        int stop = over || serving != (uintptr_t)number;
         if (!stop) {
             // Told before the calls are answered, so that nobody hears an old state after a new one.
             if (told != version) tell(c, &now);
@@ -294,7 +296,7 @@ static void *serve(void *unused) {
     }
     dbus_connection_close(c);
     dbus_connection_unref(c);
-    return unused;
+    return NULL;
 }
 
 static void ring(void) {
@@ -327,8 +329,11 @@ void desk_show(const Music *m) {
     if (!runs_already && m) {
         dbus_threads_init_default();
         if (bell < 0) bell = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+        pthread_mutex_lock(&gate);
         over = 0;
-        runs_already = bell >= 0 && !pthread_create(&thread, NULL, serve, NULL);
+        uintptr_t number = ++serving;
+        pthread_mutex_unlock(&gate);
+        runs_already = bell >= 0 && !pthread_create(&thread, NULL, serve, (void *)number);
     }
     if (runs_already) ring();
 }
@@ -340,7 +345,12 @@ void desk_end(void) {
     now.some = now.runs = 0;
     pthread_mutex_unlock(&gate);
     ring();
-    pthread_join(thread, NULL);
+    // A bus that does not answer can hold the thread for 25 seconds. The window does not wait for that.
+    struct timespec end;
+    clock_gettime(CLOCK_REALTIME, &end);
+    end.tv_nsec += 300000000;
+    if (end.tv_nsec >= 1000000000) end.tv_sec++, end.tv_nsec -= 1000000000;
+    if (pthread_timedjoin_np(thread, NULL, &end)) pthread_detach(thread);
     runs_already = 0;
 }
 

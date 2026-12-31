@@ -397,7 +397,7 @@ test "the list is saved where the person says" {
     on(mut a, .Ask { dialog: .Files })
     assert a.dialog == .None
     on(mut a, .Desk { event: .Picked { paths: ["/m/evening"] } })
-    assert a.asks == [.Write { path: "/m/evening.m3u8", fresh: true, text: "#EXTM3U\n#EXTINF:200,Band - Song 0\n0.mp3\n#EXTINF:200,Band - Song 1\n1.mp3\n" }]
+    assert a.lists == [.List { path: "/m/evening.m3u8", fresh: true, text: "#EXTM3U\n#EXTINF:200,Band - Song 0\n0.mp3\n#EXTINF:200,Band - Song 1\n1.mp3\n" }]
     on(mut a, .Found { found: .Written { name: "evening.m3u8" } })
     assert a.message == "Saved as evening.m3u8."
     // The next dialog adds files again. A closed one leaves everything as it is.
@@ -500,4 +500,20 @@ test "the list goes along with the music, but not under your hand" {
     assert a.player.order.current() != before && a.list.top == 3000.0
     on(mut a, .Next)
     assert a.list.top < 1000.0
+}
+
+test "the number of the last row can be read" {
+    for n in [9u64, 999, 1000, 10000] {
+        for (w, h) in SIZES {
+            let a = full(n)
+            let s = shown(mut a, w, h)
+            strike(mut a, mut s, .End, NONE)
+            let r = s.rect_of(row_id(n - 1).child("number")) ?? ui.Rect.zero()
+            // The widest digit of this face takes 7.35 points at this size.
+            assert r.w >= "${n}".len().to_f32() * 7.35
+            let all = s.rect_of(row_id(n - 1)) ?? ui.Rect.zero()
+            let end = s.rect_of(row_id(n - 1).child("length")) ?? ui.Rect.zero()
+            assert end.w > 0.0 && end.x + end.w <= all.x + all.w
+        }
+    }
 }

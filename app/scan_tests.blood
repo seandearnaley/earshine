@@ -25,7 +25,7 @@ fn haul(given: [str], root: str) -> Haul needs { std.sys.Fs, std.tasks.Tasks } {
     scope {
         let task = fork { scan(asks, finds) }
         loop {
-            let next = finds.recv() ?? .Done { round: 0, skipped: 99 }
+            let next = finds.recv() ?? .Done { round: 0, skipped: 99, shut: 0 }
             match next {
                 .Files { round, paths } => {
                     if round != 7 || paths.len() == 0 || paths.len() > 100 { h.skipped += 1000 }
@@ -34,8 +34,8 @@ fn haul(given: [str], root: str) -> Haul needs { std.sys.Fs, std.tasks.Tasks } {
                         if p != native(p) { h.mixed += 1 }
                     }
                 }
-                .Done { skipped, .. } => {
-                    h.skipped += skipped
+                .Done { skipped, shut, .. } => {
+                    h.skipped += skipped + shut
                     break
                 }
                 _ => { h.skipped += 1000 }
@@ -129,7 +129,7 @@ test "finding can be stopped" {
         let late: u64 = 0
         scope {
             let task = fork { scan(asks, finds) }
-            let _ = finds.recv() ?? .Done { round: 0, skipped: 0 }
+            let _ = finds.recv() ?? .Done { round: 0, skipped: 0, shut: 0 }
             let _ = asks.try_send(.Stop)
             std.tasks.sleep(std.time.millis(100)) ?? ()
             while finds.try_recv() is .Ok(m) { if m is .Files { paths, .. } { files += paths.len() } }
@@ -137,7 +137,7 @@ test "finding can be stopped" {
             while finds.try_recv() is .Ok(_) { late += 1 }
             // It still answers after that.
             let _ = asks.try_send(.Read { id: 5, path: "/music/1/1.mp3" })
-            let about = finds.recv() ?? .Done { round: 0, skipped: 0 }
+            let about = finds.recv() ?? .Done { round: 0, skipped: 0, shut: 0 }
             if !(about is .About { id: 5, .. }) { late += 100 }
             asks.close()
             let _ = task.join_ok()
@@ -159,7 +159,7 @@ test "reading a track tells its names, or that it is gone" {
         let got: Vec<Found> = []
         scope {
             let task = fork { scan(asks, finds) }
-            for _ in 0..4 { got.push(finds.recv() ?? .Done { round: 0, skipped: 0 }) }
+            for _ in 0..4 { got.push(finds.recv() ?? .Done { round: 0, skipped: 0, shut: 0 }) }
             asks.close()
             let _ = task.join_ok()
         }
@@ -207,12 +207,12 @@ test "a playlist file is not replaced when its ending was added here" {
         let dir = std.r#test.TempDir.new()?
         let path = "${dir.path()}/evening.m3u8"
         write_text(path, "old")
-        let no = answer_to(.Write { path: path.clone(), text: "new", fresh: true })
+        let no = write_list(path, "new", true)
         assert no is .Unsaved { why } && why == "evening.m3u8 is already there. Save again under that whole name to replace it."
         assert text_of(path) == "old"
-        assert answer_to(.Write { path: path.clone(), text: "new", fresh: false }) is .Written { .. }
+        assert write_list(path, "new", false) is .Written { .. }
         assert text_of(path) == "new"
-        assert answer_to(.Write { path: "${dir.path()}/night.m3u8", text: "x", fresh: true }) is .Written { name } && name == "night.m3u8"
+        assert write_list("${dir.path()}/night.m3u8", "x", true) is .Written { name } && name == "night.m3u8"
         std.r#test.TempDir.close(move dir)?
     }
 }

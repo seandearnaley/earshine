@@ -129,7 +129,15 @@ pub fn Order.sync(mut o: Order, ids: [u64]) {
     }
     o.ids = std.slice.to_vec(ids)
     o.at = o.ids.len()
-    if place is .Some(id) { o.at = o.ids.index_of(id) ?? 0 }
+    if place is .Some(id) { o.at = o.ids.index_of(id) ?? 0 } else if o.gone {
+        // Nothing came after it. Then the first of what is new does.
+        for i in 0..ids.len() {
+            if !known.contains(ids[i]) {
+                o.at = i
+                break
+            }
+        }
+    }
 
     if o.shuffle {
         let trail: Vec<u64> = []
@@ -416,4 +424,24 @@ test "moving tracks while shuffling does not change what follows" {
     let then = o.follows()
     o.sync([5, 4, 3, 2, 1])
     assert o.follows() == then
+}
+
+test "music added after the playing track was the last one to go comes next" {
+    let lists: Vec<Vec<u64>> = [[], [1, 2]]
+    for left in lists {
+        for repeat in [Repeat.Off, .All] {
+            let o = Order.new(7)
+            o.sync([1, 2, 3])
+            assert o.play(3)
+            o.set_repeat(repeat)
+            o.sync(left)
+            let ids: Vec<u64> = std.slice.to_vec(left)
+            ids.append_copy([4, 5])
+            o.sync(ids)
+            assert o.current() == .Some(3) && o.follows() == .Some(4)
+            ids.push(6)
+            o.sync(ids)  // more of the same folder
+            assert o.advance() == .Some(4) && o.advance() == .Some(5) && o.advance() == .Some(6)
+        }
+    }
 }

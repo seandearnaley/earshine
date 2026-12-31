@@ -122,16 +122,37 @@ pub fn session_folder(os: std.os.Os, home: str, state: str, data: str) -> str {
     }
 }
 
-/// Saves what comes in until `saves` is closed, on a task of its own: a safe write can take a tenth of a second.
-pub fn keep(saves: std.sync.Channel<Session>, finds: std.sync.Channel<Found>, folder: str) needs { std.sys.Fs } {
+/// What is to be written.
+@derive(Eq, Show)
+pub enum Keep {
+    Session { it: Session }
+    /// A playlist file. `fresh`: only when there is none of that name.
+    List { path: str, text: str, fresh: bool }
+}
+
+/// Saves what comes in until `saves` is closed, on a task of its own: a safe write can take a tenth of a second. What came
+/// in before that is still written.
+pub fn keep(saves: std.sync.Channel<Keep>, finds: std.sync.Channel<Found>, folder: str) needs { std.sys.Fs } {
     let told = false
     loop {
-        let s = saves.recv() catch { _ => return }
-        s.save(folder) catch { _ => {
-            if !told { let _ = finds.try_send(.Unsaved { why: "Your list could not be saved in ${folder}." }) }
-            told = true
-            continue
-        } }
-        told = false
+        let k = saves.recv() catch { _ => return }
+        match k {
+            .List { path, text, fresh } => { let _ = finds.send(write_list(path, text, fresh)) }
+            .Session { it } => {
+                let bad = false
+                it.save(folder) catch { _ => { bad = true } }
+                if bad && !told { let _ = finds.send(.Unsaved { why: "Your list could not be saved in ${folder}." }) }
+                told = bad
+            }
+        }
     }
+}
+
+fn write_list(path: str, text: str, fresh: bool) -> Found needs { std.sys.Fs } {
+    let name = std.path.file_name_in(std.path.host_flavor(), path) ?? path.clone()
+    if fresh && (std.sys.Fs.exists(path) ?? false) {
+        return .Unsaved { why: "${name} is already there. Save again under that whole name to replace it." }
+    }
+    std.sys.Fs.write_durable(path, std.bytes.of_str(text), .Stable) catch { _ => return .Unsaved { why: "${name} could not be saved there. Try another folder." } }
+    .Written { name }
 }

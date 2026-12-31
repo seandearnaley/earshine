@@ -7,8 +7,6 @@ pub enum Ask {
     Find { round: u64, paths: Vec<str> }
     Read { id: u64, path: str }
     Cover { id: u64, path: str }
-    /// Saves a playlist file. `fresh`: only when there is none of that name.
-    Write { path: str, text: str, fresh: bool }
     /// Forget everything that is still to be found.
     Stop
 }
@@ -17,7 +15,8 @@ pub enum Found {
     /// Up to 100 at a time.
     Files { round: u64, paths: Vec<str> }
     /// `skipped` were not music, or have a name or a folder that cannot be read.
-    Done { round: u64, skipped: u64 }
+    /// `shut` folders could not be opened.
+    Done { round: u64, skipped: u64, shut: u64 }
     About { id: u64, info: core.Info, state: core.State, why: str }
     /// A square picture of at most COVER by COVER, four bytes a dot. Empty when there is none.
     Cover { id: u64, rgba: Vec<u8>, side: u64 }
@@ -70,6 +69,7 @@ struct Search {
     left: Vec<Item> = []         // the next one last
     ready: Vec<str> = []
     skipped: u64 = 0
+    shut: u64 = 0
     seen: Set<str> = Set.new()   // folders, so that links in a circle come to an end
 }
 
@@ -105,9 +105,9 @@ fn Search.step(mut s: Search, finds: std.sync.Channel<Found>) -> bool needs { st
     }
     if !s.hand_over(finds) { return false }
     let round = s.round ?? 0
-    let skipped = s.skipped
+    let (skipped, shut) = (s.skipped, s.shut)
     s = Search { reads: std.mem.take(mut s.reads), wanted: std.mem.take(mut s.wanted) }
-    finds.send(.Done { round, skipped }) is .Ok(_)
+    finds.send(.Done { round, skipped, shut }) is .Ok(_)
 }
 
 fn Search.push(mut s: Search, paths: [str], kind: Kind, depth: u64) {
@@ -143,7 +143,7 @@ fn Search.named(mut s: Search, path: str) needs { std.sys.Fs } {
 fn Search.folder(mut s: Search, path: str, depth: u64) needs { std.sys.Fs } {
     if depth > DEEPEST || !s.seen.insert(place_of(path)) { return }
     let all = std.sys.Fs.list_lossless(path) catch { _ => {
-        s.skipped += 1
+        s.shut += 1
         return
     } }
     s.skipped += all.invalid.len()
@@ -199,15 +199,7 @@ fn answer_to(a: Ask) -> Found needs { std.sys.Fs } {
             let (rgba, side) = square((tags.cover(path) ?? .None) ?? [])
             .Cover { id, rgba, side }
         }
-        .Write { path, text, fresh } => {
-            let name = std.path.file_name_in(std.path.host_flavor(), path) ?? path.clone()
-            if fresh && (std.sys.Fs.exists(path) ?? false) {
-                return .Unsaved { why: "${name} is already there. Save again under that whole name to replace it." }
-            }
-            std.sys.Fs.write_durable(path, std.bytes.of_str(text), .Stable) catch { _ => return .Unsaved { why: "${name} could not be saved there. Try another folder." } }
-            .Written { name }
-        }
-        _ => .Done { round: 0, skipped: 0 }
+        _ => .Done { round: 0, skipped: 0, shut: 0 }
     }
 }
 

@@ -93,7 +93,7 @@ Wide from 700 pt of width and 480 of height, narrow below. The window opens at 8
 
 - On the glass, wide: cover, then title, artist and album, and the level display below them. Narrow: cover, title and artist.
 - Without the bottom row, its three actions stay on the keyboard, and in the list while it is empty.
-- A row: number (right-aligned at 38), title (42% of the width), artist, length. The list's own edge is 14.
+- A row: number (right-aligned at 38, further right from 1,000 tracks on), title (42% of the width), artist, length. The list's own edge is 14.
 - The scrollbar lies in the list's right edge: 6 wide, 4 from the edge, `slot` coloured, at least 28 long.
   It is there when the list is longer than its place.
 - Later, stage 3's visual fills the glass, and stage 5's editor takes the place of the list. The keys stay where they are.
@@ -119,7 +119,8 @@ Wide from 700 pt of width and 480 of height, narrow below. The window opens at 8
   list is that much shorter meanwhile: no row is covered, none moves. In an empty list the words in the middle change instead.
 - **A track that cannot be played:** the row in `wrong`, with "File not found" or "Cannot be played" in place of the artist. Selected, it
   gives the whole reason, which gets the room it needs: the length goes, and then the title gets shorter.
-- **Nothing in the list can be played:** the glass says so, and what to do, for as long as it is true. The position stays at the start.
+- **A drive that is not connected:** the track and its place stay. Several tracks that fail in a row make one message, not one each.
+- **Nothing in the list can be played:** the glass says so, and what to do, for as long as it is true. The position stays where it was.
 
 ## Keys
 

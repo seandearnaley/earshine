@@ -106,3 +106,20 @@ test "media: another program sees the title and presses Next" {
         let _ = shell("kill ${bus[1].trim()}")
     }
 }
+
+test "media: a bus that does not answer does not hold up the closing" {
+    if std.os.target() != .Linux { return }
+    provide { Desk, std.sys.Host, std.tasks.PoolTasks } {
+        // It takes the connection and then says nothing.
+        let mute = shell("d=$$(mktemp -d); python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(20)' $$d/bus >/dev/null 2>&1 & echo $$! $$d; sleep 0.5").split(" ")
+        assert mute.len() == 2
+        Desk.fake_bus(std.bytes.of_str("unix:path=${mute[1]}/bus"))
+        playing(SONG, true, 0.0)
+        std.tasks.sleep(std.time.millis(200)) ?? ()
+        let begun = std.sys.Clock.now()
+        close()
+        let took = std.sys.Clock.now() - begun
+        let _ = shell("kill ${mute[0]}; rm ${mute[1]}/bus; rmdir ${mute[1]}")
+        assert took < 1000000000
+    }
+}

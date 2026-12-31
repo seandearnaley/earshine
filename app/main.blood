@@ -18,7 +18,7 @@ struct Lines {
     news: std.sync.Channel<sound.News>
     asks: std.sync.Channel<Ask>
     finds: std.sync.Channel<Found>
-    saves: std.sync.Channel<Session>
+    saves: std.sync.Channel<Keep>
     /// Each task's name as it ends.
     over: std.sync.Channel<Part>
 }
@@ -113,11 +113,13 @@ fn finish(a: App, l: Lines) -> bool needs { sound.Out } {
     l.finds.close()
     let told = false
     let saved = false
+    let lists = a.lists.clone()
     let left: Vec<Part> = [.Music, .Finder, .Keeper]
     loop {
         if !told { told = l.cmds.try_send(.Quit) is .Ok(_) }
-        if !saved {
-            saved = l.saves.try_send(a.session()) is .Ok(_)
+        lists = send(l.saves, move lists)
+        if !saved && lists.is_empty() {
+            saved = l.saves.try_send(.Session { it: a.session() }) is .Ok(_)
             if saved { l.saves.close() }
         }
         if l.over.recv_timeout(10000000) is .Ok(p) { left.retain(|x| x != p) }
@@ -186,11 +188,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             on(mut a, .Desk { event: move e })
         }
         let now = sound.Out.now()
-        if now - ticked >= 1000000000 / TICKS_PER_SECOND {
-            ticked = now
-            listen(mut a, l, line)
-            on(mut a, .Tick)
-        }
+        turn(mut a, l, line, mut ticked)
         if telling.due(a, now.to_f64() / 1.0e9) {
             if telling.some { desk.playing(telling.info, telling.playing, telling.at) } else { desk.nothing() }
         }
@@ -226,7 +224,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         pass_on(mut a, l)
         // Nothing is drawn while nothing shown has changed. What is dragged scrolls as smoothly as the screen can.
         if a.stale() { r.invalidate(.Main) }
-        r.set_idle_wait_ms(if o.scroll { 1 } else if a.list.landing != .None { 8 } else if lively { 16 } else { 1000 / TICKS_PER_SECOND })
+        r.set_idle_wait_ms(if o.scroll || a.player.tries() { 1 } else if a.list.landing != .None { 8 } else if lively { 16 } else { 1000 / TICKS_PER_SECOND })
         if o.seconds > 0.0 && (now - begun).to_f64() / 1.0e9 >= o.seconds {
             if o.scroll { say(evenly(frames)) }
             if o.picture != "" {
@@ -282,7 +280,19 @@ fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     })
 }
 
-/// Takes in what happened since the last tick.
+/// Listens and ticks when it is time for it. While it goes through tracks that cannot be played it listens all the time:
+/// each of them takes a question and an answer, and it should not take long.
+fn turn(mut a: App, l: Lines, line: std.sync.Mutex<sound.Timeline>, mut ticked: u64) needs { sound.Out } {
+    let now = sound.Out.now()
+    let tick = now - ticked >= 1000000000 / TICKS_PER_SECOND
+    if tick || a.player.tries() { listen(mut a, l, line) }
+    if tick {
+        ticked = now
+        on(mut a, .Tick)
+    } else if a.player.tries() { a.read_on() }
+}
+
+/// Takes in what happened since the last time.
 fn listen(mut a: App, l: Lines, line: std.sync.Mutex<sound.Timeline>) needs { sound.Out } {
     a.output = sound.Out.rate() > 0
     while l.news.try_recv() is .Ok(n) { on(mut a, .News { news: move n }) }
@@ -303,7 +313,9 @@ priv const FINDS: u64 = 256
 fn pass_on(mut a: App, l: Lines) needs { sound.Out } {
     a.out = send(l.cmds, std.mem.take(mut a.out))
     a.asks = send(l.asks, std.mem.take(mut a.asks))
-    if a.due { if l.saves.try_send(a.session()) is .Ok(_) { a.saved() } }
+    a.lists = send(l.saves, std.mem.take(mut a.lists))
+    // With a long list a session is a lot to copy, so not while the last one still waits.
+    if a.due && a.lists.is_empty() && l.saves.len() == 0 { if l.saves.try_send(.Session { it: a.session() }) is .Ok(_) { a.saved() } }
     sound.Out.volume(a.volume)
     sound.Out.play(if a.playing { 1 } else { 0 })
 }
