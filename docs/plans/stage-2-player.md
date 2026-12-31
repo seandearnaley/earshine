@@ -73,10 +73,10 @@ docs/look.md             the chosen look, as values
 
 **Produces:** `docs/look.md`: colours, type sizes, spacing, icon set, control shapes, motion times, and the layout, each as a value task 7 can copy.
 
-- [ ] **Step 1:** Make three directions that differ in idea, not only in colour. Each is one picture of the whole window at 880x600 with a real-looking list of 20 tracks, the playing one marked, plus the same window at its smallest size, 560x360. Each shows where stage 3's visual and stage 5's editor will go.
-- [ ] **Step 2:** Check each against PRODUCT.md: fun and professional, familiar to someone who loved Winamp but no copy, not Blood-themed. Body text has at least 4.5:1 contrast.
-- [ ] **Step 3:** The owner picks one, or names what to combine.
-- [ ] **Step 4:** Write `docs/look.md`. At most two font files, with licences that allow shipping them. Commit `docs: choose the look`.
+- [x] **Step 1:** Make three directions that differ in idea, not only in colour. Each is one picture of the whole window at 880x600 with a real-looking list of 20 tracks, the playing one marked, plus the same window at its smallest size, 560x360. Each shows where stage 3's visual and stage 5's editor will go.
+- [x] **Step 2:** Check each against PRODUCT.md: fun and professional, familiar to someone who loved Winamp but no copy, not Blood-themed. Body text has at least 4.5:1 contrast.
+- [x] **Step 3:** The owner picks one, or names what to combine.
+- [x] **Step 4:** Write `docs/look.md`. At most two font files, with licences that allow shipping them. (It became three files of two families: the chosen picture has bold titles. The owner agreed.) Commit `docs: choose the look`.
 
 ### Task 2: The list and the play order
 

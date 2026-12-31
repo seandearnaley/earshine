@@ -1,0 +1,127 @@
+# The look: Hi-fi
+
+Chosen by the owner on 2026-12-31 from three directions. The picture is [look/1-hi-fi.png](look/1-hi-fi.png).
+
+A real device from the shop window: a brushed metal body, raised keys that go down when pressed, and one dark glass display that
+does all the glowing. The glass is the thing to remember. Everything around it stays quiet.
+
+- **Colour means something.** Amber on dark glass is what plays now, on the display and in the list. Orange is a lamp or the
+  position. Red is only for tracks that cannot be played.
+- **Nothing moves by itself** except the time, the position and the level display.
+- Not a copy of Winamp: no skins, no beveled grey boxes, no green-on-black digits.
+
+`look/look.blood` holds these values as constants. When one changes, change both.
+
+## Colours
+
+| Name | Value | Used for |
+|---|---|---|
+| `body` | `#d8dde1` to `#b9c1c7`, top to bottom | the window |
+| `ink` | `#1b2429` | text and icons on the body, on keys and in the list |
+| `quiet` | `#48555c` | numbers, artists and lengths in the list |
+| `wrong` | `#a3271c` | a track that is missing or broken |
+| `glass` | `#0f3331` to `#08201f`, top to bottom | the display |
+| `glow` | `#ffc861` | the title and the time on the glass, and the playing row's text |
+| `glow_soft` | `#e3b25b` | the second line on the glass |
+| `level` | `#3fd0a9`, its tops `glow`, unlit `#17403d` | the level display |
+| `key` | `#f4f6f7` to `#cfd5d9` | a key |
+| `key_hover` | `#ffffff` to `#dbe0e4` | under the pointer |
+| `key_down` | `#c3cacf` to `#dde2e5` | pressed |
+| `key_side` | `#8d979e` | the 3 pt side of a key, and the edge of a knob |
+| `lamp` | `#ff9d1c` on, `#a9b2b8` off | shuffle and repeat |
+| `slot` | `#7d888f` | the groove of a bar |
+| `position` | `#e08a1e` | the played part, and the line on its knob |
+| `list` | `#eceff1` | the list |
+| `selected` | `#c9d3d9` | selected rows |
+| `playing` | `#0d2b2a`, selected `#1d4a47` | the playing row |
+| `focus` | `#0b5f66` | the ring around what the keyboard has reached |
+
+Contrast, computed: ink on the body 8.7 or more, on the list 13.7. Quiet on the list 6.7, on a selected row 5.1. Wrong 6.3 and 4.8.
+Glow on the glass 8.9, soft 7.0. Glow on the playing row 9.8, selected 6.4. The focus ring 4.1 or more. All text is above 4.5.
+
+A lamp's two states also differ for someone who cannot tell the colours apart: on is a glow around it, and the icon says "1" when only
+one track repeats.
+
+## Type
+
+| Face | File | Used for |
+|---|---|---|
+| Doto Black | `look/fonts/Doto-Black.ttf` | the title and the time on the glass. Nowhere else |
+| Barlow Semi Condensed Medium | `look/fonts/BarlowSemiCondensed-Medium.ttf` | everything else |
+| Barlow Semi Condensed SemiBold | `look/fonts/BarlowSemiCondensed-SemiBold.ttf` | titles in the list, and words on keys |
+
+Both families are under the SIL Open Font License 1.1, which allows shipping them. The licences are beside the files. The plan said two
+files at most. The bold titles of the chosen picture need a third, and the owner agreed.
+
+Letters the faces lack, such as Japanese, come from the system. A file that is missing does no harm: the system's face takes its place.
+
+| Text | Wide | Narrow |
+|---|---|---|
+| title and time on the glass | 38, line 44 | 27, line 34 |
+| second line on the glass | 18, line 24 | 15, line 20 |
+| list: title, artist, length | 15.5 | 15.5 |
+| list: number | 14.5 | 14.5 |
+| keys with words, count and length | 15 | |
+
+What is too long ends in "…". Nothing else moves for it.
+
+## Layout
+
+Wide from 700 pt of width and 480 of height, narrow below. The window opens at 880x600 and is at least 560x360.
+
+| | Wide | Narrow |
+|---|---|---|
+| edge of the window | 24 | 14 |
+| glass, height | 176 | 104 |
+| cover | 136 | 76 |
+| cover from the left of the glass, and to the text | 20 | 20 |
+| glass to position bar | 20 | 14 |
+| position bar to keys | 36 | 28 |
+| keys, height | 42 | 34 |
+| keys: previous, stop, next, shuffle, repeat | 52 | 44 |
+| key: play | 92 | 77 |
+| between keys | 4 | 4 |
+| before shuffle | 16 | 6 |
+| volume bar | 150 | 96 |
+| keys to list | 18 | 14 |
+| list to the bottom | 52 | 12 |
+| keys with words, height | 30 | not shown |
+| rows | 28 | 28 |
+
+- On the glass, wide: cover, then title, artist and album, and the level display below them. Narrow: cover, title and artist.
+- Without the bottom row, its three actions stay on the keyboard, and in the list while it is empty.
+- A row: number (right-aligned at 38), title (42% of the width), artist, length. The list's own edge is 14.
+- The scrollbar lies in the list's right edge: 6 wide, 4 from the edge, `slot` coloured, at least 28 long.
+  It is there when the list is longer than its place.
+- Later, stage 3's visual fills the glass, and stage 5's editor takes the place of the list. The keys stay where they are.
+
+## Shapes
+
+- **Glass:** radius 8, a shadow inside its upper edge, a light line under it, and one slanted sheen across it, white at 3.5%.
+- **Key:** radius 5, a light line at its upper edge, a side of 3, a soft shadow. Pressed, it sinks by 2 and its side is 1.
+- **Knob:** radius 3, metal from left to right (`#e6eaec`, `#fbfcfc`, `#c3cacf`). Position 22x20, volume 16x26.
+- **Groove:** 6 high, radius 3, a shadow inside its upper edge.
+- **List:** radius 6, a shadow inside its upper edge.
+- **Focus ring:** 2 wide around the key, the bar or the list. Only after a key was used, never after a click.
+- **Landing line** while dragging: 2 high, `position` coloured, with a dot of 6 at its left end.
+
+## Icons
+
+Ours, drawn on a grid of 24 with lines of 2: previous, play, pause, stop, next, shuffle, repeat, repeat one, volume, volume off.
+They are in `look/icons.blood`. The same shapes on every system.
+
+## Motion
+
+| What | How long |
+|---|---|
+| a key going down or up, a selection, a row's hover | at once |
+| a new cover | fades in 160 ms |
+| level display, falling | from full to nothing in 600 ms. It rises at once |
+| everything else | no motion |
+
+With "reduce motion" on, the cover appears at once.
+
+## Words
+
+Plain and short, and each says what to do next. No exclamation marks, no "Oops". Buttons say what they do: "Add files", "Add folder",
+"Save playlist".
