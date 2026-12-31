@@ -112,6 +112,9 @@ pub struct App {
     priv big: bool = false            // it is full, and that size is not for the next time
     priv keep_w: f64 = 0.0
     priv keep_h: f64 = 0.0
+    priv stood_w: f64 = 0.0           // the last one that stayed for a second
+    priv stood_h: f64 = 0.0
+    priv stood_left: u64 = 0          // until then, in ticks
     /// There is something to save now. `saved` answers it.
     pub due: bool = false
     /// The session on disk must stay as it is.
@@ -190,7 +193,7 @@ pub fn App.new(move s: Session, seed: u64) -> App {
     }
     let a = App {
         player: Player.new(core.Playlist.of(s.tracks), seed), volume: s.volume, at: s.at
-        width: s.width, height: s.height, locked: s.locked, read_only: s.locked && s.note != "", keep_w: s.width, keep_h: s.height
+        width: s.width, height: s.height, locked: s.locked, read_only: s.locked && s.note != "", keep_w: s.width, keep_h: s.height, stood_w: s.width, stood_h: s.height
         eyes: Eyes { on: s.visuals, spot: if s.own { .Own } else { .Glass }, id: s.visual.clone(), calmed: s.calm, w: s.own_w, h: s.own_h, at: s.own_at }
     }
     if s.note != "" { a.say(s.note) }
@@ -502,6 +505,13 @@ pub fn update(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>) {
     if a.over { c.quit() }
 }
 
+/// This size is remembered for the next start.
+fn App.keep(mut a: App, w: f64, h: f64) {
+    a.keep_w = w
+    a.keep_h = h
+    a.stood_left = TICKS_PER_SECOND
+}
+
 pub fn on(mut a: App, m: Msg) {
     let was = a.player.order.current()
     let asked = m is .Next || m is .Previous
@@ -533,6 +543,10 @@ fn take(mut a: App, m: Msg) {
                     a.message = ""
                     a.changes += 1
                 }
+            }
+            if a.stood_left > 0 {
+                a.stood_left -= 1
+                if a.stood_left == 0 && !a.big { a.stood_w = a.keep_w; a.stood_h = a.keep_h }
             }
             if a.going_left > 0 { a.going_left -= 1 }
             if a.key_left > 0 { a.key_left -= 1 }
@@ -724,15 +738,17 @@ fn take(mut a: App, m: Msg) {
             if w == a.width && h == a.height { return }
             a.width = w
             a.height = h
-            if !a.big {
-                a.keep_w = w
-                a.keep_h = h
-            }
+            if !a.big { a.keep(w, h) }
             a.changes += 1
             a.changed()
             a.fit()
         }
-        .Big { on } => a.big = on
+        .Big { on } => {
+            if a.big == on { return }
+            a.big = on
+            // On the way in the big size can come before this, and on the way out the small one.
+            if on { a.keep_w = a.stood_w; a.keep_h = a.stood_h } else { a.keep(a.width, a.height) }
+        }
         .Chip { news } => {
             if news is .Ready { name } { if a.eyes.turned { a.aloud = name.clone() } }
             a.eyes.hear(news)

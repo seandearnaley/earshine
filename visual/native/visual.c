@@ -42,7 +42,7 @@ static void nap(void) { nanosleep(&(struct timespec){0, 1000000}, NULL); }
 #define FRAME_ROOM 256
 #define SOUND_ROOM 256
 #define PARAMS_ROOM 4096
-#define GUARD_ROOM 64
+#define GUARD_ROOM 640
 #define DEEP WGPUTextureFormat_RGBA16Float
 #define FLAT WGPUTextureFormat_RGBA8Unorm
 // The finish writes screen colours, as they are. The Mac's window takes plain bytes for light, unless the texture says this.
@@ -95,6 +95,7 @@ static WGPUTextureView deep_view[2];
 static WGPUBindGroup look_group[2], guard_group[2], finish_group[2]; // [i]: drawing into deep[i], and reading it
 static WGPUTextureView carry; // the picture before the size changed
 static int deep_at;
+static int fresh; // another visual: it must not find what the one before it kept
 static uint32_t deep_w, deep_h;
 static Shot *shots[3];
 static uint64_t serial;
@@ -371,7 +372,7 @@ uint32_t es_vis_loaded(void) {
         load_joined = 1;
         free(load_text);
         load_text = NULL;
-        if (is == DONE) { drop_pipes(&use); use = made; made = (Pipes){0}; }
+        if (is == DONE) { drop_pipes(&use); use = made; made = (Pipes){0}; fresh = 1; }
     }
     return (uint32_t)is;
 }
@@ -596,6 +597,19 @@ static void pass(WGPUCommandEncoder ce, WGPUTextureView into, WGPURenderPipeline
     wgpuRenderPassEncoderEnd(rp);
     wgpuRenderPassEncoderRelease(rp);
 }
+static void wipe(WGPUCommandEncoder ce, WGPUTextureView it) {
+    WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+    ca.view = it;
+    ca.loadOp = WGPULoadOp_Clear;
+    ca.storeOp = WGPUStoreOp_Store;
+    ca.clearValue = (WGPUColor){0, 0, 0, 0};
+    WGPURenderPassDescriptor d = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+    d.colorAttachmentCount = 1;
+    d.colorAttachments = &ca;
+    WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(ce, &d);
+    wgpuRenderPassEncoderEnd(rp);
+    wgpuRenderPassEncoderRelease(rp);
+}
 static void guard(WGPUCommandEncoder ce, WGPUComputePipeline p, WGPUBindGroup g) {
     WGPUComputePassEncoder cp = wgpuCommandEncoderBeginComputePass(ce, NULL);
     wgpuComputePassEncoderSetPipeline(cp, p);
@@ -624,12 +638,15 @@ uint32_t es_vis_draw(uint32_t w, uint32_t h, const uint8_t *frame, size_t frame_
     values(u_params, params, params_n, PARAMS_ROOM);
 
     int into = 1 - deep_at;
+    if (fresh) drop_view(&carry);
     WGPUBindGroup first = carry ? look_reading(carry) : NULL;
     WGPUPassTimestampWrites begin = WGPU_PASS_TIMESTAMP_WRITES_INIT, end = WGPU_PASS_TIMESTAMP_WRITES_INIT;
     begin.querySet = end.querySet = s->stamps;
     begin.beginningOfPassWriteIndex = 0;
     end.endOfPassWriteIndex = 1;
     WGPUCommandEncoder ce = wgpuDeviceCreateCommandEncoder(dev, NULL);
+    if (fresh) wipe(ce, deep_view[deep_at]);
+    fresh = 0;
     pass(ce, deep_view[into], use.visual, first ? first : look_group[into], s->stamps ? &begin : NULL);
     guard(ce, use.guard, guard_group[into]);
     pass(ce, s->view, use.finish, finish_group[into], s->stamps ? &end : NULL);

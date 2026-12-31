@@ -10,11 +10,15 @@ priv const KEPT_PICTURES: u64 = 60
 priv const KEPT_NS: u64 = 1000000000
 /// Of the time from one picture to the next.
 priv const TOO_MUCH: f64 = 0.6
-priv const LITTLE: f64 = 0.2
+/// What the next larger picture may take, going by this one, before it is tried.
+priv const ROOM: f64 = 0.45
 /// So long it has to be so.
 priv const SLOW_NS: u64 = 1500000000
 priv const EASY_NS: u64 = 10000000000
 priv const HOPELESS_NS: u64 = 3000000000
+/// Slow again so soon after a change for the better: that was a mistake. It is not made again for so long; then all may be different.
+priv const SOON_NS: u64 = 15000000000
+priv const BARRED_NS: u64 = 300000000000
 /// Half the pictures are enough when that still makes 55 a second. Fewer stutter, and a smaller picture looks better.
 priv const FAST_NS: u64 = 9100000
 
@@ -32,7 +36,9 @@ pub struct Budget {
     // What had to be taken back is not tried again: the largest step, and the full rhythm.
     priv up: u64 = 0
     priv barred: bool = false
+    priv barred_ns: u64 = 0  // for so long still
     priv rose: bool = false  // the last change was for the better
+    priv since: u64 = 0      // it was so long ago
 }
 
 pub fn Budget.new() -> Budget { Budget {} }
@@ -68,13 +74,18 @@ pub fn Budget.took(mut b: Budget, ns: u64, frame_ns: u64) -> Verdict {
     let share = middle / each.to_f64()
     let passed = std.num.max(ns, each)
     b.slow = if share > TOO_MUCH { b.slow + passed } else { 0 }
-    b.easy = if share < LITTLE { b.easy + passed } else { 0 }
     let smallest = SIDES.len() - 1
+    let next = if b.step > 0 { share * (SIDES[b.step - 1] / SIDES[b.step]) * (SIDES[b.step - 1] / SIDES[b.step]) } else { share * b.every().to_f64() }
+    b.easy = if next < ROOM { b.easy + passed } else { 0 }
+    b.since += passed
+    b.barred_ns = if b.barred_ns > passed { b.barred_ns - passed } else { 0 }
+    if b.barred_ns == 0 { b.up = 0; b.barred = false }
+    let mistake = b.rose && b.since < SOON_NS
     b.hopeless = if b.step == smallest && share > 2.0 { b.hopeless + passed } else { 0 }
     if b.hopeless >= HOPELESS_NS { return .Stop }
     if b.slow >= SLOW_NS {
         if !b.half && frame_ns < FAST_NS {
-            b.barred = b.rose
+            if mistake { b.barred = true; b.barred_ns = BARRED_NS }
             b.half = true
             return b.changed(false, .HalfRhythm)
         }
@@ -83,7 +94,7 @@ pub fn Budget.took(mut b: Budget, ns: u64, frame_ns: u64) -> Verdict {
             let now = SIDES[b.step]
             b.step += 1
             while b.step < smallest && share * (SIDES[b.step] / now) * (SIDES[b.step] / now) > TOO_MUCH { b.step += 1 }
-            if b.rose { b.up = b.step }
+            if mistake { b.up = b.step; b.barred_ns = BARRED_NS }
             return b.changed(false, .Smaller)
         }
     }
@@ -102,6 +113,7 @@ pub fn Budget.took(mut b: Budget, ns: u64, frame_ns: u64) -> Verdict {
 
 fn Budget.changed(mut b: Budget, rose: bool, v: Verdict) -> Verdict {
     b.rose = rose
+    b.since = 0
     b.last = []
     b.slow = 0
     b.easy = 0
@@ -209,4 +221,17 @@ test "a slow visual keeps its rhythm where half of it would stutter" {
     // 80 a second: 40 would be worse than a smaller picture.
     let b = Budget.new()
     assert run(mut b, 30.0, 12500000, { _ => 10.0e6 }) == [.Smaller]
+}
+
+test "a busy spell is not forever" {
+    // 7 ms, but another program has the chip for three seconds.
+    let b = Budget.new()
+    let _ = run(mut b, 40.0, HZ60, { t => if t > 2.0 && t < 5.0 { 30.0e6 } else { 7.0e6 } })
+    assert b.size(1600, 900) == (1600, 900)
+    // Also a second time, and soon after the picture became large again.
+    for again in [15.5f64, 18.0, 60.0, 300.0] {
+        b = Budget.new()
+        let _ = run(mut b, 700.0, HZ60, { t => if t > 2.0 && t < 5.0 || t > again && t < again + 3.0 { 30.0e6 } else { 3.0e6 } })
+        assert b.size(1600, 900) == (1600, 900)
+    }
 }

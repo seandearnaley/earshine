@@ -286,6 +286,58 @@ test "never more than three flashes a second" {
     }
 }
 
+/// The same, seen on a twelfth of the picture alone.
+fn film_part(body: str, seconds: u64, x: u64, y: u64) -> Vec<f64> needs { Gpu, std.tasks.Tasks, std.sys.Env, std.test.Asserts } {
+    let out: Vec<f64> = []
+    if !painted(body) { return out }
+    let g = Given.new()
+    let s = ears.Signals.new()
+    for i in 0..seconds * RATE {
+        let p = seen(mut g, s, i.to_f64() / RATE.to_f64(), 40, 30, false)
+        let sum = 0.0
+        for j in y..y + 10 { for k in x..x + 10 { sum += of(p.rgba[(j * 40 + k) * 4 + 1]) } }
+        out.push(sum / 100.0)
+    }
+    Gpu.close()
+    out
+}
+
+test "flashes that are balanced elsewhere in the picture count too" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        // One half is white when the other is black: the whole is always equally bright.
+        let halves = "fn shade(uv: vec2f, px: vec2f) -> vec4f { let on = fract(frame.time * 10.0 + 0.001) < 0.5; return vec4f(vec3f(select(0.0, 1.0, (uv.x < 0.5) == on)), 1.0); }"
+        for x in [0u64, 30] {
+            let v = film_part(halves, 3, x, 10)
+            assert v.is_empty() || most_rises(v) > 0
+            assert most_rises(v) <= 3
+        }
+        // One corner alone.
+        let corner = "fn shade(uv: vec2f, px: vec2f) -> vec4f { let on = fract(frame.time * 10.0 + 0.001) < 0.5; return vec4f(vec3f(select(0.0, 1.0, on && uv.x > 0.75 && uv.y > 0.66)), 1.0); }"
+        assert most_rises(film_part(corner, 3, 30, 20)) <= 3
+    }
+}
+
+test "a visual begins with nothing, whatever was there before" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        if !painted("fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(1.0); }") { return () }
+        let g = Given.new()
+        let s = ears.Signals.new()
+        for i in 0..4 { let _ = seen(mut g, s, i.to_f64() / 60.0, 32, 32, false) }
+        let v = good("next", "fn shade(uv: vec2f, px: vec2f) -> vec4f { let b = before(uv); return vec4f(vec3f((b.r + b.a) * 0.4), b.a); }")
+        assert made(v.wgsl) == 1
+        // Also when it gets another size at once.
+        let p = seen(mut g, s, 0.1, 32, 32, false)
+        assert part(p, 8, 8, 16, 16) < 0.01
+        let q = good("last", "fn shade(uv: vec2f, px: vec2f) -> vec4f { let b = before(uv); return vec4f(vec3f((b.r + b.a) * 0.4), 1.0); }")
+        assert made(q.wgsl) == 1
+        assert part(seen(mut g, s, 0.2, 32, 32, false), 8, 8, 16, 16) < 0.01
+        assert part(seen(mut g, s, 0.3, 32, 32, false), 8, 8, 16, 16) > 0.5
+        assert made(v.wgsl) == 1
+        assert part(seen(mut g, s, 0.4, 48, 48, false), 8, 8, 16, 16) < 0.01
+        Gpu.close()
+    }
+}
+
 test "two kicks a second pass untouched" {
     provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
         let (still, _) = film(swap("vec3f(1.0)", "vec3f(1.0)", 1.0, 1.0), 1, false)

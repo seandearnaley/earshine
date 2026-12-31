@@ -4,6 +4,7 @@ priv const BLOCK: u64 = 48        // looks: about half a second, after which the
 priv const BLOCKS: u64 = 32       // kept
 priv const LONG: u64 = 16         // looked at: 8 s
 priv const LAGS: u64 = 400        // four beats at 60 to the minute, in looks
+priv const SHORTEST: u64 = 24     // looks: a beat at 200 to the minute is longer
 priv const NEWS: u64 = 2048       // looks of which the news are kept
 priv const TELLS: u64 = 3         // what is listened to: all that grows, the kicks, the snares
 priv const PLACES: u64 = 64       // parts of a beat when its start is looked for
@@ -137,7 +138,11 @@ fn Ears.ask(mut e: Ears, i: u64, mut p: Pulse) {
         if p.long > 0.0 && std.f64.abs(lag / p.long - 1.0) < 0.03 { score *= 1.1 }
         if score > best { best = score; tempo = bpm; clear = like }
     }
-    p.want = std.f64.min(clear, 1.0).to_f32()
+    // Noise matches itself as well at any distance, by about a third. Only what a beat is better than that counts.
+    let any: f64 = 0.0
+    for lag in SHORTEST..LAGS { any += e.beats.all[lag].to_f64() }
+    any /= (LAGS - SHORTEST).to_f64() * sum
+    p.want = std.f64.max((clear - any) / std.f64.max(1.0 - any, 0.01), 0.0).to_f32()
     if tempo == 0.0 { return }
     // Between two looks: four beats together say it most exactly.
     let lag = e.beats.looks * 240.0 / tempo

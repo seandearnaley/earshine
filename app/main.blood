@@ -357,14 +357,12 @@ priv const AROUND_NS: u64 = 250000000
 fn Around.look(mut s: Around, mut a: App, mut r: ui.app.Runner<Win, Msg>, now: u64) needs { ui.WindowHost, desk.Desk } {
     let there = r.is_open(.Visual)
     if there && !s.own { a.eyes.opened_window(); s.own_unseen = false }
-    if s.own != there { s.pointer = true }
-    s.own = there
-    desk.keep_awake(a.awake())
-    let show = a.eyes.pointer()
-    if there && show != s.pointer {
+    if pointer_news(s.pointer, a.eyes.pointer(), s.own, there) is .Some(show) {
         desk.pointer(show)
         s.pointer = show
     }
+    s.own = there
+    desk.keep_awake(a.awake())
     if r.has_open_error(.Visual) { on(mut a, .Shut) }
     let soon = there && a.eyes.waits()
     if now - s.looked < (if soon { AROUND_NS / 5 } else { AROUND_NS }) { return }
@@ -388,6 +386,12 @@ fn Around.look(mut s: Around, mut a: App, mut r: ui.app.Runner<Win, Msg>, now: u
     let at: Option<(f32, f32)> = .None
     let _ = r.with_window(.Visual) { mut w => at = w.panel_origin() }
     if at is .Some(p) { if r.window(.Visual) is .Some(w) { if w.w > 0.0 { on(mut a, .Place { x: p.0.to_f64(), y: p.1.to_f64(), w: w.w.to_f64(), h: w.h.to_f64() }) } } }
+}
+
+/// What the system has to be told about the pointer: it hides only over the visual's window, and comes back when that goes.
+fn pointer_news(shows: bool, wanted: bool, was_there: bool, there: bool) -> Option<bool> {
+    let show = !there || wanted
+    if show == shows || !there && !was_there { .None } else { .Some(show) }
 }
 
 fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {

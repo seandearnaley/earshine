@@ -254,7 +254,7 @@ all visuals, brings the picture to the screen's range with soft highlights and f
 
 **Flash guard, in that last pass, always on.** It keeps the picture's average brightness, and that of its red share, from rising by more than 10% of
 the screen's white more than three times in any second: the fourth rise is held down until its second is over. This follows the "three flashes" rule of the web's
-accessibility guidelines, measured over the whole picture. **Calm**, a switch, goes further: hits rise over 150 ms instead of at once, and the average never rises faster than 10% in a third of a second.
+accessibility guidelines, measured over the whole picture and, since the review, over each of twelve parts of it. **Calm**, a switch, goes further: hits rise over 150 ms instead of at once, and the average never rises faster than 10% in a third of a second.
 
 - [ ] **Step 1: Write the failing tests**
 

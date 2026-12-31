@@ -415,12 +415,44 @@ test "visual: a system that refuses full screen leaves the window" {
 test "visual: a big player window is not remembered" {
     let a = seeing()
     on(mut a, .Size { w: 900.0, h: 620.0 })
+    hold(mut a, TICKS_PER_SECOND)
     on(mut a, .Big { on: true })
     on(mut a, .Size { w: 2560.0, h: 1440.0 })
     assert a.w() == 2560.0 && a.session().width == 900.0 && a.session().height == 620.0
     on(mut a, .Big { on: false })
     on(mut a, .Size { w: 900.0, h: 620.0 })
     assert a.session().width == 900.0
+}
+
+test "visual: a big player window is not remembered, whatever the system says first" {
+    // The new size comes before the news that it is full screen, on the way in and out.
+    let a = seeing()
+    on(mut a, .Size { w: 900.0, h: 620.0 })
+    hold(mut a, 2 * TICKS_PER_SECOND)
+    on(mut a, .Size { w: 1700.0, h: 1000.0 })
+    on(mut a, .Size { w: 2560.0, h: 1440.0 })
+    hold(mut a, 5)
+    on(mut a, .Big { on: true })
+    assert a.session().width == 900.0 && a.session().height == 620.0
+    hold(mut a, 5 * TICKS_PER_SECOND)
+    on(mut a, .Size { w: 900.0, h: 620.0 })
+    on(mut a, .Big { on: false })
+    assert a.session().width == 900.0 && a.session().height == 620.0
+    // Or it was moved to a smaller screen meanwhile.
+    on(mut a, .Big { on: true })
+    on(mut a, .Size { w: 800.0, h: 500.0 })
+    on(mut a, .Big { on: false })
+    assert a.session().width == 800.0
+}
+
+test "visual: the pointer comes back when its window goes" {
+    // Whether it is there now, whether it shows; what the picture wants, whether its window was and is there.
+    assert pointer_news(true, false, true, true) == .Some(false)
+    assert pointer_news(false, false, true, true) == .None
+    assert pointer_news(false, true, true, true) == .Some(true)
+    assert pointer_news(false, false, true, false) == .Some(true)
+    assert pointer_news(true, false, true, false) == .None
+    assert pointer_news(true, true, false, true) == .None
 }
 
 test "visual: in full screen a new track says its name for four seconds" {

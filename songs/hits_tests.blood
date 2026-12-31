@@ -116,6 +116,32 @@ test "no beat is claimed in speech" {
     }
 }
 
+/// Rain, the sea, applause: `dull` from 0, white, to almost 1, a rumble.
+fn noise(seed: u64, dull: f64, seconds: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let dice = seed
+    let x = 0.0
+    for _ in 0..seconds * 48000 {
+        dice = (dice * 1103515245 + 12345) % 2147483648
+        x = x * dull + ((dice / 65536) % 32768).to_f64() / 32768.0 - 0.5
+        let y = (x * std.f64.sqrt(1.0 - dull * dull) * 0.8).to_f32()
+        out.push(y)
+        out.push(y)
+    }
+    out
+}
+
+fn no_beat(dull: f64) needs { std.test.Asserts } {
+    for seed in [1u64, 2, 3] {
+        let f = hear(noise(seed, dull, 20))
+        for i in 0..f.sure.len() { assert f.sure[i] < 0.3; assert f.beat[i] == 0.0 }
+    }
+}
+
+test "no beat is claimed in noise" { no_beat(0.0) }
+test "no beat is claimed in rain" { no_beat(0.9) }
+test "no beat is claimed in a rumble" { no_beat(0.995) }
+
 test "a seek forgets the old song" {
     provide { Songs } {
         let e = ears.Ears.new(48000)

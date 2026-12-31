@@ -60,54 +60,70 @@ fn shown_(c: vec3f) -> vec3f {
   return mix(c * (top / m), vec3f(top), 0.8 * (1.0 - exp(-0.25 * max(m - 1.0, 0.0))));
 }
 
-// The flash guard. x: how bright the whole picture is; y: how much brighter red is than the rest. Both are light, white is 1.
-// `low`: the lowest since the last rise. `one`, `two`, `three`: how much longer the last three rises count.
-struct Guard { low: vec2f, now: vec2f, one: vec2f, two: vec2f, three: vec2f, rising: vec2f, gain: f32 }
+// The flash guard. It watches the whole picture, which is place 0, and twelve parts of it, four beside each other and three
+// high: what flashes in turn would cancel out in the whole. x: how bright a place is; y: how much brighter red is than the rest.
+// Both are light, white is 1. `low`: the lowest since the last rise. `one`, `two`, `three`: how much longer the last three rises count.
+const PLACES_ = 13;
+struct Watch_ { low: vec2f, now: vec2f, one: vec2f, two: vec2f, three: vec2f, rising: vec2f }
+struct Guard { places: array<Watch_, PLACES_>, gain: f32 }
 @group(0) @binding(8) var<storage, read_write> guard_: Guard;
 @group(0) @binding(8) var<storage, read> guarded_: Guard;
-var<workgroup> part_: array<vec2f, 64>;
+var<workgroup> part_: array<array<vec2f, 3>, 64>;
 
 @compute @workgroup_size(64) fn guard_cs(@builtin(local_invocation_index) i: u32) {
-  var sum = vec2f(0.0);
-  for (var j = 0; j < 36; j++) {
-    let c = shown_(textureSampleLevel(picture_, smooth_, vec2f((f32(i) + 0.5) / 64.0, (f32(j) + 0.5) / 36.0), 0.0).rgb);
-    sum += vec2f(dot(c, vec3f(0.2126, 0.7152, 0.0722)), max(c.r - c.g - c.b, 0.0));
+  for (var row = 0; row < 3; row++) {
+    var sum = vec2f(0.0);
+    for (var j = row * 12; j < row * 12 + 12; j++) {
+      let c = shown_(textureSampleLevel(picture_, smooth_, vec2f((f32(i) + 0.5) / 64.0, (f32(j) + 0.5) / 36.0), 0.0).rgb);
+      sum += vec2f(dot(c, vec3f(0.2126, 0.7152, 0.0722)), max(c.r - c.g - c.b, 0.0));
+    }
+    part_[i][row] = sum;
   }
-  part_[i] = sum;
   workgroupBarrier();
   if (i != 0u) { return; }
-  var want = vec2f(0.0);
-  for (var j = 0; j < 64; j++) { want += part_[j]; }
-  want /= 2304.0;
-
-  let step = clamp(sound.step_, 0.0, 1.0);
-  guard_.one -= vec2f(step);
-  guard_.two -= vec2f(step);
-  guard_.three -= vec2f(step);
-  var gain = 1.0;
-  for (var k = 0; k < 2; k++) {
-    var most = want[k];
-    if (guard_.three[k] > 0.0 && guard_.rising[k] == 0.0) { most = min(most, guard_.low[k] + 0.08); }
-    if (sound.calm_ > 0.0) { most = min(most, guard_.now[k] + 0.27 * step); }
-    if (most < want[k]) { gain = min(gain, most / want[k]); }
-  }
-  let now = want * gain;
-  for (var k = 0; k < 2; k++) {
-    if (guard_.rising[k] > 0.0 && now[k] >= guard_.now[k]) {
-      guard_.low[k] = now[k];
-    } else {
-      guard_.rising[k] = 0.0;
-      guard_.low[k] = min(guard_.low[k], now[k]);
-      if (now[k] - guard_.low[k] > 0.09) {
-        guard_.rising[k] = 1.0;
-        guard_.low[k] = now[k];
-        guard_.three[k] = guard_.two[k];
-        guard_.two[k] = guard_.one[k];
-        guard_.one[k] = 1.02;
-      }
+  var want: array<vec2f, PLACES_>;
+  for (var j = 0; j < 64; j++) {
+    for (var row = 0; row < 3; row++) {
+      want[0] += part_[j][row] / 2304.0;
+      want[1 + j / 16 + row * 4] += part_[j][row] / 192.0;
     }
   }
-  guard_.now = now;
+
+  let step = clamp(sound.step_, 0.0, 1.0);
+  var gain = 1.0;
+  for (var p = 0; p < PLACES_; p++) {
+    guard_.places[p].one -= vec2f(step);
+    guard_.places[p].two -= vec2f(step);
+    guard_.places[p].three -= vec2f(step);
+    let w = guard_.places[p];
+    for (var k = 0; k < 2; k++) {
+      var most = want[p][k];
+      if (w.three[k] > 0.0 && w.rising[k] == 0.0) { most = min(most, w.low[k] + 0.08); }
+      if (sound.calm_ > 0.0 && p == 0) { most = min(most, w.now[k] + 0.27 * step); }
+      if (most < want[p][k]) { gain = min(gain, most / want[p][k]); }
+    }
+  }
+  for (var p = 0; p < PLACES_; p++) {
+    let now = want[p] * gain;
+    var w = guard_.places[p];
+    for (var k = 0; k < 2; k++) {
+      if (w.rising[k] > 0.0 && now[k] >= w.now[k]) {
+        w.low[k] = now[k];
+      } else {
+        w.rising[k] = 0.0;
+        w.low[k] = min(w.low[k], now[k]);
+        if (now[k] - w.low[k] > 0.09) {
+          w.rising[k] = 1.0;
+          w.low[k] = now[k];
+          w.three[k] = w.two[k];
+          w.two[k] = w.one[k];
+          w.one[k] = 1.02;
+        }
+      }
+    }
+    w.now = now;
+    guard_.places[p] = w;
+  }
   guard_.gain = gain;
 }
 

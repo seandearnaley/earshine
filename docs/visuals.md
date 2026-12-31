@@ -45,14 +45,14 @@ All of it belongs to the moment at which the picture is seen. Numbers go from 0 
 | `sound.bpm` `sound.sure` | beats a minute, and how sure that is. Below 0.3 there is no beat to speak of: then `beat` and `bpm` are 0 |
 | `band(x)` | how loud a pitch is: 0 is the lowest, 1 the highest |
 | `band_past(x, seconds)` | the same, up to 2.5 seconds ago |
-| `wave_left(x)` `wave_right(x)` | the wave itself, -1 to 1: 512 steps, `x` from 0 to 1 |
+| `wave_left(x)` `wave_right(x)` | the wave itself, -1 to 1: 21 ms in 512 steps, `x` from 0 to 1. It starts at the same place of each swing, so a steady note stands still |
 
 ## Time
 
 | Name | What |
 |---|---|
 | `frame.time` | seconds since the visual began. It goes on evenly, also when the song jumps |
-| `before(uv)` | the picture before this one, as it was given back: for trails |
+| `before(uv)` | the picture before this one, as it was given back: for trails. For the first picture it is all 0, whatever was shown before |
 | `since_before()` | how many seconds lie between that picture and this one: for what moves on from picture to picture |
 | `fade(seconds)` | what to multiply `before` by, so that a tenth is left after so many seconds |
 
@@ -71,10 +71,11 @@ Ready-made functions, such as `fbm`, `gnoise`, `hash22`, `mix_oklab` and `rot2`,
 
 Some people get seizures from flashing light. So for every visual, and without a switch:
 
-- The whole picture's brightness rises by more than a tenth of white at most three times in any second. The same goes for red. A fourth rise is held back until its second is over.
+- Brightness rises by more than a tenth of white at most three times in any second. The same goes for red. A fourth rise is held back until its second is over.
 - The beat of nearly all music stays below that, and is not touched.
 
-This looks at the whole picture. Small lights may flicker as they like.
+This looks at the whole picture, and at each of twelve parts of it: four beside each other, three high. If one of them flashes too often, the whole picture is held back.
+Lights that are small in their part may flicker as they like.
 
 With **Calm** on, a hit takes 0.15 s to come up, and the whole picture never gets more than a tenth brighter within a third of a second.
 
