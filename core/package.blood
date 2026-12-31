@@ -1,5 +1,6 @@
-/// Rules with no access to files, sound or screen: the queue, and later playlists and edits.
+/// Rules with no access to files, sound or screen: the playlist, what plays next, playlist files.
 Package {
     name: "core"
     caps: []
+    test_caps: [.Clock]
 }

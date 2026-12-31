@@ -1,0 +1,175 @@
+/// Playlist files (M3U and M3U8), as text. Reading and writing the file is the caller's business.
+namespace core.m3u
+
+pub struct Entry {
+    pub path: str
+    pub title: str = ""
+    pub seconds: f64 = 0.0
+}
+
+/// The files a playlist names. `folder` is where the playlist is; its form tells whether this is Windows.
+pub fn read(bytes: [u8], folder: str) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let title = ""
+    let seconds = 0.0
+    let text = std.text.from_utf8_slice(bytes) ?? std.text.from_windows_1252(bytes)
+    if text.starts_with("\u{feff}") { text = text[3..text.len()].clone() }
+    for raw in text.replace("\r", "\n").split("\n") {
+        let line = raw.trim()
+        if line.starts_with("#EXTINF:") {
+            let comma = line.find(",") ?? line.len()
+            title = if comma < line.len() { line[comma + 1..line.len()].trim() } else { "" }
+            let end = line.skip_bytes(8, |b| b >= 48 && b <= 57)
+            seconds = (std.text.parse_u64(line[8..end]) ?? 0).to_f64()
+            continue
+        }
+        if line == "" || line.starts_with("#") { continue }
+        if find_path(line, folder) is .Some(path) { out.push(Entry { path: move path, title: title.clone(), seconds }) }
+        title = ""
+        seconds = 0.0
+    }
+    out
+}
+
+/// Names files below `folder` relative to it, so that the folder can be moved with its music.
+pub fn write(entries: [Entry], folder: str) -> str {
+    let win = is_windows(folder)
+    let sep = if win { "\\" } else { "/" }
+    let base = if folder.ends_with(sep) { folder.clone() } else { "${folder}${sep}" }
+    let out = "#EXTM3U\n"
+    for e in entries {
+        let title = e.title.replace("\r", " ").replace("\n", " ").trim()
+        out.push("#EXTINF:${e.seconds.round().to_u64()},${title}\n")
+        let path = if e.path.starts_with(base) { e.path[base.len()..e.path.len()].clone() } else { e.path.clone() }
+        // A name that a playlist line cannot carry goes in as an address.
+        let plain = path.trim() == path && !path.starts_with("#") && !path.contains("\n") && !path.contains("\r") && (win || !path.contains("\\"))
+        out.push(if plain { path } else { address_of(e.path) })
+        out.push("\n")
+    }
+    out
+}
+
+/// The path in a `file:` address, or `.None` for any other address.
+pub fn path_of(address: str, windows: bool) -> Option<str> {
+    if !address.starts_with("file://") { return .None }
+    let rest = unescape(address[7..address.len()])
+    if rest.starts_with("localhost/") { rest = rest[9..rest.len()].clone() }
+    if !windows { return if rest.starts_with("/") { .Some(rest) } else { .None } }
+    let path = rest.replace("/", "\\")
+    if path.starts_with("\\") { .Some(path[1..path.len()].clone()) } else { .Some("\\\\${path}") }
+}
+
+priv fn address_of(path: str) -> str {
+    let out = if path.starts_with("/") { "file://" } else { "file:///" }
+    for b in std.bytes.of_str(path) {
+        let plain = b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45 || b == 46 || b == 47 || b == 58 || b == 95 || b == 126
+        if plain { out.push_byte(b) } else if b == 92 && !path.starts_with("/") { out.push("/") } else {
+            out.push("%")
+            out.push(hex(b / 16))
+            out.push(hex(b % 16))
+        }
+    }
+    out
+}
+
+priv fn hex(n: u8) -> str { "0123456789ABCDEF"[n.to_u64()..n.to_u64() + 1].clone() }
+
+priv fn unescape(s: str) -> str {
+    let from = std.bytes.of_str(s)
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < from.len() {
+        if from[i] == 37 && i + 2 < from.len() && std.num.digit_value(from[i + 1]) < 16 && std.num.digit_value(from[i + 2]) < 16 {
+            out.push(std.num.digit_value(from[i + 1]) * 16 + std.num.digit_value(from[i + 2]))
+            i += 3
+        } else {
+            out.push(from[i])
+            i += 1
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn has_drive(path: str) -> bool {
+    let b = std.bytes.of_str(path)
+    b.len() >= 2 && b[1] == 58 && (b[0] >= 65 && b[0] <= 90 || b[0] >= 97 && b[0] <= 122)
+}
+
+priv fn is_windows(folder: str) -> bool { has_drive(folder) || folder.starts_with("\\\\") }
+
+priv fn find_path(line: str, folder: str) -> Option<str> {
+    let win = is_windows(folder)
+    if line.starts_with("file://") { return path_of(line, win) }
+    if line.contains("://") { return .None }
+    if has_drive(line) || line.starts_with("\\\\") { return .Some(line.clone()) }
+    let sep = if win { "\\" } else { "/" }
+    let path = if win { line.replace("/", "\\") } else { line.replace("\\", "/") }
+    if path.starts_with(sep) { return .Some(if win && has_drive(folder) { "${folder[0..2]}${path}" } else { path }) }
+    if path.starts_with(".${sep}") { path = path[2..path.len()].clone() }
+    .Some(if folder.ends_with(sep) { "${folder}${path}" } else { "${folder}${sep}${path}" })
+}
+
+priv fn utf8(s: str) -> Vec<u8> { std.slice.to_vec(std.bytes.of_str(s)) }
+
+priv fn paths(entries: [Entry]) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in entries { out.push(e.path.clone()) }
+    out
+}
+
+test "titles and lengths come from the line before" {
+    let e = read(utf8("#EXTM3U\r\n#EXTINF:253,Ines Okafor - Coal, Honey, Salt\r\nsub/a.mp3\r\n\r\n#PLAYLIST:x\r\nb.mp3\r\n#EXTINF:-1 tvg-id=\"x\",Live\n/c.mp3"), "/music")
+    assert paths(e) == ["/music/sub/a.mp3", "/music/b.mp3", "/c.mp3"]
+    assert e[0].title == "Ines Okafor - Coal, Honey, Salt" && e[0].seconds == 253.0
+    assert e[1].title == "" && e[1].seconds == 0.0
+    assert e[2].title == "Live" && e[2].seconds == 0.0
+}
+test "a UTF-8 mark at the start does no harm" {
+    let bytes: Vec<u8> = [0xEF, 0xBB, 0xBF]
+    bytes.push_bytes(utf8("żółć.mp3\n"))
+    assert paths(read(bytes, "/m")) == ["/m/żółć.mp3"]
+}
+test "old playlists are read as Windows-1252" {
+    let bytes = utf8("Caf")
+    bytes.push(0xE9)
+    bytes.push_bytes(utf8(".mp3\r"))
+    assert paths(read(bytes, "/m")) == ["/m/Café.mp3"]
+}
+test "Windows paths" {
+    let e = read(utf8("sub\\a.mp3\n.\\b.mp3\nC:\\x\\c.mp3\n\\\\nas\\d.mp3\nsub/e.mp3\nfile:///D:/f%20g.mp3\nfile://nas/h.mp3\n\\i.mp3"), "C:\\Music")
+    assert paths(e) == ["C:\\Music\\sub\\a.mp3", "C:\\Music\\b.mp3", "C:\\x\\c.mp3", "\\\\nas\\d.mp3", "C:\\Music\\sub\\e.mp3", "D:\\f g.mp3", "\\\\nas\\h.mp3", "C:\\i.mp3"]
+}
+test "playlists made on Windows open elsewhere" {
+    assert paths(read(utf8("sub\\a.mp3\n./b.mp3\n..\\c.mp3"), "/m/")) == ["/m/sub/a.mp3", "/m/b.mp3", "/m/../c.mp3"]
+}
+test "addresses of files work, web addresses are left out" {
+    let e = read(utf8("file:///m/a%20b%C3%A9.mp3\nfile://localhost/m/100%.mp3\nhttps://example.com/x.mp3\nhttp://example.com/y.mp3\n#EXTINF:1,Kept\nz.mp3"), "/m")
+    assert paths(e) == ["/m/a bé.mp3", "/m/100%.mp3", "/m/z.mp3"]
+    assert e[2].title == "Kept"
+}
+test "what is written reads back" {
+    for folder in ["/m/lists", "C:\\Music"] {
+        let sep = if folder == "/m/lists" { "/" } else { "\\" }
+        let want: Vec<Entry> = [
+            Entry { path: "${folder}${sep}Żółć – 日本 🎵.wav", title: "Żółć, 日本", seconds: 61.0 }
+            Entry { path: "${folder}${sep}sub${sep}#1 hit.mp3", title: "", seconds: 0.0 }
+            Entry { path: "${folder}${sep}#1 hit.mp3", title: "", seconds: 5.0 }
+            Entry { path: "${folder}${sep} spaced .mp3", title: "x", seconds: 1.0 }
+            Entry { path: "${folder}${sep}100%25.mp3", title: "x", seconds: 1.0 }
+            Entry { path: if sep == "/" { "/other/a.mp3" } else { "D:\\a.mp3" }, title: "Two\nlines", seconds: 0.0 }
+        ]
+        let text = write(want, folder)
+        assert text.starts_with("#EXTM3U\n") && text.contains("\nŻółć – 日本 🎵.wav\n")
+        let got = read(utf8(text), folder)
+        assert got.len() == want.len()
+        for i in 0..want.len() {
+            assert got[i].path == want[i].path
+            assert got[i].title == want[i].title.replace("\n", " ")
+            assert got[i].seconds == want[i].seconds
+        }
+    }
+}
+test "odd but legal names on macOS and Linux read back" {
+    let want: Vec<Entry> = [Entry { path: "/m/a\\b.mp3", title: "", seconds: 0.0 }, Entry { path: "/m/two\nlines.mp3", title: "", seconds: 0.0 }]
+    assert paths(read(utf8(write(want, "/m")), "/m")) == ["/m/a\\b.mp3", "/m/two\nlines.mp3"]
+}

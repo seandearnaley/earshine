@@ -1,0 +1,419 @@
+/// What plays next.
+namespace core
+
+@derive(Copy, Eq, Show)
+pub enum Repeat { Off, All, One }
+
+/// Knows tracks only by their ids. A track that is taken out of the list while it plays stays current until it ends.
+pub struct Order {
+    priv ids: Vec<u64> = []
+    priv now: Option<u64> = .None
+    priv at: u64 = 0          // where the current track is in `ids`, or was before it was taken out
+    priv gone: bool = false   // it was taken out
+    priv repeat: Repeat = .Off
+    priv shuffle: bool = false
+    /// While shuffling: what was heard, then what is still to come.
+    priv trail: Vec<u64> = []
+    priv heard: u64 = 0       // how much of `trail` was heard, the current track included
+    priv round: u64 = 0       // where this round ends in `trail`. The next one may be drawn already.
+    priv rng: std.rand.Rng
+}
+
+pub fn Order.new(seed: u64) -> Order { Order { rng: std.rand.seeded(seed) } }
+
+/// The playing track, or `.None` once the end was reached.
+pub fn Order.current(o: Order) -> Option<u64> { o.now }
+
+pub fn Order.shuffles(o: Order) -> bool { o.shuffle }
+
+pub fn Order.repeats(o: Order) -> Repeat { o.repeat }
+
+/// What plays when this track ends, so that it can be made ready early.
+pub fn Order.follows(o: Order) -> Option<u64> {
+    if o.now == .None { return .None }
+    if o.repeat == .One && !o.gone { return o.now }
+    o.upcoming()
+}
+
+priv fn Order.upcoming(o: Order) -> Option<u64> {
+    if o.shuffle { return if o.heard < o.trail.len() { .Some(o.trail[o.heard]) } else { .None } }
+    let i = if o.gone { o.at } else { o.at + 1 }
+    if i < o.ids.len() { .Some(o.ids[i]) } else if o.repeat != .Off && o.ids.len() > 0 { .Some(o.ids[0]) } else { .None }
+}
+
+/// The track has ended: moves on to what `follows` said.
+pub fn Order.advance(mut o: Order) -> Option<u64> {
+    if o.repeat == .One && !o.gone { return o.now }
+    o.skip()
+}
+
+/// The Next button: moves on, also when one track repeats.
+pub fn Order.skip(mut o: Order) -> Option<u64> {
+    if o.now == .None { return .None }
+    o.now = o.upcoming()
+    if o.now is .Some(id) {
+        o.find(id)
+        if o.shuffle { o.heard += 1 }
+    }
+    o.draw()
+    o.now
+}
+
+/// The Previous button. While shuffling, back through what was heard. The first track stays where it is.
+pub fn Order.back(mut o: Order) -> Option<u64> {
+    let to = if o.shuffle && o.heard > 0 {
+        let last = o.trail[o.heard - 1]
+        if o.now == .Some(last) && o.heard > 1 { o.heard -= 1 }
+        o.trail[o.heard - 1]
+    } else {
+        if o.ids.len() == 0 {
+            o.now = .None
+            return .None
+        }
+        o.ids[if o.now == .None { o.ids.len() - 1 } else if o.at > 0 { o.at - 1 } else { 0 }]
+    }
+    o.now = .Some(to)
+    o.find(to)
+    o.draw()
+    o.now
+}
+
+/// The person chose this track. False, and no change, when it is not in the list.
+pub fn Order.play(mut o: Order, id: u64) -> bool {
+    if !o.ids.contains(id) { return false }
+    o.now = .Some(id)
+    o.find(id)
+    if o.shuffle { o.put_now() }
+    o.draw()
+    true
+}
+
+pub fn Order.set_repeat(mut o: Order, r: Repeat) {
+    o.repeat = r
+    o.draw()
+}
+
+pub fn Order.set_shuffle(mut o: Order, on: bool) {
+    if on == o.shuffle { return }
+    o.shuffle = on
+    o.trail = []
+    o.heard = 0
+    o.round = 0
+    if !on { return }
+    o.trail = o.shuffled()
+    o.round = o.trail.len()
+    if o.now != .None { o.put_now() }
+    o.draw()
+}
+
+/// Takes over the list after every change to it. The first track of a list that was empty becomes current.
+pub fn Order.sync(mut o: Order, ids: [u64]) {
+    let was_empty = o.ids.len() == 0
+    let here: Set<u64> = Set.new()
+    for id in ids { here.insert(id) }
+    let known: Set<u64> = Set.new()
+    for id in o.ids { known.insert(id) }
+
+    let place: Option<u64> = .None
+    if o.now is .Some(now) {
+        if here.contains(now) {
+            place = .Some(now)
+            o.gone = false
+        } else {
+            // It was taken out. What came after it, and is still here, takes its place.
+            let i = if o.gone { o.at } else { o.at + 1 }
+            o.gone = true
+            while i < o.ids.len() && !here.contains(o.ids[i]) { i += 1 }
+            if i < o.ids.len() { place = .Some(o.ids[i]) }
+        }
+    }
+    o.ids = std.slice.to_vec(ids)
+    o.at = o.ids.len()
+    if place is .Some(id) { o.at = o.ids.index_of(id) ?? 0 }
+
+    if o.shuffle {
+        let trail: Vec<u64> = []
+        let heard = o.heard
+        let round = o.round
+        for i in 0..o.trail.len() {
+            if here.contains(o.trail[i]) { trail.push(o.trail[i]) } else {
+                if i < o.heard { heard -= 1 }
+                if i < o.round { round -= 1 }
+            }
+        }
+        o.trail = move trail
+        o.heard = heard
+        o.round = round
+        let fresh = false
+        for id in ids {
+            if known.contains(id) { continue }
+            if !fresh { o.trail.truncate(o.round) }  // the next round has to be drawn again
+            fresh = true
+            if o.now == .Some(id) { o.put_now() } else {
+                o.place(o.heard + o.rng.below(o.round - o.heard + 1), id)
+            }
+        }
+    }
+    if o.now == .None && was_empty && o.ids.len() > 0 {
+        let first = if o.shuffle { o.trail[0] } else { o.ids[0] }
+        o.now = .Some(first)
+        o.find(first)
+        if o.shuffle { o.heard = 1 }
+    }
+    o.draw()
+}
+
+priv fn Order.find(mut o: Order, id: u64) {
+    o.gone = false
+    o.at = o.ids.index_of(id) ?? 0
+}
+
+priv fn Order.shuffled(mut o: Order) -> Vec<u64> {
+    let ids = o.ids.clone()
+    o.rng.shuffle(mut ids[0..ids.len()])
+    ids
+}
+
+/// Puts a track into this round.
+priv fn Order.place(mut o: Order, i: u64, id: u64) {
+    let _ = try { o.trail.insert(i, id)? } catch { NotFound {} => () }
+    o.round += 1
+}
+
+/// Counts the current track as heard now, and not again in this round.
+priv fn Order.put_now(mut o: Order) {
+    let id = o.now ?? 0
+    for i in o.heard..o.round {
+        if o.trail[i] == id {
+            let _ = o.trail.remove(i) ?? 0
+            o.round -= 1
+            break
+        }
+    }
+    o.place(o.heard, id)
+    o.heard += 1
+}
+
+/// Draws the next round as soon as the last track of this one plays, or `follows` could not name its first track.
+priv fn Order.draw(mut o: Order) {
+    if !o.shuffle { return }
+    if o.heard > o.round { o.round = o.trail.len() }  // the next round has begun
+    if o.heard > 1000 {
+        o.trail.drop_front(o.heard - 500)
+        o.round -= o.heard - 500
+        o.heard = 500
+    }
+    if o.repeat == .Off || o.heard < o.round {
+        o.trail.truncate(o.round)
+        return
+    }
+    let same = o.trail.len() > o.round && o.now == .Some(o.trail[o.round]) && o.ids.len() > 1
+    if o.trail.len() > o.round && !same { return }
+    o.trail.truncate(o.round)
+    let next = o.shuffled()
+    if next.len() > 1 && o.now == .Some(next[0]) { next.swap(0, 1 + o.rng.below(next.len() - 1)) }
+    o.trail.append_copy(next)
+}
+
+priv fn heard_to_the_end(mut o: Order) -> Vec<u64> {
+    let heard: Vec<u64> = []
+    if o.current() is .Some(id) { heard.push(id) }
+    while heard.len() < 1000 && o.advance() is .Some(id) { heard.push(id) }
+    heard
+}
+
+test "a list plays from its first track to its last, then stops" {
+    let o = Order.new(7)
+    assert o.current() == .None && o.follows() == .None && o.skip() == .None && o.back() == .None
+    o.sync([1, 2, 3])
+    assert heard_to_the_end(mut o) == [1, 2, 3]
+    assert o.current() == .None && o.follows() == .None
+    assert o.back() == .Some(3)                    // back from the end is the last track
+    assert o.back() == .Some(2) && o.back() == .Some(1) && o.back() == .Some(1)
+}
+test "a list that was empty starts at its first new track" {
+    let o = Order.new(7)
+    o.sync([1])
+    o.sync([])
+    assert o.current() == .Some(1)                 // it plays to its end
+    assert o.advance() == .None
+    o.sync([8, 9])
+    assert o.current() == .Some(8)
+}
+test "playing a track that is not in the list changes nothing" {
+    let o = Order.new(7)
+    o.sync([1, 2, 3])
+    assert !o.play(9) && o.current() == .Some(1)
+    assert o.play(3) && o.current() == .Some(3) && o.follows() == .None
+}
+test "what follows is always what comes" {
+    let rng = std.rand.seeded(99)
+    let o = Order.new(7)
+    let ids: Vec<u64> = [1, 2, 3, 4, 5]
+    let fresh: u64 = 6
+    o.sync(ids)
+    for _ in 0..2000 {
+        match rng.below(10) {
+            0 => { let _ = o.skip() }
+            1 => { let _ = o.back() }
+            2 => { let _ = o.play(rng.below(fresh)) }
+            3 => o.set_shuffle(rng.below(2) == 0)
+            4 => o.set_repeat(match rng.below(3) { 0 => .Off, 1 => .All, _ => .One })
+            5 => {
+                ids.insert(rng.below(ids.len() + 1), fresh)?
+                fresh += 1
+                o.sync(ids)
+            }
+            6 => if ids.len() > 0 {
+                let _ = ids.remove(rng.below(ids.len()))?
+                o.sync(ids)
+            }
+            7 => {
+                rng.shuffle(mut ids[0..ids.len()])
+                o.sync(ids)
+            }
+            _ => {
+                let said = o.follows()
+                assert o.follows() == said
+                assert o.advance() == said
+                assert o.current() == said
+            }
+        }
+        if o.follows() is .Some(id) { assert ids.contains(id) || o.current() == .Some(id) }
+    }
+}
+test "shuffle plays everything once before anything twice" {
+    let o = Order.new(7)
+    o.sync([1, 2, 3, 4, 5])
+    assert o.play(3)
+    o.set_shuffle(true)
+    assert o.current() == .Some(3)                 // the music does not jump
+    let heard = heard_to_the_end(mut o)
+    heard.sort()
+    assert heard == [1, 2, 3, 4, 5]
+}
+test "shuffle really shuffles, and differently each time" {
+    let seen: Set<u64> = Set.new()
+    for seed in 0..50 {
+        let o = Order.new(seed)
+        o.sync([1, 2, 3, 4, 5])
+        o.set_shuffle(true)
+        let number: u64 = 0
+        for id in heard_to_the_end(mut o) { number = number * 10 + id }
+        seen.insert(number)
+    }
+    assert seen.len() > 10
+}
+test "a new round does not start with the last track" {
+    for seed in 0..200 {
+        let o = Order.new(seed)
+        o.sync([1, 2, 3, 4, 5])
+        o.set_repeat(.All)
+        o.set_shuffle(true)
+        let heard: Vec<u64> = [o.current() ?? 0]
+        while heard.len() < 15 { heard.push(o.advance() ?? 0) }
+        for round in 0..3 {
+            let part = heard.slice(round * 5, round * 5 + 5)
+            part.sort()
+            assert part == [1, 2, 3, 4, 5]
+        }
+        assert heard[4] != heard[5] && heard[9] != heard[10]
+    }
+}
+test "back goes through what was heard" {
+    let o = Order.new(3)
+    o.sync([1, 2, 3, 4, 5, 6])
+    o.set_shuffle(true)
+    let heard: Vec<u64> = [o.current() ?? 0]
+    for _ in 0..3 { heard.push(o.advance() ?? 0) }
+    assert o.back() == .Some(heard[2])
+    assert o.back() == .Some(heard[1])
+    assert o.back() == .Some(heard[0])
+    assert o.back() == .Some(heard[0])             // there is nothing before the first
+    assert o.skip() == .Some(heard[1])             // and forward again the same way
+}
+test "a track chosen while shuffling is not played again in this round" {
+    let o = Order.new(3)
+    o.sync([1, 2, 3, 4, 5])
+    o.set_shuffle(true)
+    let first = o.current() ?? 0
+    let chosen = o.follows() ?? 0
+    let _ = o.advance()
+    let _ = o.back()
+    assert o.play(chosen)
+    let heard = heard_to_the_end(mut o)
+    heard.push(first)
+    heard.sort()
+    assert heard == [1, 2, 3, 4, 5]
+}
+test "repeat one repeats, but Next still moves on" {
+    let o = Order.new(7)
+    o.sync([1, 2])
+    o.set_repeat(.One)
+    assert o.follows() == .Some(1) && o.advance() == .Some(1)
+    assert o.skip() == .Some(2)
+    assert o.skip() == .Some(1)
+}
+test "repeat all goes round, also with a single track" {
+    let o = Order.new(7)
+    o.sync([1, 2])
+    o.set_repeat(.All)
+    assert o.advance() == .Some(2) && o.advance() == .Some(1)
+    for shuffle in [false, true] {
+        let one = Order.new(7)
+        one.sync([4])
+        one.set_repeat(.All)
+        one.set_shuffle(shuffle)
+        for _ in 0..3 { assert one.follows() == .Some(4) && one.advance() == .Some(4) }
+        one.set_repeat(.Off)
+        assert one.follows() == .None
+    }
+}
+test "removing the playing track lets it finish" {
+    let o = Order.new(7)
+    o.sync([1, 2, 3, 4])
+    assert o.play(2)
+    o.sync([1, 3, 4])
+    assert o.current() == .Some(2) && o.follows() == .Some(3)
+    o.sync([1, 4])                                 // and the one after it goes too
+    assert o.follows() == .Some(4)
+    o.set_repeat(.One)
+    assert o.follows() == .Some(4)                 // a removed track does not repeat
+    assert o.back() == .Some(1)
+}
+test "removing the playing track while shuffling lets it finish" {
+    let o = Order.new(7)
+    o.sync([1, 2, 3, 4])
+    o.set_shuffle(true)
+    let first = o.current() ?? 0
+    let then = o.follows() ?? 0
+    let left: Vec<u64> = [1, 2, 3, 4]
+    left.retain(|id| id != first)
+    o.sync(left)
+    assert o.current() == .Some(first) && o.follows() == .Some(then)
+    o.sync([1, 2, 3, 4])                           // taken back
+    assert o.current() == .Some(first) && o.follows() == .Some(then)
+    let heard = heard_to_the_end(mut o)
+    heard.sort()
+    assert heard == [1, 2, 3, 4]
+}
+test "tracks added while shuffling still come in this round" {
+    let o = Order.new(7)
+    o.sync([1, 2, 3])
+    o.set_shuffle(true)
+    o.set_repeat(.All)
+    let heard: Vec<u64> = [o.current() ?? 0]
+    heard.push(o.advance() ?? 0)
+    o.sync([1, 2, 3, 4, 5])
+    for _ in 0..3 { heard.push(o.advance() ?? 0) }
+    heard.sort()
+    assert heard == [1, 2, 3, 4, 5]
+}
+test "moving tracks while shuffling does not change what follows" {
+    let o = Order.new(7)
+    o.sync([1, 2, 3, 4, 5])
+    o.set_shuffle(true)
+    let then = o.follows()
+    o.sync([5, 4, 3, 2, 1])
+    assert o.follows() == then
+}
