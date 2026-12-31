@@ -4,8 +4,12 @@ namespace ears
 pub const STEP: u64 = 512
 /// Pitches from 40 to 16,000 Hz, equally wide to the ear.
 pub const BANDS: u64 = 96
-/// Samples of the wave that is shown.
+/// Steps of the wave that is shown, and samples in each: 21 ms together, a whole swing of a low note.
 pub const WAVE: u64 = 512
+priv const SPAN: u64 = 2
+priv const SEARCH: u64 = 1200     // samples in which it may start: a swing of 40 Hz
+priv const WIDTHS: [u64; 3] = [256, 64, 16]
+priv const EVEN: [f32; 3] = [1.0, 2.0, 4.0]   // a sum of four times as many samples is twice as large, for hiss
 
 /// What is heard at one moment. All from 0 to 1, but the waves, which go from -1 to 1.
 pub struct Signals {
@@ -196,21 +200,39 @@ fn mix(a: f32, b: f32, part: f32) -> f32 { a + (b - a) * part }
 /// A sample as it should be: a number, and not far beyond the loudest there is.
 fn clean(x: f32) -> f32 { if x >= 0.0 - 4.0 && x <= 4.0 { x } else if x > 4.0 { 4.0 } else if x < 0.0 - 4.0 { 0.0 - 4.0 } else { 0.0 } }
 
-/// The wave around sample `at`, at a level of its own. It starts where it rises through zero, so that a steady tone stands still.
+/// The wave around sample `at`, at a level of its own: each step is SPAN samples. It starts where the sound rises most, wide swings
+/// counting as much as narrow ones. A note comes back to that place in every swing, so a steady one stands still.
 fn Ears.wave(e: Ears, at: u64, mut s: Signals) {
-    let from = if at > WAVE { at - WAVE } else { 0 }
-    for i in 0..WAVE / 2 {
-        let k = from + i
-        if k + 1 >= e.got || k + KEEP <= e.got { break }
-        let was = e.left[k % KEEP] + e.right[k % KEEP]
-        if was < 0.0 && e.left[(k + 1) % KEEP] + e.right[(k + 1) % KEEP] >= 0.0 { from = k + 1; break }
+    let first = if at > SEARCH { at - SEARCH } else { 0 }
+    let from = first
+    // For each width: what comes after a place, less what came before it.
+    let rise: [f32; 3] = [0.0; 3]
+    for w in 0..WIDTHS.len() {
+        for i in 0..WIDTHS[w] { rise[w] += e.mixed(first + i) - if first > i { e.mixed(first - i - 1) } else { 0.0 } }
+    }
+    let best: f32 = 0.0 - 1.0e9
+    for k in first..first + SEARCH {
+        let now: f32 = 0.0
+        for w in 0..WIDTHS.len() {
+            now += rise[w] * EVEN[w]
+            let wide = WIDTHS[w]
+            rise[w] += e.mixed(k + wide) - 2.0 * e.mixed(k) + if k >= wide { e.mixed(k - wide) } else { 0.0 }
+        }
+        if now > best { best = now; from = k }
     }
     let row = std.num.min(at / STEP, if e.done > 0 { e.done - 1 } else { 0 })
-    let scale = if e.done > 0 && e.done - row <= ROWS { 1.0 / e.scales[row % ROWS * SCALES + CURVES + 1] } else { 0.0 }
+    let scale = if e.done > 0 && e.done - row <= ROWS { 1.0 / e.scales[row % ROWS * SCALES + CURVES + 1] / SPAN.to_f32() } else { 0.0 }
     for i in 0..WAVE {
-        let k = from + i
-        let there = k < e.got && k + KEEP > e.got
-        s.left[i] = if there { std.f32.min(std.f32.max(e.left[k % KEEP] * scale, 0.0 - 1.0), 1.0) } else { 0.0 }
-        s.right[i] = if there { std.f32.min(std.f32.max(e.right[k % KEEP] * scale, 0.0 - 1.0), 1.0) } else { 0.0 }
+        let l: f32 = 0.0
+        let r: f32 = 0.0
+        for j in 0..SPAN {
+            let k = from + i * SPAN + j
+            if e.has(k) { l += e.left[k % KEEP]; r += e.right[k % KEEP] }
+        }
+        s.left[i] = std.f32.min(std.f32.max(l * scale, 0.0 - 1.0), 1.0)
+        s.right[i] = std.f32.min(std.f32.max(r * scale, 0.0 - 1.0), 1.0)
     }
 }
+fn Ears.has(e: Ears, k: u64) -> bool { k < e.got && k + KEEP > e.got }
+/// Both sides, but not evenly: opposite ones would be silence.
+fn Ears.mixed(e: Ears, k: u64) -> f32 { if e.has(k) { e.left[k % KEEP] + 0.7 * e.right[k % KEEP] } else { 0.0 } }
