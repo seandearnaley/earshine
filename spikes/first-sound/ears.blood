@@ -1,0 +1,129 @@
+/// What the visual knows about the sound: sixteen bands and a kick detector, read at the moment
+/// the listener hears.
+namespace first_sound
+
+pub const HIST: u64 = 131072 // frames of decoded song kept, about 2.7 s
+pub const N: u64 = 2048
+pub const BANDS: u64 = 16
+priv const LOW_HZ: f64 = 40.0
+priv const HIGH_HZ: f64 = 14000.0
+
+pub struct Ears {
+    pub rate: f64
+    pub hist: Vec<f32>
+    pub written: u64 = 0
+    pub bands: Vec<f32>
+    pub bass: f32 = 0.0
+    pub treble: f32 = 0.0
+    pub kick: f32 = 0.0
+    pub since: f32 = 10.0
+    pub kicks: u64 = 0
+    priv low_avg: f32 = 0.0
+    priv low_was: f32 = 0.0
+    priv win: Vec<f32>
+    priv re: Vec<f32>
+    priv im: Vec<f32>
+}
+
+pub fn Ears.new(rate: u64) -> Ears {
+    Ears {
+        rate: rate.to_f64()
+        hist: Vec.filled(HIST, 0.0)
+        bands: Vec.filled(BANDS, 0.0)
+        win: audio.hann_window(N)
+        re: Vec.filled(N, 0.0)
+        im: Vec.filled(N, 0.0)
+    }
+}
+
+/// Keeps a mono copy of stereo frames that are on their way to the speakers.
+pub fn Ears.keep(mut e: Ears, stereo: [f32]) {
+    for i in 0..stereo.len() / 2 {
+        e.hist[(e.written + i) % HIST] = (stereo[i * 2] + stereo[i * 2 + 1]) * 0.5
+    }
+    e.written += stereo.len() / 2
+}
+
+/// Reads the sound around song frame `at`, `dt` seconds after the last look.
+pub fn Ears.listen(mut e: Ears, at: u64, dt: f32) {
+    for i in 0..N {
+        let f = at + i
+        let here = f >= N / 2 && f - N / 2 < e.written && f - N / 2 + HIST > e.written
+        e.re[i] = if here { e.hist[(f - N / 2) % HIST] * e.win[i] } else { 0.0 }
+        e.im[i] = 0.0
+    }
+    audio.fft_radix2_inplace(mut e.re, mut e.im, N)
+
+    let hz = e.rate / N.to_f64()
+    let ratio = std.f64.pow(HIGH_HZ / LOW_HZ, 1.0 / BANDS.to_f64())
+    let fall = std.f64.exp(0.0 - dt.to_f64() * 9.0).to_f32()
+    let edge = LOW_HZ
+    let low: f32 = 0.0
+    for b in 0..BANDS {
+        let lo = (edge / hz).to_u64()
+        edge = edge * ratio
+        let hi = (edge / hz).to_u64()
+        let peak: f32 = 0.0
+        for k in lo..=hi {
+            let p = e.re[k] * e.re[k] + e.im[k] * e.im[k]
+            if p > peak { peak = p }
+        }
+        if b < 3 && peak > low { low = peak }
+        // Full-scale sine = 0 dB. Music falls with pitch, so higher bands get a lift.
+        let quarter = N.to_f64() / 4.0
+        let db = 10.0 * std.f64.log10(peak.to_f64() / (quarter * quarter) + 0.000000001) + b.to_f64() * 1.6
+        let now = clamp01(((db + 52.0) / 46.0).to_f32())
+        let old = e.bands[b] * fall
+        e.bands[b] = if now > old { now } else { old }
+    }
+    e.bass = (e.bands[0] + e.bands[1] + e.bands[2]) / 3.0
+    e.treble = (e.bands[12] + e.bands[13] + e.bands[14] + e.bands[15]) / 4.0
+
+    // A kick is low energy that jumps well above its recent average.
+    let level = std.f64.sqrt(low.to_f64()).to_f32() / (N.to_f32() / 4.0)
+    e.since += dt
+    e.kick = e.kick * std.f64.exp(0.0 - dt.to_f64() * 7.0).to_f32()
+    if level > e.low_avg * 1.3 + 0.03 && level > e.low_was && e.since > 0.22 {
+        e.kick = 1.0
+        e.since = 0.0
+        e.kicks += 1
+    }
+    e.low_was = level
+    e.low_avg += (level - e.low_avg) * clamp01(dt * 5.0)
+}
+
+pub fn clamp01(x: f32) -> f32 { if x > 1.0 { 1.0 } else if x > 0.0 { x } else { 0.0 } }
+
+priv fn tone(hz: f64, amp: f64) -> Ears {
+    let e = Ears.new(48000)
+    let s: Vec<f32> = []
+    for i in 0..9600 {
+        let v = (amp * std.f64.sin(2.0 * std.f64.PI * hz * i.to_f64() / 48000.0)).to_f32()
+        s.push(v)
+        s.push(v)
+    }
+    e.keep(s)
+    e
+}
+
+priv fn loudest(e: Ears) -> u64 {
+    let best: u64 = 0
+    for b in 1..BANDS { if e.bands[b] > e.bands[best] { best = b } }
+    best
+}
+
+test "a bass note lights a low band and a high note a high one" {
+    let a = tone(60.0, 0.5)
+    a.listen(4800, 0.016)
+    assert loudest(a) < 3
+    let b = tone(9000.0, 0.5)
+    b.listen(4800, 0.016)
+    assert loudest(b) > 12
+}
+
+test "silence is dark and past the decoded end is safe" {
+    let e = Ears.new(48000)
+    e.listen(0, 0.016)
+    e.listen(999999, 0.016)
+    assert e.bass == 0.0 && e.treble == 0.0 && e.kicks == 0
+}

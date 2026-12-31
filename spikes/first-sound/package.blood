@@ -1,0 +1,35 @@
+/// THROWAWAY SPIKE: one song, one visual. Not the start of Earshine's code.
+Package {
+    name: "first_sound"
+    toolchain: "0.0.28"
+    entry: "first_sound.main"
+    caps: [.Stdio, .Env, .Fs]
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "audio", source: .Blood }
+        Dep { name: "shader", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["ear_*", "vis_*"]
+        macos: Link {
+            c_sources: ["app.m"]
+            c_flags: ["-fobjc-arc", "-O2"]
+            frameworks: ["Foundation", "AudioToolbox", "CoreAudio", "Metal", "QuartzCore"]
+        }
+        linux: Link {
+            c_sources: ["port.c", "sound_linux.c"]
+            c_flags: ["-std=gnu23", "-O2", "-D_GNU_SOURCE"]
+            libs: ["wgpu_native", "pipewire-0.3", "avformat", "avcodec", "swresample", "avutil", "m"]
+        }
+        windows: Link {
+            c_sources: ["port.c", "sound_win.c"]
+            // Unpack wgpu-native v29 (msvc release) into wgpu/ beside this file.
+            include_dirs: ["wgpu/include"]
+            c_flags: ["-std=gnu23", "-O2", "-D_CRT_SECURE_NO_WARNINGS"]
+            libs: ["wgpu_native.dll", "ole32", "avrt", "mfplat", "mfreadwrite", "mfuuid", "dxgi"]
+            // Loaded on first use, so the tests run without it.
+            ld_flags: ["-Lwgpu/lib", "-Wl,/DELAYLOAD:wgpu_native.dll"]
+        }
+    }
+}

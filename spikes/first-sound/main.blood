@@ -1,0 +1,265 @@
+/// THROWAWAY SPIKE. Plays one song and draws one shader in time with it.
+///   first_sound SONG [--volume 0..1] [--seconds N] [--stall MS] [--pause-at SECONDS] [--res PERCENT] [--ahead MS] [--shot FILE.png --shot-at SECONDS]
+/// Space plays and pauses, Escape quits. `--seconds` quits by itself and prints measurements.
+namespace first_sound
+
+extern service Sound {
+    fn open(path: [u8], volume: f64, tape_seconds: u64) -> u64 = "ear_open"
+    fn length() -> u64 = "ear_length"
+    fn read(mut dst: [f32]) -> u64 = "ear_read"
+    fn space() -> u64 = "ear_space"
+    fn push(src: [f32]) = "ear_push"
+    fn start() -> u64 = "ear_start"
+    fn play(on: u32) = "ear_play"
+    fn heard(at_ns: u64) -> i64 = "ear_heard"
+    fn stall(ms: u32) = "ear_stall"
+    fn report(mut dst: [u8]) -> u64 = "ear_report"
+}
+
+extern service Picture {
+    fn open(msl: [u8]) -> u64 = "vis_open"
+    fn error(mut dst: [u8]) -> u64 = "vis_error"
+    fn hook(host: u64) = "vis_hook"
+    fn lag() -> u64 = "vis_lag"
+    fn draw(frame: [u8], params: [u8], w: u32, h: u32, tick: u64, at: u64) -> u64 = "vis_draw"
+    fn read(mut rgba: [u8]) -> u64 = "vis_read"
+}
+
+const W: f32 = 1100.0
+const H: f32 = 720.0
+const CHUNK: u64 = 2048
+
+@derive(Copy, Eq, Show) pub enum Msg { Toggle, Quit }
+
+pub struct App {
+    name: str
+    playing: bool = true
+    seconds: u64 = 0
+    length: u64 = 0
+    done: f32 = 0.0
+    picture: ui.ImageId
+}
+
+struct Options { song: str = "", volume: f64 = 1.0, seconds: u64 = 0, stall: u64 = 0, pause_at: u64 = 0, res: u32 = 100, ahead: u64 = 0, shot: str = "", shot_at: u64 = 0 }
+
+fn clock(s: u64) -> str {
+    let r = s % 60
+    if r < 10 { "${s / 60}:0$r" } else { "${s / 60}:$r" }
+}
+
+fn draw(s: App, mut v: ui.View<Msg>) {
+    let w = v.width()
+    let h = v.height()
+    let dim = ui.Color.srgb(255u8, 236u8, 220u8, 0.62)
+    let bright = ui.Color.srgb(255u8, 246u8, 236u8, 0.96)
+    v.stack("root", ui.Box.fill()) { mut v =>
+        v.key(ui.KeyIn.Space, ui.Mods {}, Msg.Toggle)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Quit)
+        v.image("visual", ui.Size { w, h }, s.picture)
+        v.col("chrome", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(26.0), gap: 12.0 }) { mut v =>
+            v.row("line", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+                let pill = v.style(ui.Style {
+                    pad: ui.Insets { left: 16.0, top: 7.0, right: 16.0, bottom: 7.0, specified: true }
+                    corners: .Capsule
+                    bg: .Some(ui.Color.srgb(255u8, 240u8, 226u8, 0.13))
+                    hover_bg: .Some(ui.Color.srgb(255u8, 240u8, 226u8, 0.22))
+                    color: .Some(bright)
+                })
+                v.button_styled("play", if s.playing { "Pause" } else { "Play" }, pill, Msg.Toggle)
+                v.text("name", s.name, v.style(ui.Style { color: .Some(bright) }))
+                v.text("time", "${clock(s.seconds)} / ${clock(s.length)}", v.style(ui.Style { color: .Some(dim) }))
+            }
+            v.stack("track", ui.Box { h: .Fixed(3.0) }) { mut v =>
+                v.rect("all", ui.Box { h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(ui.Color.srgb(255u8, 240u8, 226u8, 0.16)), corners: .Capsule }) })
+                v.rect("done", ui.Box { w: .Fixed((w - 52.0) * s.done), h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(ui.Color.srgb(255u8, 178u8, 92u8, 0.95)), corners: .Capsule }) })
+            }
+        }
+    }
+}
+
+fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Toggle => s.playing = !s.playing
+        .Quit => cmds.quit()
+    }
+    cmds
+}
+
+/// Tops the buffer up from the decoder, at most `most` chunks at a time.
+fn feed(mut ears: Ears, mut chunk: Vec<f32>, most: u64) needs { Sound } {
+    for _ in 0..most {
+        if Sound.space() < CHUNK { return }
+        let got = Sound.read(mut chunk)
+        if got == 0 { return }
+        let fresh = chunk.view_of()[0..got * 2]
+        Sound.push(fresh)
+        ears.keep(fresh)
+    }
+}
+
+fn options() -> Options needs { std.sys.Env } fails { std.Malformed, std.Overflow } {
+    let o = Options {}
+    let a = std.os.args()
+    let i: u64 = 0
+    while i < a.len() {
+        let next = if i + 1 < a.len() { a[i + 1].clone() } else { "" }
+        match a[i] {
+            "--volume" => { o.volume = std.num.parse_f64(next)?; i += 1 }
+            "--seconds" => { o.seconds = std.num.parse_u64(next)?; i += 1 }
+            "--stall" => { o.stall = std.num.parse_u64(next)?; i += 1 }
+            "--pause-at" => { o.pause_at = std.num.parse_u64(next)?; i += 1 }
+            "--ahead" => { o.ahead = std.num.parse_u64(next)?; i += 1 }
+            "--res" => { o.res = std.num.parse_u64(next)?.to_u32(); i += 1 }
+            "--shot" => { o.shot = next; i += 1 }
+            "--shot-at" => { o.shot_at = std.num.parse_u64(next)?; i += 1 }
+            _ => o.song = a[i].clone()
+        }
+        i += 1
+    }
+    o
+}
+
+fn native_text(n: u64, bytes: Vec<u8>) -> str { std.text.from_utf8_slice(bytes.view_of()[0..n]) catch { _ => "(unreadable)" } }
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.Overflow, shader.Error } {
+    provide { std.sys.Host, ui.WindowHost, ui.MacUnsafeHost, Sound, Picture } {
+        let o = options()?
+        if o.song.is_empty() {
+            std.sys.Stdio.eprintln("usage: first_sound SONG [--volume 0..1] [--seconds N]")
+            return 64
+        }
+        let text: Vec<u8> = Vec.filled(4096, 0u8)
+        let marks = ""
+        let m0 = std.perf.now_ns()
+
+        let sh = ui.Window.open(W, H, "first sound (throwaway test)", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2 }
+        defer sh.close()
+        marks.push("window ${(std.perf.now_ns() - m0) / 1000000}")
+
+        let look = shader.load_source("corona", std.sys.Fs.read_text("corona.wgsl")?)?
+        let mac = std.os.target() is .MacOs
+        let windows = std.os.target() is .Windows
+        let msl = if mac { look.msl()? } else { look.wgsl().to_owned() }
+        marks.push(", shader translated ${(std.perf.now_ns() - m0) / 1000000}")
+        if Picture.open(msl) == 0 {
+            let n = Picture.error(mut text)
+            std.sys.Stdio.eprintln("shader: ${native_text(n, text)}")
+            return 3
+        }
+        Picture.hook(sh.host_handle())
+        marks.push(", shader compiled ${(std.perf.now_ns() - m0) / 1000000}")
+
+        let rate = Sound.open(o.song, o.volume, o.seconds + 2)
+        if rate == 0 {
+            std.sys.Stdio.eprintln("cannot play ${o.song}")
+            return 4
+        }
+        marks.push(", song and output open ${(std.perf.now_ns() - m0) / 1000000}")
+        let ears = Ears.new(rate)
+        let chunk: Vec<f32> = Vec.filled(CHUNK * 2, 0.0)
+        feed(mut ears, mut chunk, 64)
+        if Sound.start() == 0 { return 5 }
+        Sound.play(1)
+        marks.push(", playing ${(std.perf.now_ns() - m0) / 1000000} ms after main")
+
+        let parts = o.song.split("/")
+        let app = App { name: parts.pop() ?? "", length: Sound.length() / rate, picture: if mac { ui.ImageId.external(ui.ExternalSlot { raw: 1u32 }) } else { ui.ImageId.none() } }
+        let was_playing = true
+        let scene = ui.Scene.open<Msg>(64, W, H)
+        let type_ = ui.OutlineText { advance: 8.0 }
+        let ev: Vec<ui.engine.HostEvent> = Vec.filled(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+        let slot = ui.ExternalSlot { raw: 1u32 }
+        let rgba: Vec<u8> = []
+        let began = std.perf.now_ns()
+        let tick: u64 = began
+        let drawn: u64 = 0
+        let time: f32 = 0.0
+        let stalled = false
+        let shot = false
+        let paused = false
+        let resumed = false
+        let kicks_at = ""
+
+        while sh.poll_inputs_with(8, mut ev, mut scene, mut app, type_, draw, on) {
+            for i in 0..ev.len() {
+                if ev[i].kind == ui.engine.EV_TICK && ev[i].t_ns > tick { tick = ev[i].t_ns }
+            }
+            if app.playing != was_playing {
+                was_playing = app.playing
+                Sound.play(if was_playing { 1 } else { 0 })
+            }
+            feed(mut ears, mut chunk, 4)
+
+            if tick != drawn {
+                let dt = if drawn == 0 { 0.0 } else { clamp01(((tick - drawn).to_f64() / 1000000000.0).to_f32()) }
+                drawn = tick
+                time += dt
+                // The song frame that will be heard when this picture is on the glass.
+                let at = tick + Picture.lag() + o.ahead * 1000000
+                let heard = Sound.heard(at)
+                if heard >= 0 {
+                    let before = ears.kicks
+                    ears.listen(heard.to_u64(), dt)
+                    if ears.kicks != before { kicks_at.push(" ${heard.to_u64() * 1000 / rate}") }
+                    let len = Sound.length()
+                    let pos = if len > 0 { heard.to_u64() % len } else { 0 }
+                    app.seconds = pos / rate
+                    app.done = if len > 0 { (pos.to_f64() / len.to_f64()).to_f32() } else { 0.0 }
+                }
+                let px = sh.pixel_size()
+                // Blood's Linux windows do not say how many pixels they have.
+                let full = if px.is_empty() { (W.to_u32(), H.to_u32()) } else { (px.w, px.h) }
+                let (pw, ph) = (full.0 * o.res / 100, full.1 * o.res / 100)
+                let b: view Vec<f32> = ears.bands
+                let vals: Vec<shader.V> = [
+                    shader.vf(4, b[0], b[1], b[2], b[3]), shader.vf(4, b[4], b[5], b[6], b[7]),
+                    shader.vf(4, b[8], b[9], b[10], b[11]), shader.vf(4, b[12], b[13], b[14], b[15]),
+                    shader.vf1(ears.bass), shader.vf1(ears.treble), shader.vf1(ears.kick), shader.vf1(ears.since),
+                ]
+                let frame = shader.pack_frame(shader.frame_values(pw.to_u64(), ph.to_u64(), time, 2.0, 0.5, 0.5, 1.0))
+                let tex = Picture.draw(frame, shader.pack_params(look.schema(), vals), pw, ph, tick, at)
+                if mac {
+                    let _ = sh.bind_external(slot, .MetalTexture, tex, true)
+                } else {
+                    let need = pw.to_u64() * ph.to_u64() * 4
+                    if rgba.len() != need { rgba = Vec.filled(need, 0u8) }
+                    if Picture.read(mut rgba) == 1 {
+                        if windows {
+                            if sh.upload_external(slot, rgba, pw.to_u64(), ph.to_u64(), .Rgba8) { app.picture = ui.ImageId.external(slot) }
+                        } else {
+                            app.picture = sh.replace_image(app.picture, rgba, pw.to_u64(), ph.to_u64())
+                        }
+                    }
+                }
+                scene.invalidate()
+            }
+            let kind = scene.step_with(app, mut sh, type_, draw)
+            if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut scene, kind, true) }
+
+            let up = (std.perf.now_ns() - began) / 1000000
+            if !shot && !o.shot.is_empty() && up >= o.shot_at * 1000 {
+                shot = true
+                if !sh.screenshot(o.shot) { std.sys.Stdio.eprintln("no screenshot") }
+            }
+            if o.pause_at > 0 && !paused && up >= o.pause_at * 1000 {
+                paused = true
+                app.playing = false
+            }
+            if paused && !resumed && up >= o.pause_at * 1000 + 1000 {
+                resumed = true
+                app.playing = true
+            }
+            if !stalled && o.stall > 0 && up >= 5000 {
+                stalled = true
+                Sound.stall(o.stall.to_u32())
+            }
+            if o.seconds > 0 && up >= o.seconds * 1000 { break }
+        }
+        if o.seconds > 0 {
+            let n = Sound.report(mut text)
+            std.sys.Stdio.write_out("song       ${app.name}\n${native_text(n, text)}kicks      ${ears.kicks} seen\nsteps      $marks\nkick ms   $kicks_at\n")?
+        }
+    }
+    0
+}
