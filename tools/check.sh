@@ -6,7 +6,8 @@ wgpu="$PWD/visual/wgpu"
 case "$(uname -s)" in
 Darwin) [ -f "$wgpu/libwgpu_native.a" ] ;;
 Linux) [ -f "$wgpu/libwgpu_native.so" ] && export LD_LIBRARY_PATH="$wgpu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;
-*) [ -f "$wgpu/wgpu_native.dll" ] && export PATH="$wgpu:$PATH" ;;
+# PATH has it too, for the test that Earshine does not look there.
+*) [ -f "$wgpu/wgpu_native.dll" ] && export PATH="$wgpu:$PATH" ES_WGPU="$(cygpath -w "$wgpu/wgpu_native.dll")" ;;
 esac || { echo "The graphics library is missing. Run tools/build_wgpu.sh once." >&2; exit 1; }
 blood check
 blood test

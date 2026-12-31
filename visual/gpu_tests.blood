@@ -31,7 +31,9 @@ fn paint(body: str) -> str {
 fn wait_ms(ms: i64) needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(ms)) ?? () }
 
 /// False when this computer has no graphics chip we can use.
-fn opened() -> bool needs { Gpu, std.tasks.Tasks } {
+fn opened() -> bool needs { Gpu, std.tasks.Tasks, std.sys.Env } {
+    // On Windows the program finds the graphics library beside itself only, and a test program has none there.
+    Gpu.library(std.bytes.of_str(std.sys.Env.var_non_empty("ES_WGPU") ?? ""))
     for _ in 0..5000 {
         match Gpu.open(1) { 0 => wait_ms(2), 1 => { return true }, _ => { return false } }
     }
@@ -89,14 +91,26 @@ fn near(got: u8, want: u64, off: u64) -> bool {
 const NONE: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
 
 test "this computer has a graphics chip for the tests" {
-    provide { Gpu, std.tasks.PoolTasks } {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
         assert opened()
         Gpu.close()
     }
 }
 
+test "only the library beside the program is used" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        // Windows only. tools/check.sh puts one in PATH, where anyone could have put another.
+        if std.sys.Env.var_non_empty("ES_WGPU") is .None { return }
+        Gpu.library([])
+        let is = Gpu.open(1)
+        for _ in 0..5000 { if is == WORKING { wait_ms(2); is = Gpu.open(1) } }
+        Gpu.close()
+        assert is == FAILED
+    }
+}
+
 test "a plain colour comes back" {
-    provide { Gpu, std.tasks.PoolTasks } {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
         if !opened() { return () }
         assert made(paint("return vec4f(1.0, 0.5, 0.0, 1.0);")) == 1
         let s = shot(64, 64, NONE, 7)
@@ -110,7 +124,7 @@ test "a plain colour comes back" {
 }
 
 test "the last picture can be built on" {
-    provide { Gpu, std.tasks.PoolTasks } {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
         if !opened() { return () }
         assert made(paint("return textureLoad(before, vec2i(at.xy), 0) + vec4f(0.1);")) == 1
         for i in 1..5 { assert shot(32, 32, NONE, i).tag == i }
@@ -123,7 +137,7 @@ test "the last picture can be built on" {
 }
 
 test "only finished pictures are handed out" {
-    provide { Gpu, std.tasks.PoolTasks } {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
         if !opened() { return () }
         assert made(paint("return vec4f(params.x / 255.0, params.y / 255.0, 0.0, 1.0);")) == 1
         let nothing = floats([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
@@ -158,7 +172,7 @@ test "only finished pictures are handed out" {
 }
 
 test "a broken visual leaves the one before" {
-    provide { Gpu, std.tasks.PoolTasks } {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
         if !opened() { return () }
         assert made(paint("return vec4f(0.0, 1.0, 0.0, 1.0);")) == 1
         assert shot(16, 16, NONE, 1).rgba[1] == 255
@@ -173,11 +187,12 @@ test "a broken visual leaves the one before" {
     }
 }
 
-/// The graphics driver keeps up to about 55 MB in reserve once it had to. A forgotten picture costs 3 MB or more, each time.
-const RESERVE: u64 = 60_000_000
+/// The graphics driver keeps up to about 66 MB in reserve once it had to, and then no more: level over 400 rounds. A forgotten
+/// picture costs 3 MB or more each time, which is 900 MB in these tests.
+const RESERVE: u64 = 100_000_000
 
 test "other sizes, also silly ones" {
-    provide { Gpu, sound.Use, std.tasks.PoolTasks } {
+    provide { Gpu, std.sys.Host, sound.Use, std.tasks.PoolTasks } {
         if !opened() { return () }
         assert made(paint("return vec4f(1.0);")) == 1
         let start: u64 = 0
@@ -195,7 +210,7 @@ test "other sizes, also silly ones" {
 }
 
 test "closing gives the memory back" {
-    provide { Gpu, sound.Use, std.tasks.PoolTasks } {
+    provide { Gpu, std.sys.Host, sound.Use, std.tasks.PoolTasks } {
         if !opened() { return () }
         Gpu.close()
         let start: u64 = 0
@@ -211,7 +226,7 @@ test "closing gives the memory back" {
 }
 
 test "no device is an answer" {
-    provide { Gpu, std.tasks.PoolTasks } {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
         Gpu.fake_none(1)
         assert !opened()
         let text: Vec<u8> = Vec.filled(512, 0)
@@ -225,7 +240,7 @@ test "no device is an answer" {
 }
 
 test "a lost device is told, and opens again" {
-    provide { Gpu, std.tasks.PoolTasks } {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
         if !opened() { return () }
         assert made(paint("return vec4f(1.0);")) == 1
         assert shot(16, 16, NONE, 1).tag == 1 && Gpu.lost() == 0

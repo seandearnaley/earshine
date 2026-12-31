@@ -32,5 +32,6 @@ uint64_t es_vis_pixels(uint8_t *rgba, size_t bytes); // that picture's bytes, on
 uint32_t es_vis_lost(void); // 1 when the graphics chip is gone. Close, then open again
 
 // For tests.
+void es_vis_library(const uint8_t *path, size_t bytes); // Windows: where the graphics library is, when not beside the program
 void es_vis_fake_none(uint32_t on);
 void es_vis_fake_lost(void);

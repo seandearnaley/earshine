@@ -171,10 +171,26 @@ static WGPUPipelineLayout pipe_layout(WGPUBindGroupLayout l) {
     return wgpuDeviceCreatePipelineLayout(dev, &d);
 }
 
+#ifdef _WIN32
+static wchar_t library[1024];
+// By its whole path: by name alone Windows would go on looking in the current folder and in PATH, where anyone may have put
+// one. The calls into it then use the one that is loaded.
+static int load_library(void) {
+    wchar_t beside[1024];
+    if (!library[0]) {
+        DWORD n = GetModuleFileNameW(NULL, beside, 1000);
+        if (!n || n >= 1000) return 0;
+        while (n && beside[n - 1] != L'\\') n--;
+        wcscpy(beside + n, L"wgpu_native.dll");
+    }
+    return LoadLibraryExW(library[0] ? library : beside, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) != NULL;
+}
+#endif
+
 static int open_device(void) {
     if (none) return 0;
 #ifdef _WIN32
-    if (!LoadLibraryA("wgpu_native.dll")) return 0; // the file beside the program is missing; the first call would end us
+    if (!load_library()) return 0; // the file beside the program is missing; the first call would end us
 #endif
     WGPUInstanceExtras ex = {.chain = {.sType = (WGPUSType)WGPUSType_InstanceExtras}};
 #ifdef __APPLE__
@@ -697,5 +713,13 @@ void es_vis_close(void) {
     atomic_store(&lost, 0);
 }
 
+void es_vis_library(const uint8_t *path, size_t bytes) {
+#ifdef _WIN32
+    int n = bytes && bytes < 1000 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)path, (int)bytes, library, 1000) : 0;
+    library[n] = 0;
+#else
+    (void)path, (void)bytes;
+#endif
+}
 void es_vis_fake_none(uint32_t on) { none = on != 0; }
 void es_vis_fake_lost(void) { atomic_store(&lost, 1); }
