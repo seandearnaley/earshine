@@ -37,17 +37,19 @@ fn band_past(x: f32, seconds: f32) -> f32 {
   return mix(past_row_(x, i32(r)), past_row_(x, i32(r) + 1), fract(r));
 }
 fn before(uv: vec2f) -> vec4f { return textureSampleLevel(before_, smooth_, uv, 0.0); }
+fn since_before() -> f32 { return sound.step_; }
 fn fade(seconds: f32) -> f32 { return pow(0.1, sound.step_ / max(seconds, 0.001)); }
 
 @vertex fn visual_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
 }
-// Light can be brighter than white, but not less than nothing, and always a number: the next picture may build on it.
+// Light can be brighter than white, but not less than nothing, and always a number: the next picture may build on it. The
+// fourth number is the visual's own.
 @fragment fn visual_fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   _ = params;
-  let c = shade(at.xy / frame.resolution, at.xy).rgb;
-  let bits = bitcast<vec3u>(c) & vec3u(0x7fffffffu);
-  return vec4f(select(clamp(c, vec3f(0.0), vec3f(1000.0)), vec3f(0.0), bits > vec3u(0x7f800000u)), 1.0);
+  let c = shade(at.xy / frame.resolution, at.xy);
+  let bits = bitcast<vec4u>(c) & vec4u(0x7fffffffu);
+  return select(clamp(c, vec4f(0.0, 0.0, 0.0, -1000.0), vec4f(1000.0)), vec4f(0.0), bits > vec4u(0x7f800000u));
 }
 
 // As it is up to 0.6; from there on softer and softer, and what is far too bright turns white.

@@ -19,7 +19,8 @@ fn shade(uv: vec2f, px: vec2f) -> vec4f {
 ```
 
 `shade` is asked once for every point of the picture: what light is here? `uv` goes from 0 to 1, from the top left corner. `px` is the same place in points.
-`aspect_uv(px)` has 0 in the middle, up is more, and the shorter side is 1 long, so circles stay round. The fourth number of the answer is not used.
+`aspect_uv(px)` has 0 in the middle, up is more, and the shorter side is 1 long, so circles stay round. The fourth number of the answer is
+not shown: it is yours to keep something in, from -1000 to 1000, and `before` gives it back.
 
 ## What it gives back
 
@@ -52,6 +53,7 @@ All of it belongs to the moment at which the picture is seen. Numbers go from 0 
 |---|---|
 | `frame.time` | seconds since the visual began. It goes on evenly, also when the song jumps |
 | `before(uv)` | the picture before this one, as it was given back: for trails |
+| `since_before()` | how many seconds lie between that picture and this one: for what moves on from picture to picture |
 | `fade(seconds)` | what to multiply `before` by, so that a tenth is left after so many seconds |
 
 Never count pictures. Screens show 30 to 240 a second, and a busy computer leaves some out. `before(uv) * fade(0.5)` is right on all of them; `before(uv) * 0.95` is not.

@@ -186,6 +186,27 @@ test "trails last equally long" {
     }
 }
 
+test "a visual keeps a number of its own, and knows how much time went by" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        // It counts the seconds in the fourth number, which is not shown and does not go below 0 by itself. The right half has nonsense.
+        if !painted("fn shade(uv: vec2f, px: vec2f) -> vec4f { let n = before(uv).a + since_before(); if (uv.x > 0.5) { return vec4f(0.2, 0.2, 0.2, sqrt(uv.y - 2.0)); } return vec4f(show(n + 0.1).rgb, select(n, -0.05, frame.time == 0.0)); }") { return () }
+        for (rate, drop) in [(60.0f64, 1000u64), (144.0f64, 1000u64), (60.0f64, 3u64)] {
+            let g = Given.new()
+            let s = ears.Signals.new()
+            let p = seen(mut g, s, 0.0, 64, 32, false)
+            let i: u64 = 1
+            while i.to_f64() / rate < 0.75 {
+                if i % drop == 0 { g.next(s, i.to_f64() / rate, false) } else { p = seen(mut g, s, i.to_f64() / rate, 64, 32, false) }
+                i += 1
+            }
+            p = seen(mut g, s, 0.75, 64, 32, false)
+            assert (part(p, 0, 0, 16, 32) - 0.8).abs() < 0.01
+            assert part(p, 48, 0, 16, 32) > 0.5
+        }
+        Gpu.close()
+    }
+}
+
 fn of(b: u8) -> f64 {
     let x = b.to_f64() / 255.0
     if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }

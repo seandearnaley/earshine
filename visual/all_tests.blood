@@ -1,0 +1,272 @@
+/// What every visual that comes with Earshine must do, on every system. On a computer without a graphics chip, only the
+/// first test of `gpu_tests.blood` fails.
+///
+/// The last two write files for people when they are told where: ES_LOOK=FOLDER every visual at five moments of the made song
+/// in three shapes, how long a picture takes, and ID.png, which belongs in docs/look/visuals once its picture is approved;
+/// ES_FILM=FOLDER its pictures from second 24 to 40, 854x480, 60 a second, as bare RGBA. ES_VISUALS=FOLDER takes other visuals
+/// than Earshine's, ES_ONLY=ID only one.
+namespace visual
+
+/// The song at 60 pictures a second.
+struct Heard { all: Vec<ears.Signals>, every: f64 }
+
+/// Before the drums; just after a kick; between two; the pause; and the last bars of the second part.
+priv const MOMENTS: [f64; 5] = [2.5, 8.0, 12.42, 26.5, 41.3]
+
+fn listen(kind: u32, seconds: u64) -> Heard needs { songs.Songs } {
+    let s = songs.make(kind, 1, 48000, seconds).all
+    let e = ears.Ears.new(48000)
+    let out: Vec<ears.Signals> = []
+    let at: u64 = 0
+    while at * 2 < s.len() {
+        while e.known() < at + 2048 && e.wants() * 2 < s.len() {
+            let from = e.wants() * 2
+            e.feed(s[from..std.num.min(from + 8192, s.len())])
+        }
+        let now = ears.Signals.new()
+        e.read(at, mut now)
+        out.push(now)
+        at += 800
+    }
+    Heard { all: out, every: 1.0 / 60.0 }
+}
+
+fn folder() -> str needs { std.sys.Fs, std.sys.Env } {
+    let own = std.sys.Env.var_non_empty("ES_VISUALS") ?? ""
+    if own != "" { return own }
+    if (std.sys.Fs.exists("visuals") catch { _ => false }) { "visuals" } else { "../visuals" }
+}
+
+fn text_of(id: str) -> str needs { std.sys.Fs, std.sys.Env } { std.sys.Fs.read_text("${folder()}/${id}.wgsl") catch { _ => "" } }
+
+/// Ready to draw this visual, or the end of the test.
+fn ready(id: str, wgsl: str, v: Visual) needs { Gpu, std.tasks.Tasks, std.test.Asserts } {
+    if made(wgsl) == 1 { return }
+    let text: Vec<u8> = Vec.filled(4096, 0)
+    let n = Gpu.error(mut text)
+    std.test.fail_msg("${id}: ${v.complaint(std.text.from_utf8_lossy(text[0..n]))}")
+}
+
+/// Goes on to second `at` of the song, drawing the last `warm` seconds before it, and returns that picture.
+fn picture(mut g: Given, h: Heard, params: [u8], at: f64, warm: f64, w: u32, high: u32) -> Shown needs { Gpu, std.tasks.Tasks } {
+    let last = std.num.min((at / h.every).to_u64(), h.all.len() - 1)
+    let first = std.num.max(((at - warm) / h.every).to_i64(), 0).to_u64()
+    let p = Shown { tag: 0, w: 0, h: 0, took: 0, rgba: [] }
+    for i in std.num.max(first.to_i64() - 160, 0).to_u64()..last + 1 {
+        let t = i.to_f64() * h.every
+        g.next(h.all[i], t, false)
+        if i >= first { p = drawn(mut g, params, t, w, high) }
+    }
+    p
+}
+
+/// Draws what `g` is ready for and waits for it.
+fn drawn(mut g: Given, params: [u8], at: f64, w: u32, h: u32) -> Shown needs { Gpu, std.tasks.Tasks } {
+    Gpu.sound(g.heard, g.past)
+    let tag = (at * 1.0e6).to_u64() + 1
+    let sent = false
+    for _ in 0..20000 {
+        if !sent && Gpu.draw(w, h, pack_frame(w, h, at, 1.0), g.sound, params, tag) == 1 { sent = true; g.taken() }
+        match look() { .Some(p) => { if p.tag == tag { return p } }, .None => {} }
+        std.tasks.sleep(std.time.nanos(200000)) ?? ()
+    }
+    Shown { tag: 0, w: 0, h: 0, took: 0, rgba: [] }
+}
+
+fn png(p: Shown) -> Vec<u8> {
+    let all = p.rgba.clone()
+    let i: u64 = 3
+    while i < all.len() { all[i] = 255; i += 4 }
+    image.png_encode(image.Image { w: p.w, h: p.h, pixels: all }) ?? []
+}
+
+/// As light: the whole picture, and its brightest twentieth.
+fn lights(p: Shown) -> (f64, f64) {
+    let all: Vec<f64> = []
+    let sum = 0.0
+    let i: u64 = 0
+    while i + 3 < p.rgba.len() {
+        let x = of(p.rgba[i]) * 0.2126 + of(p.rgba[i + 1]) * 0.7152 + of(p.rgba[i + 2]) * 0.0722
+        sum += x
+        all.push(x)
+        i += 4
+    }
+    if all.is_empty() { return (0.0, 0.0) }
+    all.sort()
+    (sum / all.len().to_f64(), all[all.len() * 19 / 20])
+}
+
+fn apart(a: Shown, b: Shown) -> f64 {
+    let sum = 0.0
+    if a.rgba.len() != b.rgba.len() || a.rgba.is_empty() { return 255.0 }
+    for i in 0..a.rgba.len() { if i % 4 != 3 { sum += (a.rgba[i].to_f64() - b.rgba[i].to_f64()).abs() } }
+    sum / (a.rgba.len() * 3 / 4).to_f64()
+}
+
+test "every visual shows something at every moment, and not only white" {
+    provide { Gpu, songs.Songs, std.sys.Host, std.tasks.PoolTasks } {
+        if !opened() { return () }
+        let h = listen(songs.FOUR, 60)
+        for id in find(folder()) {
+            let v = good(id, text_of(id))
+            ready(id, v.wgsl, v)
+            let g = Given.new()
+            for i in 0..h.all.len() {
+                g.next(h.all[i], i.to_f64() * h.every, false)
+                if i % 3 != 0 { continue }
+                let p = drawn(mut g, pack_params(v), i.to_f64() * h.every, 104, 58)
+                if i < 30 || i % 15 != 0 { continue }
+                let (all, best) = lights(p)
+                if best < 0.004 || all > 0.8 { std.test.fail_msg("$id at ${i / 60} s: all $all, brightest $best") }
+            }
+        }
+        Gpu.close()
+    }
+}
+
+test "every visual follows the sound" {
+    provide { Gpu, songs.Songs, std.sys.Host, std.tasks.PoolTasks } {
+        if !opened() { return () }
+        let h = listen(songs.FOUR, 13)
+        let quiet = Heard { all: [], every: h.every }
+        for _ in h.all { quiet.all.push(ears.Signals.new()) }
+        for id in find(folder()) {
+            let v = good(id, text_of(id))
+            ready(id, v.wgsl, v)
+            for at in [8.0f64, 12.42] {
+                let (a, b) = (Given.new(), Given.new())
+                let with = picture(mut a, h, pack_params(v), at, 2.0, 208, 116)
+                let without = picture(mut b, quiet, pack_params(v), at, 2.0, 208, 116)
+                let (x, _) = lights(with)
+                let (y, _) = lights(without)
+                // At least 5% of its brightness, wherever that is.
+                let off = apart(with, without) / 255.0
+                if off < 0.05 * std.f64.max(x, y) || off < 0.004 { std.test.fail_msg("$id at $at s: $off apart, $x with and $y without") }
+            }
+        }
+        Gpu.close()
+    }
+}
+
+/// The visual with the `which`th setting at its least or most.
+fn turned(v: Visual, which: u64, most: bool) -> Vec<u8> {
+    let vals = shader.default_values(v.made.schema())
+    let p: view shader.Param = v.made.schema().params()[which]
+    let to = if p.control == .Choice { if most { p.options[p.options.len() - 1].clone() } else { p.options[0].clone() } }
+        else if p.control == .Toggle { "$most" } else if p.control == .Color { if most { "#ffffff" } else { "#000000" } }
+        else { "${if most { p.max } else { p.min }}" }
+    vals[which] = shader.value_of(p, to) ?? vals[which]
+    shader.pack_params(v.made.schema(), vals)
+}
+
+test "every setting at its least and most still gives numbers" {
+    provide { Gpu, songs.Songs, std.sys.Host, std.tasks.PoolTasks } {
+        if !opened() { return () }
+        let h = listen(songs.FOUR, 9)
+        // What is not a number is black in Earshine. Here it is green, and nothing but green.
+        let real = "return select(clamp(c, vec4f(0.0, 0.0, 0.0, -1000.0), vec4f(1000.0)), vec4f(0.0), bits > vec4u(0x7f800000u));"
+        let told = "return select(clamp(c, vec4f(0.0, 0.0, 0.0, -1000.0), vec4f(1000.0)), vec4f(0.0, 0.6, 0.0, 0.0), vec4<bool>(any(bits > vec4u(0x7f800000u))));"
+        assert GIVEN.contains(real)
+        let ids = find(folder())
+        ids.push("")               // one that is wrong on purpose
+        for id in ids {
+            let v = good(id, if id == "" { "fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(sqrt(uv.x - 0.99)); }" } else { text_of(id) })
+            ready(id, v.wgsl.replace(real, told), v)
+            for k in 0..v.settings().len() * 2 + 1 {
+                let params = if k == 0 { pack_params(v) } else { turned(v, (k - 1) / 2, k % 2 == 0) }
+                let g = Given.new()
+                let p = picture(mut g, h, params, 8.4, 0.6, 208, 116)
+                let bad: u64 = 0
+                let i: u64 = 0
+                while i < p.rgba.len() { if p.rgba[i] < 3 && p.rgba[i + 1] > 60 && p.rgba[i + 2] < 3 { bad += 1 }; i += 4 }
+                if (bad > 0) != (id == "") || p.rgba.is_empty() { std.test.fail_msg("$id, setting $k: $bad points are no numbers") }
+            }
+        }
+        Gpu.close()
+    }
+}
+
+/// All five moments, small, one below the other.
+fn card(h: Heard, v: Visual) -> Shown needs { Gpu, std.tasks.Tasks } {
+    let all = Shown { tag: 0, w: 208, h: 580, took: 0, rgba: [] }
+    for at in MOMENTS {
+        let g = Given.new()
+        let p = picture(mut g, h, pack_params(v), at, 2.0, 208, 116)
+        for b in p.rgba { all.rgba.push(b) }
+    }
+    all
+}
+
+test "every visual looks as approved" {
+    provide { Gpu, songs.Songs, std.sys.Host, std.tasks.PoolTasks } {
+        if !opened() { return () }
+        let h = listen(songs.FOUR, 42)
+        for id in find(folder()) {
+            let file = "${folder()}/../docs/look/visuals/${id}.png"
+            if !(std.sys.Fs.exists(file) catch { _ => false }) { continue }
+            let bytes: Vec<u8> = std.sys.Fs.read(file) catch { _ => Vec.new() }
+            let want = image.decode(bytes, image.Caps { max_pixels: 1000000 }) catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
+            let v = good(id, text_of(id))
+            ready(id, v.wgsl, v)
+            let off = apart(card(h, v), Shown { tag: 0, w: want.w, h: want.h, took: 0, rgba: want.pixels })
+            if off > 2.0 { std.test.fail_msg("$id is $off of 255 away from its approved picture") }
+        }
+        Gpu.close()
+    }
+}
+
+test "a film for people" {
+    provide { Gpu, songs.Songs, std.sys.Host, std.tasks.PoolTasks } {
+        let to = std.sys.Env.var_non_empty("ES_FILM") ?? ""
+        if to == "" || !opened() { return () }
+        let h = listen(songs.FOUR, 41)
+        let only = std.sys.Env.var_non_empty("ES_ONLY") ?? ""
+        for id in find(folder()) {
+            if only != "" && only != id { continue }
+            let v = good(id, text_of(id))
+            ready(id, v.wgsl, v)
+            let g = Given.new()
+            for i in 1200..2400 {
+                g.next(h.all[i], i.to_f64() * h.every, false)
+                let p = drawn(mut g, pack_params(v), i.to_f64() * h.every, 854, 480)
+                if i >= 1440 { std.sys.Fs.write("$to/$id-${i - 1440}.rgba", p.rgba) catch { _ => std.test.fail_msg("cannot write to $to") } }
+            }
+        }
+        Gpu.close()
+    }
+}
+
+test "pictures for people" {
+    provide { Gpu, songs.Songs, std.sys.Host, std.tasks.PoolTasks } {
+        let to = std.sys.Env.var_non_empty("ES_LOOK") ?? ""
+        if to == "" || !opened() { return () }
+        let h = listen(songs.FOUR, 42)
+        let only = std.sys.Env.var_non_empty("ES_ONLY") ?? ""
+        let times: str = ""
+        for id in find(folder()) {
+            if only != "" && only != id { continue }
+            let v = good(id, text_of(id))
+            ready(id, v.wgsl, v)
+            for (name, w, high) in [("glass", 832u32, 176u32), ("own", 960, 540), ("full", 1720, 720)] {
+                for k in 0..5 {
+                    let g = Given.new()
+                    let p = picture(mut g, h, pack_params(v), MOMENTS[k], 3.0, w, high)
+                    std.sys.Fs.write("$to/$id-$name-$k.png", png(p)) catch { _ => std.test.fail_msg("cannot write to $to") }
+                }
+            }
+            std.sys.Fs.write("$to/$id.png", png(card(h, v))) catch { _ => () }
+            for (w, high) in [(1100u32, 720u32), (2200, 1440)] {
+                let all: Vec<u64> = []
+                let g = Given.new()
+                for i in 0..90 {
+                    g.next(h.all[1980 + i], 33.0 + i.to_f64() * h.every, false)
+                    all.push(drawn(mut g, pack_params(v), 33.0 + i.to_f64() * h.every, w, high).took)
+                }
+                all.sort()
+                times.push("$id ${w}x$high: ${all[45].to_f64() / 1.0e6} ms\n")
+            }
+        }
+        Gpu.close()
+        std.sys.Fs.write("$to/times.txt", std.bytes.of_str(times)) catch { _ => () }
+    }
+}
