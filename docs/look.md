@@ -137,6 +137,9 @@ Wide from 700 pt of width and 480 of height, narrow below. The window opens at 8
 | Tab, Shift+Tab | to the next control or the one before. There Space and Enter press it |
 | on a bar: arrows, Page Up, Page Down, Home, End | 5 s or 5%, 30 s or 20%, the start, the end |
 
+The media keys of the keyboard and of headphones work too, also while another window is in front, and the system's own small player
+shows the track and its place. Play always plays and Pause always pauses, only the key for both changes sides.
+
 Every control has a name and a state for screen readers. What is only drawn is hidden from them (`v.decorative()`).
 
 ## Icons

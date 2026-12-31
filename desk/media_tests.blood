@@ -1,0 +1,108 @@
+/// The media keys, and what the system shows of the music.
+namespace desk
+
+const SONG: core.Info = core.Info { title: "Żółć – 日本", artist: "Zoë", album: "Under", seconds: 200.0 }
+
+test "media keys stay different things" {
+    provide { Desk } {
+        Desk.fake_no_bus()
+        playing(SONG, true, 0.0)
+        for key in [Key.Play, Key.Play, Key.Pause, Key.Toggle, Key.Stop, Key.Next, Key.Previous] {
+            press(key)
+            assert next() == .Some(.Media { key })
+        }
+        assert next() == .None
+        close()
+    }
+}
+
+test "media: a place chosen outside arrives" {
+    provide { Desk } {
+        Desk.fake_no_bus()
+        playing(SONG, true, 0.0)
+        Desk.fake_seek(61.25)
+        assert next() == .Some(.MediaSeek { seconds: 61.25 })
+        close()
+    }
+}
+
+test "media keys after closing do nothing" {
+    provide { Desk } {
+        Desk.fake_no_bus()
+        press(.Play)  // nothing was ever played
+        assert next() == .None
+        playing(SONG, true, 0.0)
+        close()
+        press(.Play)
+        Desk.fake_seek(3.0)
+        assert next() == .None
+        // An empty list has nothing to play either.
+        playing(SONG, true, 0.0)
+        nothing()
+        press(.Next)
+        assert next() == .None
+        close()
+    }
+}
+
+fn press(key: Key) needs { Desk } {
+    for i in 0..KEYS.len() { if KEYS[i] == key { Desk.fake_key(i.to_u32()) } }
+}
+
+/// Runs a line of shell. Its answer, or "" when it failed.
+fn shell(line: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, line)
+    let done = std.sys.Process.run(cmd) catch { _ => return "" }
+    std.text.from_utf8_lossy(done.stdout).trim().clone()
+}
+
+/// Asks until the answer has `word` in it, for five seconds at most. The last answer.
+fn until(line: str, word: str) -> str needs { std.sys.Process, std.tasks.Tasks } {
+    let got = ""
+    for _ in 0..100 {
+        got = shell(line)
+        if got.contains(word) { break }
+        std.tasks.sleep(std.time.millis(50)) ?? ()
+    }
+    got
+}
+
+fn event() -> Option<Event> needs { Desk, std.tasks.Tasks } {
+    for _ in 0..400 {
+        if next() is .Some(e) { return .Some(move e) }
+        std.tasks.sleep(std.time.millis(5)) ?? ()
+    }
+    .None
+}
+
+test "media: another program sees the title and presses Next" {
+    if std.os.target() != .Linux { return }
+    provide { Desk, std.sys.Host, std.tasks.PoolTasks } {
+        // A bus of its own, so that nothing here reaches the person's desktop.
+        let bus = shell("dbus-daemon --session --fork --print-address=1 --print-pid=1").split("\n")
+        assert bus.len() == 2
+        let address = bus[0].trim().clone()
+        Desk.fake_bus(std.bytes.of_str(address))
+        let to = "dbus-send --bus='${address}' --print-reply --dest=org.mpris.MediaPlayer2.earshine /org/mpris/MediaPlayer2"
+        let get = "${to} org.freedesktop.DBus.Properties.Get string:org.mpris.MediaPlayer2.Player string:"
+        playing(SONG, true, 12.0)
+        assert until("${get}Metadata", "xesam:title").contains("Żółć – 日本")
+        assert shell("${get}PlaybackStatus").contains("Playing")
+        assert shell("${to} org.freedesktop.DBus.Properties.GetAll string:org.mpris.MediaPlayer2").contains("Earshine")
+        for (name, key) in [("Next", Key.Next), ("Previous", Key.Previous), ("Play", Key.Play), ("Pause", Key.Pause), ("PlayPause", Key.Toggle), ("Stop", Key.Stop)] {
+            let _ = shell("${to} org.mpris.MediaPlayer2.Player.${name}")
+            assert event() == .Some(.Media { key })
+        }
+        // It is paused, so the place stands still, and ten seconds on is an exact place.
+        playing(SONG, false, 12.0)
+        assert until("${get}PlaybackStatus", "Paused").contains("Paused")
+        assert shell("${get}Position").contains("int64 12000000")
+        let _ = shell("${to} org.mpris.MediaPlayer2.Player.Seek int64:10000000")
+        assert event() == .Some(.MediaSeek { seconds: 22.0 })
+        close()
+        assert !until("dbus-send --bus='${address}' --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames", "org.freedesktop.DBus").contains("mpris")
+        let _ = shell("kill ${bus[1].trim()}")
+    }
+}

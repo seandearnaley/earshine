@@ -158,6 +158,8 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
     let begun = sound.Out.now()
     let ticked: u64 = 0
     let passed = begun
+    let telling = Telling {}
+    defer desk.close()
     let scale: f32 = 0.0  // for which files can be dropped on the window; 0: not yet
     let looked = begun
     let heard: Vec<f32> = Vec.filled(sound.LOOK * 2, 0.0)
@@ -188,6 +190,9 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             ticked = now
             listen(mut a, l, line)
             on(mut a, .Tick)
+        }
+        if telling.due(a, now.to_f64() / 1.0e9) {
+            if telling.some { desk.playing(telling.info, telling.playing, telling.at) } else { desk.nothing() }
         }
         // Thirty times a second is enough for the eye, and it rests when all is quiet.
         let lively = look.sizes(a.w(), a.h()).wide && (a.playing || a.lively())
@@ -344,6 +349,8 @@ fn brief(e: desk.Event) -> str {
         .Drop { paths, x, y } => "drop ${paths.len()} at ${x} ${y}: ${std.text.join(paths, " | ")}"
         .Picked { paths } => "picked ${paths.len()}: ${std.text.join(paths, " | ")}"
         .NotPicked { why } => "not picked: ${why}"
+        .Media { key } => "media ${key}"
+        .MediaSeek { seconds } => "media seek ${seconds}"
     }
 }
 

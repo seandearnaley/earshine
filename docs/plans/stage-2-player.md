@@ -347,10 +347,10 @@ Nothing else depends on this task. If it proves hard on one system, it can wait 
 **Produces:** `desk.playing(info: core.Info, playing: bool, at: f64)` and `Event.Media { key: Key }` with `Key` one of `Play, Pause, Toggle, Stop, Next, Previous`, and `Event.MediaSeek { seconds: f64 }`.
 macOS: `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`. Windows: `SystemMediaTransportControls` for our window. Linux: MPRIS over D-Bus.
 
-- [ ] **Step 1: Write the failing tests:** `"Play twice still plays"` (Play, Pause and Toggle stay three different things); `"keys after closing do nothing"`; on Linux, `Next` sent over a private session bus arrives, and the title can be read back.
-- [ ] **Step 2:** Run `blood test desk -k "media"`. Expected: refused, names not defined.
-- [ ] **Step 3:** Implement. Tell the system on every change of track, play or pause and seek, not on every tick.
-- [ ] **Step 4:** Run `tools/check.sh` on all three systems. Commit `feat(desk): follow the media keys`
+- [x] **Step 1: Write the failing tests:** `"Play twice still plays"` (Play, Pause and Toggle stay three different things); `"keys after closing do nothing"`; on Linux, `Next` sent over a private session bus arrives, and the title can be read back.
+- [x] **Step 2:** Run `blood test desk -k "media"`. Expected: refused, names not defined.
+- [x] **Step 3:** Implement. Tell the system on every change of track, play or pause and seek, not on every tick.
+- [x] **Step 4:** Run `tools/check.sh` on all three systems. Commit `feat(desk): follow the media keys`
 
 ### Task 10: Measure, then live with it
 

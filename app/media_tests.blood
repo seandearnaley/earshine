@@ -1,0 +1,77 @@
+/// The media keys, and what the system is told.
+namespace earshine
+
+fn media(mut a: App, key: desk.Key) { on(mut a, .Desk { event: .Media { key } }) }
+
+test "Play twice still plays" {
+    let a = full(3)
+    media(mut a, .Play)
+    assert a.playing
+    media(mut a, .Pause)
+    media(mut a, .Pause)
+    assert !a.playing
+    media(mut a, .Play)
+    media(mut a, .Play)
+    assert a.playing
+    media(mut a, .Toggle)
+    assert !a.playing
+}
+
+test "the media keys do what the buttons do" {
+    let a = full(3)
+    media(mut a, .Next)
+    assert a.name() == "Song 1"
+    media(mut a, .Previous)
+    assert a.name() == "Song 0"
+    started(mut a, now(a), 200.0)
+    on(mut a, .Desk { event: .MediaSeek { seconds: 50.0 } })
+    assert a.at == 50.0
+    media(mut a, .Stop)
+    assert !a.playing && a.at == 0.0
+}
+
+test "media keys do nothing in an empty list" {
+    for key in [desk.Key.Play, desk.Key.Pause, desk.Key.Toggle, desk.Key.Stop, desk.Key.Next, desk.Key.Previous] {
+        let a = App.new(Session {}, 1)
+        media(mut a, key)
+        assert !a.playing && a.out.is_empty()
+    }
+}
+
+/// Plays on for so many seconds. How often the system was told something.
+fn listened(mut a: App, mut t: Telling, mut clock: f64, seconds: u64) -> u64 {
+    let told: u64 = 0
+    for _ in 0..seconds * 20 {
+        clock += 0.05
+        a.at += 0.05
+        if t.due(a, clock) { told += 1 }
+    }
+    told
+}
+
+test "the system is told what changed, not every tick" {
+    let a = full(3)
+    let t = Telling {}
+    let clock = 100.0
+    assert t.due(a, clock)
+    assert listened(mut a, mut t, mut clock, 60) == 0
+    // A jump, a pause, a rest, and on again.
+    on(mut a, .SeekTo { seconds: 150.0 })
+    assert t.due(a, clock) && !t.due(a, clock)
+    on(mut a, .Toggle)
+    assert t.due(a, clock)
+    assert !t.due(a, clock + 500.0)
+    on(mut a, .Toggle)
+    assert t.due(a, clock + 500.0)
+    // Another track, and a name that is read later.
+    on(mut a, .Next)
+    assert t.due(a, clock + 501.0) && !t.due(a, clock + 501.0)
+    let id = a.player.order.current() ?? 0
+    a.player.list.set(id, core.Info { title: "New", seconds: 200.0 }, .Ready, "")
+    assert t.due(a, clock + 501.0)
+    // Nothing left.
+    on(mut a, .Remove { ids: a.player.list.ids() })
+    on(mut a, .Stop)
+    let _ = t.due(a, clock + 502.0)
+    assert !t.due(a, clock + 600.0)
+}

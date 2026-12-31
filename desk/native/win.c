@@ -111,6 +111,8 @@ static BOOL CALLBACK look(HWND h, LPARAM out) {
     return FALSE;
 }
 
+void *desk_window(void) { return window; }
+
 uint32_t es_desk_attach(double scale) {
     if (scale > 0) points = scale;
     HWND h = NULL;
@@ -222,5 +224,3 @@ void es_desk_fake_drop(const uint8_t *paths, size_t len) {
     take((HDROP)g, 0, 0);
     GlobalFree(g);
 }
-
-void es_desk_fake_no_bus(void) {}

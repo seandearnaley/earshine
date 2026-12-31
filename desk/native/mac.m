@@ -124,5 +124,3 @@ void es_desk_fake_drop(const uint8_t *paths, size_t len) {
         [board releaseGlobally];
     }
 }
-
-void es_desk_fake_no_bus(void) {}

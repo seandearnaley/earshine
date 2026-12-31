@@ -583,6 +583,15 @@ fn take(mut a: App, m: Msg) {
                 a.answering = .None
                 if why != "" { a.say(why) }
             }
+            .Media { key } => match key {
+                .Play => if !a.playing { on(mut a, .Toggle) }
+                .Pause => if a.playing { on(mut a, .Toggle) }
+                .Toggle => on(mut a, .Toggle)
+                .Stop => on(mut a, .Stop)
+                .Next => on(mut a, .Next)
+                .Previous => on(mut a, .Previous)
+            }
+            .MediaSeek { seconds } => a.seek(seconds)
         }
         .Play { id } => {
             if !a.player.order.play(id) { return }

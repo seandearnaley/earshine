@@ -1,4 +1,4 @@
-/// Dropped files and file dialogs. All of it comes back as events, so that nothing here holds up the window.
+/// Dropped files, file dialogs and media keys. All of it comes back as events, so that nothing here holds up the window.
 namespace desk
 
 pub extern service Desk {
@@ -6,8 +6,14 @@ pub extern service Desk {
     fn next(mut event: [u8]) -> u64 = "es_desk_next"
     fn pick(kind: u32, name: [u8]) -> u32 = "es_desk_pick"
     fn push(event: [u8]) = "es_desk_push"
+    fn playing(title: [u8], artist: [u8], album: [u8], seconds: f64, at: f64, runs: u32) = "es_desk_playing"
+    fn nothing() = "es_desk_nothing"
+    fn close() = "es_desk_close"
     fn fake_drop(paths: [u8]) = "es_desk_fake_drop"
     fn fake_no_bus() = "es_desk_fake_no_bus"
+    fn fake_bus(address: [u8]) = "es_desk_fake_bus"
+    fn fake_key(key: u32) = "es_desk_fake_key"
+    fn fake_seek(seconds: f64) = "es_desk_fake_seek"
 }
 
 /// Places are in window points from the top left.
@@ -21,7 +27,17 @@ pub enum Event {
     Picked { paths: Vec<str> }
     /// `why` is empty when the person closed the dialog.
     NotPicked { why: str }
+    /// Pressed on the keyboard, on headphones, or in the system's own panel.
+    Media { key: Key }
+    /// A place in the track was chosen there.
+    MediaSeek { seconds: f64 }
 }
+
+/// Play and Pause say what should be, Toggle changes what is.
+@derive(Copy, Eq, Show)
+pub enum Key { Play, Pause, Toggle, Stop, Next, Previous }
+
+priv const KEYS: [Key; 6] = [.Play, .Pause, .Toggle, .Stop, .Next, .Previous]
 
 /// Lets files be dropped on the window. Call it on the window's thread once it is open; again when its `scale` changes.
 /// False when they cannot be.
@@ -31,6 +47,19 @@ pub fn attach(scale: f64) -> bool needs { Desk } { Desk.attach(scale) == 1 }
 pub fn pick_files() needs { Desk } { let _ = Desk.pick(0, []) }
 pub fn pick_folder() needs { Desk } { let _ = Desk.pick(1, []) }
 pub fn pick_save(name: str) needs { Desk } { let _ = Desk.pick(2, std.bytes.of_str(name)) }
+
+/// Shows the system what is playing and where. From then on the media keys come here. It counts on from `at` by itself, so
+/// this is only for changes. On the window's thread.
+pub fn playing(info: core.Info, playing: bool, at: f64) needs { Desk } {
+    let title = std.bytes.of_str(info.title)
+    let artist = std.bytes.of_str(info.artist)
+    let album = std.bytes.of_str(info.album)
+    Desk.playing(title, artist, album, info.seconds, at, if playing { 1 } else { 0 })
+}
+/// There is nothing to play, so the media keys are for others.
+pub fn nothing() needs { Desk } { Desk.nothing() }
+/// The window has gone.
+pub fn close() needs { Desk } { Desk.close() }
 
 pub fn next() -> Option<Event> needs { Desk } {
     let buf: Vec<u8> = Vec.filled(1024, 0)
@@ -56,6 +85,8 @@ pub fn next() -> Option<Event> needs { Desk } {
             .Some(if paths.len() > 0 { .Drop { paths, x, y } } else { .Leave })
         }
         "P" => .Some(.Picked { paths: rest })
+        "K" => .Some(.Media { key: KEYS[x.to_u64()] })
+        "S" => .Some(.MediaSeek { seconds: x.to_f64() / 1000.0 })
         "V" => {
             let paths = paths_in(rest[0])
             .Some(if paths.len() > 0 { .Picked { paths } } else { .NotPicked { why: "Only files on this computer can be added." } })

@@ -216,7 +216,6 @@ uint32_t es_desk_attach(double scale) {
 
 #define PORTAL "org.freedesktop.portal.Desktop"
 static const char no_dialog[] = "This desktop offers no file dialog.";
-static atomic_int no_bus;
 
 typedef struct { uint32_t kind; char name[1024]; } Ask;
 
@@ -321,7 +320,7 @@ static void *ask(void *arg) {
     Ask *a = arg;
     char *got = NULL;
     const char *why = no_dialog;
-    DBusConnection *c = atomic_load(&no_bus) ? NULL : dbus_bus_get_private(DBUS_BUS_SESSION, NULL);
+    DBusConnection *c = desk_alone() ? NULL : dbus_bus_get_private(DBUS_BUS_SESSION, NULL);
     if (c) {
         dbus_connection_set_exit_on_disconnect(c, 0);
         // Before the question, as the answer could be faster than the reply that names it.
@@ -397,4 +396,3 @@ void es_desk_fake_drop(const uint8_t *paths, size_t len) {
     free(out);
 }
 
-void es_desk_fake_no_bus(void) { atomic_store(&no_bus, 1); }

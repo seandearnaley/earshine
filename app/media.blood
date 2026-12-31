@@ -1,0 +1,33 @@
+/// What the system is told of the music, for its media keys and its own small player.
+namespace earshine
+
+/// What was told last. `when` is the clock's second it was told at.
+pub struct Telling {
+    pub some: bool = false
+    pub info: core.Info = core.Info {}
+    pub playing: bool = false
+    pub at: f64 = 0.0
+    priv when: f64 = 0.0
+}
+
+/// The system counts the seconds on by itself. So far it may be off before it is told again.
+priv const DRIFT: f64 = 1.0
+
+/// True when the system has to be told what is now in here.
+pub fn Telling.due(mut t: Telling, a: App, clock: f64) -> bool {
+    let some = false
+    let info = core.Info {}
+    if a.player.now() is .Some(track) {
+        some = true
+        info = core.Info { title: title_of(track), artist: track.info.artist.clone(), album: track.info.album.clone(), seconds: a.player.seconds }
+    }
+    let there = t.at + (if t.playing { clock - t.when } else { 0.0 })
+    let same = some == t.some && info == t.info && a.playing == t.playing
+    if same && (!some || std.f64.abs(a.at - there) < DRIFT) { return false }
+    t.some = some
+    t.info = move info
+    t.playing = a.playing
+    t.at = a.at
+    t.when = clock
+    true
+}

@@ -9,7 +9,7 @@ typedef struct Event { struct Event *next; size_t len; uint8_t data[]; } Event;
 
 static Event *first, *last;
 static atomic_flag busy = ATOMIC_FLAG_INIT;
-static atomic_int dialog;
+static atomic_int dialog, listens, alone;
 
 static void lock(void) { while (atomic_flag_test_and_set_explicit(&busy, memory_order_acquire)) {} }
 static void unlock(void) { atomic_flag_clear_explicit(&busy, memory_order_release); }
@@ -71,3 +71,45 @@ void desk_picked(char kind, const char *texts, size_t len) {
     desk_event(kind, 0, 0, texts, len);
     atomic_store(&dialog, 0);
 }
+
+// ------------------------------------------------------------------ media keys
+
+void desk_key(enum key key) { if (atomic_load(&listens)) desk_event('K', (int)key, 0, NULL, 0); }
+
+void desk_seek(double seconds) {
+    if (atomic_load(&listens) && seconds >= 0 && seconds < 2e6) desk_event('S', (int)(seconds * 1000 + 0.5), 0, NULL, 0);
+}
+
+static char *text(const uint8_t *s, size_t len) {
+    char *t = malloc(len + 1);
+    if (!t) return NULL;
+    if (len) memcpy(t, s, len);
+    t[len] = 0;
+    return t;
+}
+
+void es_desk_playing(const uint8_t *title, size_t title_len, const uint8_t *artist, size_t artist_len,
+                     const uint8_t *album, size_t album_len, double seconds, double at, uint32_t runs) {
+    char *t = text(title, title_len), *a = text(artist, artist_len), *b = text(album, album_len);
+    if (t && a && b) {
+        atomic_store(&listens, 1);
+        if (!atomic_load(&alone)) desk_show(&(Music){t, a, b, seconds, at, runs != 0});
+    }
+    free(t);
+    free(a);
+    free(b);
+}
+
+void es_desk_nothing(void) {
+    if (atomic_exchange(&listens, 0) && !atomic_load(&alone)) desk_show(NULL);
+}
+
+void es_desk_close(void) {
+    atomic_store(&listens, 0);
+    if (!atomic_load(&alone)) desk_end();
+}
+
+void es_desk_fake_no_bus(void) { atomic_store(&alone, 1); }
+int desk_alone(void) { return atomic_load(&alone); }
+void es_desk_fake_key(uint32_t key) { desk_key((enum key)key); }
+void es_desk_fake_seek(double seconds) { desk_seek(seconds); }

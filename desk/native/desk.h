@@ -1,6 +1,6 @@
-// The C side of dropped files and dialogs. An event is a letter, x, y, then texts, with a zero after each:
+// The C side of dropped files, dialogs and media keys. An event is a letter, x, y, then texts, with a zero after each:
 // H hover, L leave, D dropped paths, U dropped addresses (one text, one a line), P picked paths, V picked addresses,
-// N nothing picked, and why.
+// N nothing picked, and why. K a media key (x: its place in `enum key`), S a place in the track (x: milliseconds).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -10,10 +10,27 @@ uint32_t es_desk_attach(double scale);               // on the window's thread. 
 uint64_t es_desk_next(uint8_t *event, size_t cap);   // the next event's size, 0 for none; one that does not fit stays
 uint32_t es_desk_pick(uint32_t kind, const uint8_t *name, size_t len);  // 0 files, 1 a folder, 2 where to save. 0: one is open
 void es_desk_push(const uint8_t *event, size_t len);
+// What the system shows of the music, from now on. Only then do media keys come here.
+void es_desk_playing(const uint8_t *title, size_t title_len, const uint8_t *artist, size_t artist_len,
+                     const uint8_t *album, size_t album_len, double seconds, double at, uint32_t runs);
+void es_desk_nothing(void);
+void es_desk_close(void);
 void es_desk_fake_drop(const uint8_t *paths, size_t len);  // tests: through the system's own drag data
-void es_desk_fake_no_bus(void);                            // tests: as on a Linux without a desktop
+void es_desk_fake_no_bus(void);                            // tests: as without a desktop. Nothing is shown to the system
+void es_desk_fake_bus(const uint8_t *address, size_t len); // tests: Linux, this bus instead of the person's
+void es_desk_fake_key(uint32_t key);
+void es_desk_fake_seek(double seconds);
 
 // Shared by the C files. Any thread.
 void desk_event(char kind, int x, int y, const char *texts, size_t len);
+int desk_alone(void);         // a test wants no desktop
 int desk_open_dialog(void);   // 1 when none was open yet
 void desk_picked(char kind, const char *texts, size_t len);  // and the dialog is closed
+enum key { KEY_PLAY, KEY_PAUSE, KEY_TOGGLE, KEY_STOP, KEY_NEXT, KEY_PREVIOUS };
+void desk_key(enum key key);
+void desk_seek(double seconds);
+
+// Each system's own. On the window's thread. The texts end with a zero and are gone after the call.
+typedef struct { const char *title, *artist, *album; double seconds, at; int runs; } Music;
+void desk_show(const Music *m);  // NULL: nothing is there to play
+void desk_end(void);
