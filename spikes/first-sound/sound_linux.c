@@ -55,6 +55,7 @@ void *song_open(const char *path, uint32_t rate, uint64_t *frames) {
     s->dec = avcodec_alloc_context3(c);
     avcodec_parameters_to_context(s->dec, s->fmt->streams[s->stream]->codecpar);
     s->dec->pkt_timebase = s->fmt->streams[s->stream]->time_base; // lets the decoder trim encoder padding
+    s->dec->flags |= AV_CODEC_FLAG_DROPCHANGED; // the converter below is set up for one format only
     if (avcodec_open2(s->dec, c, NULL) < 0) goto bad;
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
     if (swr_alloc_set_opts2(&s->swr, &stereo, AV_SAMPLE_FMT_FLT, (int)rate, &s->dec->ch_layout, s->dec->sample_fmt, s->dec->sample_rate, 0, NULL) < 0 || swr_init(s->swr) < 0) goto bad;
