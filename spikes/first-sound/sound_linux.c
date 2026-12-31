@@ -33,12 +33,15 @@ typedef struct {
     AVPacket *pkt;
     AVFrame *frm;
     int stream, flushed;
+    int format, rate; // what the converter was set up for
+    AVChannelLayout layout;
 } Song;
 
 void song_close(void *p) {
     Song *s = p;
     if (!s) return;
     swr_free(&s->swr);
+    av_channel_layout_uninit(&s->layout);
     av_packet_free(&s->pkt);
     av_frame_free(&s->frm);
     avcodec_free_context(&s->dec);
@@ -55,10 +58,12 @@ void *song_open(const char *path, uint32_t rate, uint64_t *frames) {
     s->dec = avcodec_alloc_context3(c);
     avcodec_parameters_to_context(s->dec, s->fmt->streams[s->stream]->codecpar);
     s->dec->pkt_timebase = s->fmt->streams[s->stream]->time_base; // lets the decoder trim encoder padding
-    s->dec->flags |= AV_CODEC_FLAG_DROPCHANGED; // the converter below is set up for one format only
     if (avcodec_open2(s->dec, c, NULL) < 0) goto bad;
     AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
     if (swr_alloc_set_opts2(&s->swr, &stereo, AV_SAMPLE_FMT_FLT, (int)rate, &s->dec->ch_layout, s->dec->sample_fmt, s->dec->sample_rate, 0, NULL) < 0 || swr_init(s->swr) < 0) goto bad;
+    s->format = s->dec->sample_fmt;
+    s->rate = s->dec->sample_rate;
+    if (av_channel_layout_copy(&s->layout, &s->dec->ch_layout) < 0) goto bad;
     s->pkt = av_packet_alloc();
     s->frm = av_frame_alloc();
     *frames = s->fmt->duration > 0 ? (uint64_t)((double)s->fmt->duration / AV_TIME_BASE * rate) : 0;
@@ -78,6 +83,8 @@ uint64_t song_read(void *p, float *dst, uint32_t want) {
         if (got == want || s->flushed) break;
         int r = avcodec_receive_frame(s->dec, s->frm);
         if (r == 0) {
+            // The converter reads as many channels and bytes as it was set up for, so any other frame is skipped.
+            if (s->frm->format != s->format || s->frm->sample_rate != s->rate || av_channel_layout_compare(&s->frm->ch_layout, &s->layout)) continue;
             o = (uint8_t *)(dst + got * 2);
             n = swr_convert(s->swr, &o, (int)(want - got), (const uint8_t **)s->frm->extended_data, s->frm->nb_samples);
             if (n > 0) got += (uint32_t)n;
