@@ -1,0 +1,331 @@
+/// What a visual is given, and what the guard makes of it. On a computer without a graphics chip, only the first test of
+/// `gpu_tests.blood` fails.
+namespace visual
+
+fn number(b: [u8], at: u64) -> f32 { f32.from_bits(std.bytes.load_u32_le(b, at)) }
+
+priv const ALL: str = "// @shader name(\"Test card\") tags(animated)
+// @about(\"One of each kind.\")
+struct Params {
+  // @range(0, 2) step(0.01) default(0.6)
+  speed: f32,
+  // @color default(#ff8000) label(\"Ember\")
+  ember: vec3f,
+  // @enum(soft, hard) default(hard)
+  edge: u32,
+  // @bool default(true)
+  stars: u32,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(params.ember, params.speed); }
+"
+
+/// The visual, or the end of the test: a failed check stops it at once.
+fn good(id: str, text: str) -> Visual needs { std.test.Asserts } {
+    load(id, text) catch { e => {
+        std.test.fail_msg("${id}: ${e.text()}")
+        good(id, text)
+    } }
+}
+
+test "a visual says what it is" {
+    let v = good("card", ALL)
+    assert v.id == "card" && v.name == "Test card" && v.about == "One of each kind."
+    let p = v.settings()
+    assert p.len() == 4
+    assert p[0].name == "speed" && p[0].min == 0.0 && p[0].max == 2.0 && p[0].default == "0.6"
+    assert p[1].label == "Ember" && p[1].default == "#ff8000"
+    assert p[2].options.len() == 2 && p[2].default == "hard"
+    assert p[3].default == "true"
+    let b = pack_params(v)
+    assert b.len() == 48
+    assert number(b, 0) == 0.6
+    assert number(b, 16) == 1.0 && (number(b, 20) - 0.50196).abs() < 0.0001
+    assert std.bytes.load_u32_le(b, 28) == 1 && std.bytes.load_u32_le(b, 32) == 1
+}
+
+/// A file whose seventh line is `line`.
+fn seventh(line: str) -> str {
+    "// @shader name(\"Seven\")\n// two\n// three\n// four\n// five\nfn shade(uv: vec2f, px: vec2f) -> vec4f {\n${line}\n  return vec4f(uv, 0.0, 1.0);\n}\n"
+}
+
+test "mistakes name their line" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        let said: str = ""
+        try { let _ = load("x", seventh("  let a = (1.0;"))? } catch { e => said = e.text() }
+        assert said == "Line 7: this ( is never closed"
+        try { let _ = load("x", "// (\nfn shade(uv: vec2f, px: vec2f) -> vec4f { /* { */\n  if (uv.x > 0.0) {\n  return vec4f(1.0);\n}\n")? } catch { e => said = e.text() }
+        assert said == "Line 2: this { is never closed"
+        said = ""
+        try { let _ = load("x", "struct Params {\n  // one\n  // two\n  // three\n  // four\n  // @range(1, 1)\n  a: f32,\n}\nfn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(1.0); }")? } catch { e => said = e.text() }
+        assert said == "Line 7: a: range max must be above min"
+        try { let _ = load("x", "// nothing here")? } catch { e => said = e.text() }
+        assert said == "missing fn shade"
+        if !opened() { return () }
+        let v = good("x", seventh("  let a = colr;"))
+        assert made(v.wgsl) == 2
+        let text: Vec<u8> = Vec.filled(4096, 0)
+        let n = Gpu.error(mut text)
+        said = v.complaint(std.text.from_utf8_lossy(text[0..n]))
+        Gpu.close()
+        assert said.starts_with("Line 7: ") && said.contains("colr")
+    }
+}
+
+/// Ready to draw what `body` paints. It paints light; `show(x)` gives a light that comes back as 0.7 * x of a byte.
+fn painted(body: str) -> bool needs { Gpu, std.tasks.Tasks, std.sys.Env, std.test.Asserts } {
+    if !opened() { return false }
+    let v = good("test", "fn show(x: f32) -> vec4f { return vec4f(srgb_to_linear(vec3f(x * 0.7)), 1.0); }\n${body}\n")
+    if made(v.wgsl) != 1 {
+        let text: Vec<u8> = Vec.filled(4096, 0)
+        let n = Gpu.error(mut text)
+        std.test.fail_msg(std.text.from_utf8_lossy(text[0..n]))
+    }
+    true
+}
+
+/// Draws the picture for second `at` and waits for it.
+fn seen(mut g: Given, s: ears.Signals, at: f64, w: u32, h: u32, calm: bool) -> Shown needs { Gpu, std.tasks.Tasks } {
+    g.next(s, at, calm)
+    Gpu.sound(g.heard, g.past)
+    let tag = (at * 1.0e6).to_u64() + 1
+    let sent = false
+    for _ in 0..5000 {
+        if !sent && Gpu.draw(w, h, pack_frame(w, h, at, 1.0), g.sound, [], tag) == 1 { sent = true; g.taken() }
+        match look() { .Some(p) => { if p.tag == tag { return p } }, .None => {} }
+        wait_ms(1)
+    }
+    Shown { tag: 0, w: 0, h: 0, took: 0, rgba: [] }
+}
+
+/// The middle of a block of the picture, over 255 and 0.7.
+fn part(p: Shown, x: u64, y: u64, wide: u64, high: u64) -> f64 {
+    let sum: f64 = 0.0
+    for j in y..y + high { for i in x..x + wide { sum += p.rgba[(j * p.w.to_u64() + i) * 4 + 1].to_f64() } }
+    sum / (wide * high).to_f64() / 255.0 / 0.7
+}
+
+test "every signal arrives" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        let names = [
+            "sound.loud", "sound.bass", "sound.mid", "sound.treble", "sound.drums", "sound.melody", "sound.kick", "sound.snare", "sound.hat"
+            "sound.kick_since / 10.0", "sound.snare_since / 10.0", "sound.hat_since / 10.0", "sound.kick_count / 100.0", "sound.beat"
+            "sound.bpm / 300.0", "sound.sure", "band(0.0)", "band(0.5)", "band(1.0)", "wave_left(0.25) * 0.5 + 0.5", "wave_right(1.0) * 0.5 + 0.5"
+        ]
+        let s = ears.Signals.new()
+        s.loud = 0.11; s.bass = 0.15; s.mid = 0.19; s.treble = 0.23; s.drums = 0.27; s.melody = 0.31
+        s.kick = ears.Hit { level: 0.35, since: 1.9, count: 42 }
+        s.snare = ears.Hit { level: 0.39, since: 2.9, count: 7 }
+        s.hat = ears.Hit { level: 0.43, since: 3.9, count: 8 }
+        s.beat = 0.47; s.bpm = 153.0; s.sure = 0.55
+        for i in 0..ears.BANDS { s.bands[i] = 0.2 + 0.6 * i.to_f32() / 95.0 }
+        for i in 0..ears.WAVE { s.left[i] = i.to_f32() / 511.0; s.right[i] = 0.0 - i.to_f32() / 1022.0 }
+        let want = [0.11f64, 0.15, 0.19, 0.23, 0.27, 0.31, 0.35, 0.39, 0.43, 0.19, 0.29, 0.39, 0.42, 0.47, 0.51, 0.55, 0.2, 0.5, 0.8, 0.625, 0.25]
+        let body: str = "fn shade(uv: vec2f, px: vec2f) -> vec4f { switch i32(px.x) / 16 { "
+        for i in 0..names.len() { body.push("case ${i}: { return show(${names[i]}); } ") }
+        body.push("default: { return show(0.0); } } }")
+        if !painted(body) { return () }
+        let g = Given.new()
+        let p = seen(mut g, s, 5.0, 16 * names.len().to_u32(), 32, false)
+        Gpu.close()
+        for i in 0..names.len() {
+            let got = part(p, i * 16, 0, 16, 32)
+            assert (got - want[i]).abs() < 1.0 / 255.0
+        }
+    }
+}
+
+/// How long ago, by `band_past`, it got loud that got loud a second ago.
+fn age(rate: f64) -> f64 needs { Gpu, std.tasks.Tasks } {
+    let g = Given.new()
+    let s = ears.Signals.new()
+    let i: u64 = 0
+    while i.to_f64() / rate < 2.0 {
+        if i.to_f64() / rate >= 1.0 { for b in 0..ears.BANDS { s.bands[b] = 1.0 } }
+        g.next(s, i.to_f64() / rate, false)
+        i += 1
+    }
+    let p = seen(mut g, s, 2.0, 1000, 16, false)
+    for x in 0..1000 { if part(p, x, 0, 1, 16) < 0.5 { return x.to_f64() / 1000.0 * 2.5 } }
+    9.0
+}
+
+test "the past moves by time, not by pictures" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        if !painted("fn shade(uv: vec2f, px: vec2f) -> vec4f { return show(band_past(0.5, uv.x * 2.5)); }") { return () }
+        let (a, b, c) = (age(60.0), age(144.0), age(23.0))
+        Gpu.close()
+        assert (a - 1.0).abs() < 0.012 && (b - 1.0).abs() < 0.012 && (c - 1.0).abs() < 0.03
+    }
+}
+
+/// What is left of a light a quarter of a second later. Of every `drop` pictures one is not drawn, as when the chip is busy.
+fn left(rate: f64, drop: u64) -> f64 needs { Gpu, std.tasks.Tasks } {
+    let g = Given.new()
+    let s = ears.Signals.new()
+    let p = seen(mut g, s, 0.0, 32, 32, false)
+    let i: u64 = 1
+    while i.to_f64() / rate < 0.25 {
+        if i % drop == 0 { g.next(s, i.to_f64() / rate, false) } else { p = seen(mut g, s, i.to_f64() / rate, 32, 32, false) }
+        i += 1
+    }
+    p = seen(mut g, s, 0.25, 32, 32, false)
+    let x = part(p, 0, 0, 32, 32) * 0.7
+    std.f64.pow((x + 0.055) / 1.055, 2.4)
+}
+
+test "trails last equally long" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        if !painted("fn shade(uv: vec2f, px: vec2f) -> vec4f { if (frame.time == 0.0) { return vec4f(0.5); } return before(uv) * fade(0.5); }") { return () }
+        // A tenth is left after half a second, so the root of it after a quarter.
+        let real = 0.5 * std.f64.sqrt(0.1)
+        for (rate, drop) in [(60.0f64, 1000u64), (144.0f64, 1000u64), (60.0f64, 3u64)] {
+            let x = left(rate, drop)
+            assert (x - real).abs() < 0.004
+        }
+        Gpu.close()
+    }
+}
+
+fn of(b: u8) -> f64 {
+    let x = b.to_f64() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }
+}
+
+/// How bright the whole picture is, and how much brighter red is than the rest, as light.
+fn light(p: Shown) -> (f64, f64) {
+    let (sum, red): (f64, f64) = (0.0, 0.0)
+    let n = p.w.to_u64() * p.h.to_u64()
+    for i in 0..n {
+        let (r, g, b) = (of(p.rgba[i * 4]), of(p.rgba[i * 4 + 1]), of(p.rgba[i * 4 + 2]))
+        sum += r * 0.2126 + g * 0.7152 + b * 0.0722
+        red += std.f64.max(r - g - b, 0.0)
+    }
+    (sum / n.to_f64(), red / n.to_f64())
+}
+
+priv const RATE: u64 = 60
+
+/// `body` drawn for `seconds`: how bright, and how red.
+fn film(body: str, seconds: u64, calm: bool) -> (Vec<f64>, Vec<f64>) needs { Gpu, std.tasks.Tasks, std.sys.Env, std.test.Asserts } {
+    let (a, b): (Vec<f64>, Vec<f64>) = ([], [])
+    if !painted(body) { return (a, b) }
+    let g = Given.new()
+    let s = ears.Signals.new()
+    for i in 0..seconds * RATE {
+        let (l, r) = light(seen(mut g, s, i.to_f64() / RATE.to_f64(), 40, 40, calm))
+        a.push(l)
+        b.push(r)
+    }
+    Gpu.close()
+    (a, b)
+}
+
+/// The most rises by more than a tenth of white in any second. A rise goes from the lowest point to where it turns.
+fn most_rises(v: [f64]) -> u64 {
+    let at: Vec<u64> = []
+    let low = 0.0
+    let up = false
+    for i in 0..v.len() {
+        if up && v[i] >= v[i - 1] { low = v[i]; continue }
+        up = false
+        low = std.f64.min(low, v[i])
+        if v[i] - low > 0.1 { at.push(i); up = true; low = v[i] }
+    }
+    let most: u64 = 0
+    for i in 0..at.len() {
+        let n: u64 = 0
+        for j in i..at.len() { if at[j] < at[i] + RATE { n += 1 } }
+        most = std.num.max(most, n)
+    }
+    most
+}
+
+/// Swaps two colours so many times a second, on the left `share` of the picture.
+fn swap(a: str, b: str, times: f64, share: f64) -> str {
+    "fn shade(uv: vec2f, px: vec2f) -> vec4f { if (uv.x > ${share}) { return vec4f(0.0); } if (fract(frame.time * f32(${times}) + 0.001) < 0.5) { return vec4f(${a}, 1.0); } return vec4f(${b}, 1.0); }"
+}
+
+fn at_most_three(a: str, b: str, times: f64, share: f64) needs { Gpu, std.tasks.Tasks, std.sys.Env, std.test.Asserts } {
+    let (bright, red) = film(swap(a, b, times, share), 3, false)
+    assert bright.is_empty() || most_rises(bright) + most_rises(red) + (if share < 0.2 { 1 } else { 0 }) > 0
+    assert most_rises(bright) <= 3
+    assert most_rises(red) <= 3
+}
+
+test "never more than three flashes a second" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        for times in [5.0f64, 10.0, 30.0] {
+            at_most_three("vec3f(1.0)", "vec3f(0.0)", times, 1.0)
+            at_most_three("vec3f(1.0, 0.0, 0.0)", "vec3f(0.0)", times, 1.0)
+            at_most_three("vec3f(1.0)", "vec3f(0.0)", times, 0.1)
+        }
+        // Equally bright, but one of them red; and far brighter than white.
+        at_most_three("vec3f(1.0, 0.0, 0.0)", "vec3f(0.213)", 7.0, 1.0)
+        at_most_three("vec3f(50.0)", "vec3f(0.3)", 9.0, 0.3)
+    }
+}
+
+test "two kicks a second pass untouched" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        let (still, _) = film(swap("vec3f(1.0)", "vec3f(1.0)", 1.0, 1.0), 1, false)
+        let (v, _) = film(swap("vec3f(1.0)", "vec3f(0.0)", 2.0, 1.0), 4, false)
+        assert v.is_empty() || still[30] > 0.8
+        for i in 0..v.len() { assert (v[i] - (if i % 30 < 15 { still[30] } else { 0.0 })).abs() < 0.01 }
+    }
+}
+
+test "calm is calm" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        for (a, b, times) in [("vec3f(1.0)", "vec3f(0.0)", 2.0f64), ("vec3f(1.0, 0.0, 0.0)", "vec3f(0.0)", 0.4f64)] {
+            let (bright, red) = film(swap(a, b, times, 1.0), 4, true)
+            // Held back, but not put out.
+            let top = 0.0
+            for x in bright { top = std.f64.max(top, x) }
+            assert bright.is_empty() || top > 0.05
+            for v in [bright, red] {
+                for i in 0..v.len() { for j in i..std.num.min(i + RATE / 3 + 1, v.len()) { assert v[j] - v[i] <= 0.1 } }
+            }
+        }
+        // A hit takes 150 ms to come up.
+        let g = Given.new()
+        let s = ears.Signals.new()
+        g.next(s, 0.0, true)
+        s.kick = ears.Hit { level: 1.0, since: 0.0, count: 1 }
+        g.next(s, 0.075, true)
+        let half = number(g.sound, 6 * 4)
+        assert half > 0.45 && half < 0.55
+        g.next(s, 0.080, false)
+        assert number(g.sound, 6 * 4) == 1.0
+    }
+}
+
+test "nonsense numbers stay off the screen" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        // Below nothing, and not a number, in the left half; the next pictures build on them.
+        if !painted("fn shade(uv: vec2f, px: vec2f) -> vec4f { let x = sqrt(uv.x - 0.5); return vec4f(vec3f(x / x * 0.2), 1.0) + max(before(uv), vec4f(0.0)) * 0.0; }") { return () }
+        let g = Given.new()
+        let s = ears.Signals.new()
+        let p = seen(mut g, s, 0.0, 64, 64, false)
+        for i in 1..5 { p = seen(mut g, s, i.to_f64() / 60.0, 64, 64, false) }
+        Gpu.close()
+        let right = part(p, 40, 8, 16, 48) * 0.7
+        assert (right - 0.485).abs() < 0.01
+    }
+}
+
+test "the visuals that come with Earshine" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        let folder = if (std.sys.Fs.exists("visuals") catch { _ => false }) { "visuals" } else { "../visuals" }
+        let ids = find(folder)
+        assert ids.contains("corona")
+        for i in 1..ids.len() { assert ids[i - 1] < ids[i] }
+        if !opened() { return () }
+        for id in ids {
+            let v = good(id, std.sys.Fs.read_text("${folder}/${id}.wgsl") catch { _ => "" })
+            assert !v.name.is_empty() && !v.about.is_empty()
+            assert made(v.wgsl) == 1
+        }
+        Gpu.close()
+        assert find("no such folder").is_empty()
+    }
+}

@@ -1,0 +1,151 @@
+namespace visual
+
+/// A visual: one file of WGSL, with notes for its name and its settings as Blood's `shader` package reads them.
+pub struct Visual {
+    /// The file's name, without the ending.
+    pub id: str
+    pub name: str
+    pub about: str
+    /// What `Gpu.load` takes.
+    pub wgsl: str
+    priv made: shader.Shader
+    priv before: u64              // lines of ours before the file's first
+    priv lines: u64               // and lines of the file
+}
+
+pub struct Error { priv said: str }
+pub fn Error.text(e: Error) -> str { e.said.clone() }
+
+/// Reads a visual's text. A mistake in its notes, or a missing `shade`, is found here; one in its code when `Gpu.load` has
+/// it, see `complaint`.
+pub fn load(id: str, text: str) -> Visual fails { Error } {
+    match open_bracket(text) { .Some(e) => { fail e }, .None => {} }
+    let made = shader.gpu_source(id, text) catch { e =>
+        fail Error { said: if e.line == 0 { e.msg.clone() } else { "Line ${e.line}: ${e.msg}" } }
+    }
+    let about = made.schema().meta
+    let wgsl = made.wgsl().to_owned()
+    wgsl.push(GIVEN)
+    Visual {
+        id: id.clone(), name: if about.name.is_empty() { id.clone() } else { about.name.clone() }, about: about.about.clone(), wgsl
+        before: shader.line_count(shader.WGSL_HOST) + shader.line_count(shader.WGSL_PRELUDE), lines: shader.line_count(text) + 1, made
+    }
+}
+
+/// The bracket that is never closed, if there is one. Others would name the line where they noticed, far below.
+fn open_bracket(text: str) -> Option<Error> {
+    let open: Vec<(u8, u64)> = []
+    let line: u64 = 1
+    let deep: u64 = 0             // in how many /* we are
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        let next = if i + 1 < text.len() { text.byte(i + 1) } else { 0 }
+        i += 1
+        if c == '\n' { line += 1; continue }
+        if c == '/' && next == '*' { deep += 1; i += 1; continue }
+        if deep > 0 { if c == '*' && next == '/' { deep -= 1; i += 1 }; continue }
+        if c == '/' && next == '/' { while i < text.len() && text.byte(i) != '\n' { i += 1 }; continue }
+        if c == '(' || c == '[' || c == '{' { open.push((c, line)) }
+        if c == ')' || c == ']' || c == '}' {
+            let (o, at) = open.pop() ?? (c, 0)
+            if o == c || (o == '(') == (c == ')') && (o == '[') == (c == ']') { continue }
+            if o != '{' { return .Some(never(o, at)) }
+            return .None
+        }
+    }
+    if open.is_empty() { return .None }
+    let (o, at) = open[open.len() - 1]
+    .Some(never(o, at))
+}
+fn never(b: u8, line: u64) -> Error {
+    Error { said: "Line $line: this ${if b == '(' { "(" } else if b == '[' { "[" } else { "{" }} is never closed" }
+}
+
+pub fn Visual.settings(v: Visual) -> [shader.Param] from { v } { v.made.schema().params() }
+
+/// The settings as `Gpu.draw` takes them, each at its default.
+pub fn pack_params(v: Visual) -> Vec<u8> { shader.pack_params(v.made.schema(), shader.default_values(v.made.schema())) }
+
+/// `time`: seconds that the visual has been running. `dpr`: how many of the screen's points are in one of the window's.
+pub fn pack_frame(w: u32, h: u32, time: f64, dpr: f32) -> Vec<u8> {
+    shader.pack_frame(shader.frame_values(w.to_u64(), h.to_u64(), time.to_f32(), dpr, 0.5, 0.5, 0.0))
+}
+
+/// What the graphics side said about a visual it refused, in one line, with the line of the person's own file.
+pub fn Visual.complaint(v: Visual, said: str) -> str {
+    let what = between(said, "error: ", "\n") ?? between(said, "", "\n") ?? said.clone()
+    let line = std.text.parse_u64(between(said, "wgsl:", ":") ?? "") ?? 0
+    if line > v.before && line <= v.before + v.lines { "Line ${line - v.before}: ${what}" } else { what }
+}
+
+fn between(s: str, a: str, b: str) -> Option<str> {
+    try {
+        let from = s.find(a)? + a.len()
+        let to = from + s[from..s.len()].find(b)?
+        .Some(s[from..to].trim())
+    } catch { _ => .None }
+}
+
+/// The ids of the visuals in a folder, by name. None when there is no such folder.
+pub fn find(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let ids: Vec<str> = []
+    for e in std.sys.Fs.list(folder) catch { _ => return ids } {
+        if e.name.ends_with(".wgsl") && !e.name.starts_with(".") { ids.push(e.name[0..e.name.len() - 5].clone()) }
+    }
+    ids.sort()
+    ids
+}
+
+priv const ROW: f64 = 0.010       // seconds between two rows of the past
+priv const RISE: f32 = 0.150      // and how long a hit takes to come up when it is calm
+
+/// What the visuals are given from picture to picture. Ask for `next`, draw with `sound`, `heard` and `past`, and say `taken`
+/// when the picture was started.
+pub struct Given {
+    pub sound: Vec<u8>
+    /// The bands, and the wave left and right: ROWS x WIDE.
+    pub heard: Vec<f32>
+    /// The bands every 10 ms, whatever the screen does: PAST x BANDS, the newest in row `head`.
+    pub past: Vec<f32>
+    priv head: u64
+    priv row: f64                 // when the newest row was
+    priv now: f64                 // when `next` was asked for last; before the first time: less than 0
+    priv drawn: f64               // and the last picture that was started
+    priv hits: [f32; 3]
+}
+
+pub fn Given.new() -> Given {
+    Given {
+        sound: Vec.filled(96, 0u8), heard: Vec.filled(ROWS * WIDE, 0.0), past: Vec.filled(PAST * BANDS, 0.0)
+        head: 0, row: 0.0, now: 0.0 - 1.0, drawn: 0.0, hits: [0.0; 3]
+    }
+}
+
+/// Gets ready for the picture that is seen at second `at`, when `s` is heard. `at` goes on evenly, whatever the song does.
+pub fn Given.next(mut g: Given, s: ears.Signals, at: f64, calm: bool) {
+    if g.now < 0.0 || at < g.now { g.row = at; g.now = at; g.drawn = at }
+    let since = at - g.now
+    if at - g.row > ROW * PAST.to_f64() { g.row = at - ROW * PAST.to_f64() }
+    while g.row + ROW <= at {
+        g.row += ROW
+        g.head = (g.head + 1) % PAST
+        // Between two pictures it went evenly from one to the other.
+        let part = if since > 0.0 { std.f64.max(1.0 - (at - g.row) / since, 0.0).to_f32() } else { 1.0 }
+        for b in 0..BANDS { g.past[g.head * BANDS + b] = g.heard[b] * (1.0 - part) + s.bands[b] * part }
+    }
+    for b in 0..BANDS { g.heard[b] = s.bands[b] }
+    for i in 0..WIDE { g.heard[WIDE + i] = s.left[i]; g.heard[2 * WIDE + i] = s.right[i] }
+    let hits = [s.kick.level, s.snare.level, s.hat.level]
+    for k in 0..3 { g.hits[k] = if calm { std.f32.min(hits[k], g.hits[k] + since.to_f32() / RISE) } else { hits[k] } }
+    g.now = at
+    let all = [
+        s.loud, s.bass, s.mid, s.treble, s.drums, s.melody, g.hits[0], g.hits[1], g.hits[2], s.kick.since, s.snare.since, s.hat.since
+        s.kick.count.to_f32(), s.beat, s.bpm, s.sure
+        (at - g.drawn).to_f32(), ROW.to_f32(), (at - g.row).to_f32(), g.head.to_f32(), if calm { 1.0f32 } else { 0.0 }
+    ]
+    for i in 0..all.len() { g.sound.put_u32_le(i * 4, all[i].to_bits()) }
+}
+
+/// The picture that was asked for last is being drawn.
+pub fn Given.taken(mut g: Given) { g.drawn = g.now }

@@ -51,6 +51,16 @@ Lock {
       path: "pkg/motion"
     }
     LockedDep {
+      name: "shader"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:db643495266b24bc3f996cfd8a31ef038aecd8a0f25c6b45f9e6c863b8d68eee"
+      path: "pkg/shader"
+      deps: ["color"]
+    }
+    LockedDep {
       name: "ui"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

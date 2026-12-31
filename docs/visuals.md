@@ -1,0 +1,82 @@
+# Writing a visual
+
+A visual is one text file in WGSL, the language of graphics chips. It looks the same on macOS, Linux and Windows. The files are in `visuals/`; a file's name without `.wgsl` is
+the visual's id. [corona.wgsl](../visuals/corona.wgsl) is one to learn from.
+
+```wgsl
+// @shader name("Pulse") tags(animated)
+// @about("A light that breathes with the bass and jumps on each kick.")
+struct Params {
+  // @color default(#ff8040) label("Colour")
+  tint: vec3f,
+}
+
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let r = length(aspect_uv(px));
+  let light = exp(-r * (8.0 - 5.0 * sound.bass)) * (0.4 + sound.kick);
+  return vec4f(srgb_to_linear(params.tint) * light, 1.0);
+}
+```
+
+`shade` is asked once for every point of the picture: what light is here? `uv` goes from 0 to 1, from the top left corner. `px` is the same place in points.
+`aspect_uv(px)` has 0 in the middle, up is more, and the shorter side is 1 long, so circles stay round. The fourth number of the answer is not used.
+
+## What it gives back
+
+Light, not the numbers of a screen: half as much light is 0.5. More than 1 is allowed, and is wanted for things that glow. The last step brings it to the screen: up to 0.6 stays
+as it is, brighter gets softer and softer, and what is far too bright turns white. It also adds grain too fine to see, so that dark skies have no stripes. A visual does neither itself.
+
+Colours from settings, and colours written as `vec3f(1.0, 0.5, 0.2)` after a colour picker, are numbers of a screen: put them through `srgb_to_linear`.
+
+## What it hears
+
+All of it belongs to the moment at which the picture is seen. Numbers go from 0 to 1 where nothing else is said.
+
+| Name | What |
+|---|---|
+| `sound.loud` | loudness, compared with the song's own loudest parts |
+| `sound.bass` `sound.mid` `sound.treble` | the low, middle and high parts |
+| `sound.drums` `sound.melody` | what is struck, and what sings on |
+| `sound.kick` `sound.snare` `sound.hat` | 1 when one is hit, then down to 0 within 0.3 s |
+| `sound.kick_since` `sound.snare_since` `sound.hat_since` | seconds since the last one |
+| `sound.kick_count` | how many kicks so far: for "every fourth one is different" |
+| `sound.beat` | where in the beat we are: 0 on the beat, almost 1 just before the next |
+| `sound.bpm` `sound.sure` | beats a minute, and how sure that is. Below 0.3 there is no beat to speak of: then `beat` and `bpm` are 0 |
+| `band(x)` | how loud a pitch is: 0 is the lowest, 1 the highest |
+| `band_past(x, seconds)` | the same, up to 2.5 seconds ago |
+| `wave_left(x)` `wave_right(x)` | the wave itself, -1 to 1: 512 steps, `x` from 0 to 1 |
+
+## Time
+
+| Name | What |
+|---|---|
+| `frame.time` | seconds since the visual began. It goes on evenly, also when the song jumps |
+| `before(uv)` | the picture before this one, as it was given back: for trails |
+| `fade(seconds)` | what to multiply `before` by, so that a tenth is left after so many seconds |
+
+Never count pictures. Screens show 30 to 240 a second, and a busy computer leaves some out. `before(uv) * fade(0.5)` is right on all of them; `before(uv) * 0.95` is not.
+
+`frame.resolution` is the picture's size in points, `frame.dpr` how many of them make one point of the window.
+
+## Settings
+
+Notes in front of a field of `Params` make it a setting: `@range(0, 2) step(0.01) default(1)`, `@color default(#ff8040)`, `@bool default(true)`, `@enum(soft, hard) default(soft)`,
+`@angle`, `@xy`, `@int`. `label("...")` gives it a name, `hint("...")` explains it, `@folder("...")` groups what follows. A visual without settings needs no `Params`.
+
+Ready-made functions, such as `fbm`, `gnoise`, `hash22`, `mix_oklab` and `rot2`, come from Blood's `shader` package. Names that end in `_` are ours: do not use them.
+
+## Flashes
+
+Some people get seizures from flashing light. So for every visual, and without a switch:
+
+- The whole picture's brightness rises by more than a tenth of white at most three times in any second. The same goes for red. A fourth rise is held back until its second is over.
+- The beat of nearly all music stays below that, and is not touched.
+
+This looks at the whole picture. Small lights may flicker as they like.
+
+With **Calm** on, a hit takes 0.15 s to come up, and the whole picture never gets more than a tenth brighter within a third of a second.
+
+## When something is wrong
+
+Earshine names the line of your file: "Line 7: this ( is never closed". A picture that is not a number somewhere (0 divided by 0, the root of something below 0) is black there.
+A loop may not go round more than 256 times altogether for one point.

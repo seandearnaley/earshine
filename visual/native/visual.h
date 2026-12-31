@@ -15,7 +15,7 @@ void es_vis_close(void); // gives all the memory back; waits for the picture in 
 uint64_t es_vis_error(char *text, size_t room);
 
 // Starts making a visual ready, which takes about 0.2 s. 0 when the one before is still being made: ask again. The text has
-// `visual_vs`, `visual_fs` and `finish_fs`; visual.c says what they may read.
+// `visual_vs`, `visual_fs`, `guard_cs` and `finish_fs`; given.blood says what they may read.
 uint32_t es_vis_load(const char *wgsl, size_t bytes);
 // 0 while it is made, 1 when it is there, 2 when it was refused. Then the visual before stays, and `error` says why.
 uint32_t es_vis_loaded(void);
