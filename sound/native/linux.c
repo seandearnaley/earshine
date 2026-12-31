@@ -79,6 +79,7 @@ static int convert(Dec *d) {
 
 // Decodes until one frame gives sound. 0 at the end.
 static int next(Dec *d) {
+    if (!d->dec) return 0;  // the file could not be opened again
     for (;;) {
         int r = avcodec_receive_frame(d->dec, d->frm);
         if (r == 0) {
@@ -150,6 +151,7 @@ size_t dec_read(Dec *d, float *dst, size_t frames) {
 }
 
 int dec_seek(Dec *d, uint64_t frame) {
+    if (!d->dec) return 0;
     AVRational tb = d->fmt->streams[d->stream]->time_base, frames = {1, (int)d->rate};
     // MP3 and AAC frames lean on the ones before, so start early and throw that part away.
     enum AVCodecID id = d->dec->codec_id;
@@ -165,7 +167,10 @@ int dec_seek(Dec *d, uint64_t frame) {
     }
     if (at > frame) {  // lost: walk there from the start
         shut(d);
-        if (!start(d)) return 0;
+        if (!start(d)) {
+            shut(d);
+            return 0;
+        }
         at = 0;
     }
     while (at + d->have <= frame) {

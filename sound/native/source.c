@@ -220,7 +220,7 @@ uint64_t es_src_open(const uint8_t *path, size_t len, uint32_t *rate, uint64_t *
     if (f) fclose(f);
     if (!why) {
         dec = dec_open(p, padded, &info);
-        if (!dec || !info.rate || !info.channels || info.channels > 8) {
+        if (!dec || info.rate < 1000 || info.rate > 1000000 || !info.channels || info.channels > 8) {
             if (dec) dec_close(dec);
             dec = NULL;
             why = "This is not a sound file Earshine can read.";
@@ -238,7 +238,16 @@ uint64_t es_src_open(const uint8_t *path, size_t len, uint32_t *rate, uint64_t *
         s->start = (uint64_t)((double)pad.start * scale + 0.5);
         s->start -= info.dropped < s->start ? info.dropped : s->start;
         *frames = s->len = (uint64_t)((double)pad.len * scale + 0.5);
-        if (!dec_seek(dec, s->start)) s->start = 0, s->len = UINT64_MAX;
+        if (!dec_seek(dec, s->start)) {
+            s->start = 0;
+            s->len = UINT64_MAX;
+            *frames = info.frames;
+            if (!dec_seek(dec, 0)) {
+                es_src_close(id + 1);
+                why = "This is not a sound file Earshine can read.";
+                return 0;
+            }
+        }
     }
     return id + 1;
 }

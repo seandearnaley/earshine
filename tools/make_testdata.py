@@ -69,3 +69,30 @@ flac = open(os.path.join(OUT, "whole.flac"), "rb").read()
 open(os.path.join(OUT, "cut.flac"), "wb").write(flac[: len(flac) // 2])
 open(os.path.join(OUT, "notes.mp3"), "w").write("Shopping: eggs, milk, new headphones.\n" * 40)
 shutil.copy(os.path.join(OUT, "a.wav"), os.path.join(OUT, "Żółć – 日本 🎵.wav"))
+
+# FLAC that is sound in itself but odd as a whole: a piece missing, the start missing, a sample rate of 5 Hz.
+probe = ["ffprobe", "-v", "error", "-show_entries", "packet=pos", "-of", "csv=p=0", "whole.flac"]
+starts = [int(line.strip(",")) for line in subprocess.check_output(probe, cwd=OUT, text=True).split()]
+late = flac[: starts[0]] + flac[starts[20] :]
+open(os.path.join(OUT, "hole.flac"), "wb").write(flac[: starts[15]] + flac[starts[35] :])
+open(os.path.join(OUT, "late.flac"), "wb").write(late)
+
+
+def crc(data, poly, bits):
+    c = 0
+    for byte in data:
+        c ^= byte << (bits - 8)
+        for _ in range(8):
+            c = (c << 1 ^ (poly if c >> (bits - 1) else 0)) & ((1 << bits) - 1)
+    return c
+
+
+slow = late[:18] + bytes([0, 0, 5 << 4 | late[20] & 15]) + late[21 : starts[0]]
+for at, end in zip(starts[20:], starts[21:] + [len(flac)]):
+    f = bytearray(flac[at:end])
+    f[2] &= 0xF0  # the rate: "see the file's header"
+    n = 5 + (f[2] >> 4 == 6) + 2 * (f[2] >> 4 == 7)  # frame numbers here are below 128, so one byte
+    f[n] = crc(f[:n], 0x07, 8)
+    f[-2:] = crc(f[:-2], 0x8005, 16).to_bytes(2, "big")
+    slow += f
+open(os.path.join(OUT, "slow.flac"), "wb").write(slow)

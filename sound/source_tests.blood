@@ -37,21 +37,20 @@ fn biggest_difference(a: [f32], b: [f32]) -> f32 {
     most
 }
 
-/// The pitch of the left channel up to `frames`, from its upward zero crossings. The start is left out: a decoder
-/// may ring there.
-fn pitch(s: Song, frames: u64) -> f64 {
+/// The pitch of the left channel from frame `from` up to `to`, from its upward zero crossings.
+fn hz(samples: [f32], rate: u32, from: u64, to: u64) -> f64 {
     let first: f64 = -1.0
     let last: f64 = 0.0
     let count: f64 = 0.0
-    for i in 3000..frames {
-        let a = s.samples[i * 2 - 2].to_f64()
-        let b = s.samples[i * 2].to_f64()
+    for i in from + 1..to {
+        let a = samples[i * 2 - 2].to_f64()
+        let b = samples[i * 2].to_f64()
         if a < 0.0 && b >= 0.0 {
             last = (i - 1).to_f64() + a / (a - b)
             if first < 0.0 { first = last } else { count += 1.0 }
         }
     }
-    count * s.rate.to_f64() / (last - first)
+    count * rate.to_f64() / (last - first)
 }
 
 /// How many frames late `s` is against `truth`, judged around the note change at one second.
@@ -130,8 +129,8 @@ test "odd files keep their pitch" {
             let s = decode(data(name))
             std.test.assert_eq(name, s.rate, rate)
             std.test.assert_eq(name, s.samples.len(), rate.to_u64() * 2)
-            let hz = pitch(s, 40000)
-            assert hz > 439.0 && hz < 441.0
+            let note = hz(s.samples, s.rate, 3000, 40000)  // a decoder may ring at the very start
+            assert note > 439.0 && note < 441.0
             assert s.samples[2001] == s.samples[2000]
             assert loudest(s.samples) > 0.1
         }
@@ -144,8 +143,8 @@ test "a song that changes format midway keeps playing" {
         let s = decode(data("changes.mp3"))
         assert s.rate == 44100
         assert s.samples.len() >= 130000 * 2
-        let hz = pitch(s, 40000)
-        assert hz > 439.0 && hz < 441.0
+        let note = hz(s.samples, s.rate, 3000, 40000)  // a decoder may ring at the very start
+        assert note > 439.0 && note < 441.0
         assert loudest(s.samples) < 1.0
     }
 }
@@ -199,4 +198,83 @@ test "a closed or made-up handle is harmless" {
         assert Source.seek(99, 0) == 0
         Source.close(99)
     }
+}
+
+/// Opens, or 0.
+fn open(path: str) -> u64 needs { Source } {
+    let rate: u32 = 0
+    let frames: u64 = 0
+    Source.open(std.bytes.of_str(path), mut rate, mut frames)
+}
+
+test "a file with a piece missing still seeks" {
+    provide { Source } {
+        // Frames 69,120 to 161,280 are gone. macOS closes the hole; the others keep the time.
+        let src = open(data("hole.flac"))
+        assert src != 0
+        for frame in [100000u64, 69120, 161279, 69119, 30000, 165000, 100000] {
+            assert Source.seek(src, frame) == 1
+            let got = read_on(src, 4000)
+            assert got.len() == 8000
+            assert loudest(got) < 0.5
+        }
+        assert Source.seek(src, 250000) == 1
+        assert loudest(read_on(src, 20000)) < 0.5
+        Source.close(src)
+    }
+}
+
+test "a file whose start is missing plays" {
+    provide { Source } {
+        let s = decode(data("late.flac"))
+        assert s.samples.len() > 100000 * 2
+        assert loudest(s.samples) < 0.5
+        let src = open(data("late.flac"))
+        assert Source.seek(src, 0) == 1
+        assert read_on(src, 4000).len() == 8000
+        Source.close(src)
+    }
+}
+
+test "an absurd sample rate is refused" {
+    provide { Source } {
+        assert open(data("slow.flac")) == 0
+        assert source_error() == "This is not a sound file Earshine can read."
+    }
+}
+
+test "a file emptied while it plays does no harm" {
+    provide { Source, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let fine = emptied(dir.path()) ?? false
+        std.r#test.TempDir.close(move dir)?
+        assert fine
+    }
+}
+
+/// Empties the very file others have open (`write` would put a new one in its place), then deletes it.
+fn cut_short(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWriteCreate)?
+    std.sys.Fs.truncate(fd, 0) ?? ()
+    std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.remove(path)?
+}
+
+/// Opens copies, empties them, and goes on using them.
+fn emptied(dir: str) -> bool needs { Source, std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["hole.flac", "whole.mp3", "whole.flac", "whole.wav"] {
+        let path = "${dir}/${name}"
+        std.sys.Fs.write(path, std.sys.Fs.read(data(name))?)?
+        let src = open(path)
+        if src == 0 { return false }
+        let _ = read_on(src, 1000)
+        // Windows may refuse this while the file is open, which is as good.
+        cut_short(path) ?? ()
+        for frame in [100000u64, 200000, 0, 100000] {
+            let _ = Source.seek(src, frame)
+            let _ = read_on(src, 4000)
+        }
+        Source.close(src)
+    }
+    true
 }

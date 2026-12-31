@@ -297,7 +297,7 @@ static int next(Dec *d) {
                 if (!grow(d, n)) n = 0;
                 if (n) memcpy(d->buf, data, n * 4 * d->channels);
                 d->have = n;
-                d->pos = (uint64_t)((double)when * d->rate / 1e7 + 0.5);
+                d->pos = when > 0 ? (uint64_t)((double)when * d->rate / 1e7 + 0.5) : 0;
                 IMFMediaBuffer_Unlock(b);
             }
             IMFMediaBuffer_Release(b);
@@ -374,7 +374,7 @@ size_t dec_read(Dec *d, float *dst, size_t frames) {
 }
 
 int dec_seek(Dec *d, uint64_t frame) {
-    for (uint64_t early = d->early;; early = early * 4 + d->rate / 10) {
+    for (uint64_t early = d->early;; early = early * 4 + d->rate / 10 + 1) {
         uint64_t from = frame > early ? frame - early : 0;
         d->done = 0;
         d->at = d->have = 0;
@@ -397,12 +397,14 @@ int dec_seek(Dec *d, uint64_t frame) {
         }
         if (!next(d)) return 1;
         if (d->pos <= frame) break;
-        if (!from) return 0;  // some files land late; try from further back
+        if (d->flac || !from) return 1;  // that part is missing: go on with what comes after it
+        // Some files land late; try from further back.
     }
     while (d->pos + d->have <= frame) {
         d->at = d->have;
         if (!next(d)) return 1;  // at or past the end: reads give nothing
     }
+    if (d->pos > frame) return 1;  // missing, too
     d->at = frame - d->pos;
     d->have -= d->at;
     return 1;
