@@ -20,6 +20,7 @@ pub shareable extern service Out {
     fn now() -> u64 = "es_out_now"
     fn changed() -> u32 = "es_out_changed"
     fn first() -> u64 = "es_out_first"
+    fn rate() -> u32 = "es_out_rate"
     fn tape(mut stereo: [f32]) -> u64 = "es_out_tape"
     fn fake_change(rate: u32) = "es_out_fake_change"
 }

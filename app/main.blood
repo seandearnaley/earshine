@@ -1,43 +1,34 @@
 namespace earshine
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, sound.Out, sound.Source, sound.Use } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, sound.Out, sound.Source, sound.Use } {
         let o = parse(std.os.args())
         if o.wrong != "" {
             std.sys.Stdio.eprintln(o.wrong)
             std.sys.Stdio.eprintln(USAGE)
             return 64
         }
-        play(o)
+        run(o)
     }
 }
 
-/// Plays the files in order, without a window.
-fn play(o: Options) -> u8 needs { std.sys.Stdio, std.tasks.Tasks, sound.Out, sound.Source, sound.Use } {
+/// The feeder works on its own task; this one only runs the window.
+fn run(o: Options) -> u8
+    needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, sound.Out, sound.Source, sound.Use }
+{
     let begun = sound.Out.now()
-    let rate = sound.Out.open(sound.OUT_SYSTEM)
-    if rate == 0 {
-        std.sys.Stdio.eprintln("Earshine found nothing to play sound through.")
-        return 1
-    }
-    sound.Out.volume(o.volume)
-    sound.Out.play(1)
+    let found = sound.Out.open(sound.OUT_SYSTEM)
+    let rate: u32 = if found > 0 { found } else { 48000 }  // the feeder hears of the real one later
     let cmds: std.sync.Channel<sound.Cmd> = std.sync.Channel.new(16)
     let news: std.sync.Channel<sound.News> = std.sync.Channel.new(64)
     let line = std.sync.Mutex.new(sound.Timeline.new(rate))
-    let player = Player.new(o.files.clone())
+    let a = App.new(o.files.clone(), o.volume)
+    a.output = found > 0
+    let code: u8 = 0
     scope {
         let feeder = fork { sound.feed(cmds, news, line, rate) ?? () }
-        let _ = cmds.send(player.open(0.0))
-        while !player.ended {
-            if o.seconds > 0.0 && (sound.Out.now() - begun).to_f64() / 1.0e9 >= o.seconds { break }
-            while news.try_recv() is .Ok(n) {
-                player.message = ""
-                if player.hear(n) is .Some(c) { let _ = cmds.send(move c) }
-                if player.message != "" { std.sys.Stdio.eprintln(player.message) }
-            }
-            std.tasks.sleep(std.time.millis(10)) ?? ()
-        }
+        pass_on(mut a, cmds)
+        code = window(mut a, o, cmds, news, line)
         let _ = cmds.send(.Quit)
         let _ = feeder.join_ok()
     }
@@ -46,7 +37,65 @@ fn play(o: Options) -> u8 needs { std.sys.Stdio, std.tasks.Tasks, sound.Out, sou
     let _ = std.sync.Mutex.into_inner(move line)
     std.sync.Channel.release(move cmds)
     std.sync.Channel.release(move news)
+    code
+}
+
+fn window(
+    mut a: App,
+    o: Options,
+    cmds: std.sync.Channel<sound.Cmd>,
+    news: std.sync.Channel<sound.News>,
+    line: std.sync.Mutex<sound.Timeline>,
+) -> u8 needs { std.sys.Stdio, ui.WindowHost, sound.Out } {
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    let begun = sound.Out.now()
+    while r.next(mut a, shell, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut _c =>
+        if m is .Tick { listen(mut a, news, line) }
+        on(mut a, m)
+        pass_on(mut a, cmds)
+    }) {
+        if !r.is_open(.Main) {
+            std.sys.Stdio.eprintln("Earshine could not open its window.")
+            return 2
+        }
+        if o.seconds > 0.0 && (sound.Out.now() - begun).to_f64() / 1.0e9 >= o.seconds {
+            if o.picture != "" {
+                let _ = r.with_window(.Main) { mut w =>
+                    if !w.screenshot(o.picture) { std.sys.Stdio.eprintln("The picture could not be saved.") }
+                }
+            }
+            return 0
+        }
+    }
     0
+}
+
+fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window(.Main, "${a.name()} – Earshine", WIDTH, HEIGHT)
+    sh.every("tick", std.time.millis(1000 / TICKS_PER_SECOND.to_i64()), .Tick)
+}
+
+/// Takes in what happened to the sound since the last tick.
+fn listen(mut a: App, news: std.sync.Channel<sound.News>, line: std.sync.Mutex<sound.Timeline>) needs { sound.Out } {
+    a.output = sound.Out.rate() > 0
+    while news.try_recv() is .Ok(n) { on(mut a, .News { news: move n }) }
+    let heard = sound.Out.heard(sound.Out.now())
+    if heard >= 0 {
+        if line.with({ l => l.locate(heard.to_u64()) }) is .Some(h) { on(mut a, .Heard { id: h.id, seconds: h.seconds }) }
+    }
+}
+
+/// Hands the commands to the feeder. It never waits: what does not fit goes with the next tick.
+fn pass_on(mut a: App, cmds: std.sync.Channel<sound.Cmd>) needs { sound.Out } {
+    let sent: u64 = 0
+    for c in a.out {
+        if cmds.try_send(c.clone()) is .Err(_) { break }
+        sent += 1
+    }
+    if sent > 0 { a.out = a.out[sent..a.out.len()].to_vec() }
+    sound.Out.volume(a.volume)
+    sound.Out.play(if a.playing { 1 } else { 0 })
 }
 
 /// Prints what the run cost.

@@ -249,3 +249,18 @@ test "running dry never clicks, wherever it happens" {
         Out.close()
     }
 }
+
+test "the rate says whether there is a device" {
+    provide { Out, std.tasks.PoolTasks } {
+        assert Out.open(OUT_NULL) == 48000
+        assert Out.rate() == 48000
+        Out.fake_change(0)
+        wait_ms(60)
+        assert Out.changed() == 0 && Out.rate() == 0
+        Out.fake_change(44100)
+        wait_ms(60)
+        assert Out.changed() == 44100 && Out.rate() == 44100
+        Out.close()
+        assert Out.rate() == 0
+    }
+}

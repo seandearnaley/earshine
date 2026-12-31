@@ -218,7 +218,7 @@ uint64_t es_out_tape(float *stereo, size_t floats) {
 // ------------------------------------------------------------------ opening, and device changes
 
 static uint32_t kind;
-static _Atomic uint32_t changed;
+static _Atomic uint32_t changed, open_rate;  // open_rate: 0 while no device is open
 static _Atomic uint64_t look_at;  // when to act on it: changes come in bursts
 
 static void halt(void) {
@@ -231,9 +231,10 @@ static uint32_t begin(void) {
     if (hz) atomic_store(&rate, hz);
     gain = 0;
     flowing = starved = 0;
-    if (hz && (kind == 1 ? null_start() : sys_start())) return hz;
-    halt();
-    return 0;
+    if (hz && !(kind == 1 ? null_start() : sys_start())) hz = 0;
+    if (!hz) halt();
+    atomic_store(&open_rate, hz);
+    return hz;
 }
 
 uint32_t es_out_open(uint32_t k) {
@@ -251,11 +252,14 @@ uint32_t es_out_open(uint32_t k) {
     atomic_store(&changed, 0);
     atomic_store(&null_rate, 48000);
     kind = k;
-    return begin();
+    uint32_t hz = begin();
+    if (!hz) out_changed();  // es_out_changed() keeps trying
+    return hz;
 }
 
 void es_out_close(void) {
     halt();
+    atomic_store(&open_rate, 0);
     free(tape);
     tape = NULL;
 }
@@ -291,6 +295,7 @@ void es_out_volume(double v) { atomic_store(&volume, (float)(v > 0 ? v < 1 ? v :
 uint64_t es_out_pushed(void) { return atomic_load_explicit(&wr, memory_order_acquire); }
 uint64_t es_out_gaps(void) { return atomic_load(&gaps); }
 uint64_t es_out_now(void) { return now_ns(); }
+uint32_t es_out_rate(void) { return atomic_load(&open_rate); }
 uint64_t es_out_first(void) { return atomic_load(&first_ns); }
 void es_out_finish(void) { atomic_store_explicit(&finished, 1, memory_order_release); }
 

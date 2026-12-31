@@ -23,6 +23,7 @@ uint64_t es_out_tape(float *stereo, size_t floats);  // null output: frames "hea
 // With no device to open it keeps trying.
 uint32_t es_out_changed(void);
 void es_out_fake_change(uint32_t rate);  // null output: as if the device was replaced by one with this rate, or by none
+uint32_t es_out_rate(void);   // of the open device, or 0 while there is none
 uint64_t es_out_first(void);  // when the first sound was heard, or 0
 
 // What the whole program uses.

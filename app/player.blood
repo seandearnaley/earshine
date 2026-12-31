@@ -50,7 +50,11 @@ pub fn Player.hear(mut p: Player, n: sound.News) -> Option<sound.Cmd> {
 
 priv const ROUND: u64 = 4294967296
 
-priv fn Player.id(p: Player, i: u64) -> u64 { p.round * ROUND + i }
+/// What the feeder calls track `i` of the current choice.
+pub fn Player.id(p: Player, i: u64) -> u64 { p.round * ROUND + i }
+
+/// What the feeder calls the playing track.
+pub fn Player.id_now(p: Player) -> u64 { p.id(p.queue.current() ?? 0) }
 
 priv fn Player.after(p: Player, i: u64) -> sound.Cmd {
     if i + 1 < p.files.len() { .Then { id: p.id(i + 1), path: p.files[i + 1].clone() } } else { .ThenStop }
@@ -81,7 +85,7 @@ test "names come from the file name" {
     }
 }
 
-test "a track that ends moves on" {
+test "the queue follows the track that is heard" {
     let p = Player.new(["a.mp3", "b.mp3", "c.mp3"])
     let first = p.open(0.0)
     assert first == .Open { id: id_of(first), path: "a.mp3", at: 0.0 }
@@ -97,7 +101,7 @@ test "a track that ends moves on" {
     assert p.ended
 }
 
-test "a failed track says so and moves on" {
+test "the queue skips a failed track" {
     let p = Player.new(["/m/a.mp3", "b.mp3"])
     let first = p.open(0.0)
     let next = p.hear(.Failed { id: id_of(first), why: "The file is empty." })

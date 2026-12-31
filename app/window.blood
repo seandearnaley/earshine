@@ -1,0 +1,209 @@
+/// The window: what it shows, and what happens on every key, click and tick.
+namespace earshine
+
+@derive(Copy, Eq, Show)
+pub enum Win { Main }
+
+pub enum Msg {
+    /// Comes TICKS_PER_SECOND times a second.
+    Tick
+    Toggle
+    Previous
+    Next
+    SeekTo { seconds: f64 }
+    Skip { by: f64 }
+    SetVolume { to: f64 }
+    Louder { by: f64 }
+    News { news: sound.News }
+    /// This second of this track is being heard.
+    Heard { id: u64, seconds: f64 }
+}
+
+pub const TICKS_PER_SECOND: u64 = 20
+pub const MESSAGE_TICKS: u64 = 8 * TICKS_PER_SECOND
+pub const HOLD_TICKS: u64 = TICKS_PER_SECOND
+
+pub struct App {
+    pub player: Player
+    pub playing: bool = true
+    pub volume: f64 = 1.0
+    /// The second to show.
+    pub at: f64 = 0.0
+    /// Commands for the feeder, oldest first.
+    pub out: Vec<sound.Cmd> = []
+    /// Something the person should know, or empty.
+    pub message: str = ""
+    /// False while the system has nothing to play sound through.
+    pub output: bool = true
+    priv message_left: u64 = 0
+    // After a seek the old place is still heard for a moment. Until the new one is, `at` stays.
+    priv going: bool = false
+    priv going_left: u64 = 0
+}
+
+/// A window that starts playing the first of `files`.
+pub fn App.new(move files: Vec<str>, volume: f64) -> App {
+    let a = App { player: Player.new(move files), volume }
+    a.open()
+    a
+}
+
+pub fn App.name(a: App) -> str { track_name(a.player.files[a.player.queue.current() ?? 0]) }
+
+priv fn App.open(mut a: App) {
+    a.at = 0.0
+    a.going = false
+    a.out.clear()  // an older choice no longer matters
+    a.out.push(a.player.open(0.0))
+}
+
+priv fn App.seek(mut a: App, to: f64) {
+    if a.player.seconds <= 0.0 { return }
+    a.at = std.f64.max(0.0, std.f64.min(to, a.player.seconds))
+    a.going = true
+    a.going_left = HOLD_TICKS
+    a.player.ended = false
+    if a.out.len() > 0 && a.out[a.out.len() - 1] is .Seek { .. } { let _ = a.out.pop() ?? .ThenStop }
+    a.out.push(.Seek { seconds: a.at })
+}
+
+priv fn App.set_volume(mut a: App, to: f64) {
+    let v = std.f64.max(0.0, std.f64.min(to, 1.0))
+    a.volume = if v < 0.001 { 0.0 } else { v }
+}
+
+priv fn App.hear(mut a: App, news: sound.News) {
+    if news is .Ended {
+        // One that was sent before the last seek says nothing about the new place.
+        if a.going && a.at < a.player.seconds - 1.0 { return }
+        let _ = a.player.hear(news)
+        if a.player.ended {
+            a.playing = false
+            a.going = false
+            a.at = a.player.seconds
+        }
+        return
+    }
+    let before = a.player.id_now()
+    a.player.message = ""
+    if a.player.hear(news) is .Some(c) { a.out.push(move c) }
+    if a.player.message != "" {
+        a.message = a.player.message.clone()
+        a.message_left = MESSAGE_TICKS
+    }
+    if a.player.id_now() != before {
+        a.at = 0.0
+        a.going = false
+    }
+}
+
+pub fn on(mut a: App, m: Msg) {
+    match m {
+        .Tick => {
+            if a.message_left > 0 {
+                a.message_left -= 1
+                if a.message_left == 0 { a.message = "" }
+            }
+            if a.going_left > 0 { a.going_left -= 1 }
+        }
+        .Toggle => {
+            a.playing = !a.playing
+            if a.playing && a.player.ended { a.open() }
+        }
+        .Previous => {
+            // Like most players: first to the start of the track, then to the one before.
+            if a.at <= 3.0 { let _ = a.player.queue.prev() }
+            if a.player.ended { a.playing = true }
+            a.open()
+        }
+        .Next => {
+            if a.player.queue.peek_next() is .Some(_) {
+                let _ = a.player.queue.next()
+                a.open()
+            }
+        }
+        .SeekTo { seconds } => a.seek(seconds)
+        .Skip { by } => a.seek(a.at + by)
+        .SetVolume { to } => a.set_volume(to)
+        .Louder { by } => a.set_volume(a.volume + by)
+        .News { news } => a.hear(news)
+        .Heard { id, seconds } => {
+            if id != a.player.id_now() || a.player.ended { return }
+            if a.going && a.going_left > 0 && (seconds < a.at - 0.05 || seconds > a.at + 1.0) { return }
+            a.going = false
+            a.at = seconds
+        }
+    }
+}
+
+/// 0:05, 1:05 or 1:02:05.
+pub fn clock(seconds: f64) -> str {
+    let s = if seconds > 0.0 { seconds.to_u64() } else { 0 }
+    if s < 3600 { "${s / 60}:${two(s % 60)}" } else { "${s / 3600}:${two(s / 60 % 60)}:${two(s % 60)}" }
+}
+
+pub const WIDTH: f32 = 560.0
+pub const HEIGHT: f32 = 188.0
+priv const EDGE: f32 = 24.0
+priv const VOLUME_W: f32 = 120.0
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.key(.Space, ui.Mods {}, .Toggle)
+    v.key(.Left, ui.Mods {}, .Skip { by: -5.0 })
+    v.key(.Right, ui.Mods {}, .Skip { by: 5.0 })
+    v.key(.Up, ui.Mods {}, .Louder { by: 0.05 })
+    v.key(.Down, ui.Mods {}, .Louder { by: -0.05 })
+    for ch in [110u32, 78u32] {  // n and N
+        v.key(.Char { ch }, ui.Mods {}, .Next)
+    }
+    for ch in [112u32, 80u32] {  // p and P
+        v.key(.Char { ch }, ui.Mods {}, .Previous)
+    }
+
+    let wide = std.num.max<f32>(v.width() - EDGE * 2.0, 1.0)
+    let quiet = v.style(ui.Style { color: .Some(t.subtle) })
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(EDGE) })
+    v.col("root", ui.Box { h: .Fill, gap: 14.0, style: root }) { mut v =>
+        v.text("name", ui.tokens.fit(a.name(), 48, .Right), v.style(ui.Style { font: ui.Font { size_pt: 20.0 } }))
+        v.text("note", a.note(), quiet)
+        let done = if a.player.seconds > 0.0 { (a.at / a.player.seconds).to_f32() } else { 0.0 }
+        let seconds = a.player.seconds
+        bar(mut v, "place", "Position", done, wide, t) { r => .SeekTo { seconds: r.to_f64() * seconds } }
+        v.row("controls", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.button("previous", "Previous", .Previous)
+            v.button("play", if a.playing { "Pause" } else { "Play" }, .Toggle)
+            v.button("next", "Next", .Next)
+            v.space()
+            v.text("time", "${clock(a.at)} / ${clock(a.player.seconds)}", quiet)
+            v.space()
+            bar(mut v, "volume", "Volume", a.volume.to_f32(), VOLUME_W, t) { r => .SetVolume { to: r.to_f64() } }
+        }
+    }
+}
+
+fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+/// The line under the name.
+pub fn App.note(a: App) -> str {
+    if !a.output { return "There is nothing to play sound through. Waiting for a device." }
+    if a.message != "" { return a.message.clone() }
+    "${(a.player.queue.current() ?? 0) + 1} of ${a.player.files.len()}"
+}
+
+/// A bar that is filled up to `ratio` and can be clicked and dragged. It takes no keys, so that the
+/// arrow keys mean the same everywhere in the window.
+fn bar(mut v: ui.View<Msg>, key: str, label: str, ratio: f32, w: f32, t: ui.Theme, send: |f32| -> Msg) {
+    let r = ui.clamp01(ratio)
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 20.0 }, justify: .Center }) { mut v =>
+        v.on_drag { e: ui.DragEvent => if e.kind is .Cancel { .None } else { .Some(send(e.ratio_x())) } }
+        v.describe_label(label)
+        v.describe_range(r * 100.0, 0.0, 100.0, false, true)
+        v.col("lines", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            v.stack("line", ui.Box { h: .Fixed { pt: 4.0 } }) { mut v =>
+                v.rect("all", ui.Box { h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(t.subtle.with_alpha(0.32)), radius: 2.0 }) })
+                v.rect("done", ui.Box { w: .Fixed { pt: w * r }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(t.accent), radius: 2.0 }) })
+            }
+        }
+    }
+}

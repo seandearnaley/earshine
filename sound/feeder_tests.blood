@@ -289,3 +289,17 @@ test "a device change after the end stays quiet" {
         }
     }
 }
+
+test "a paused song still says how long it is" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        rig { cmds, news, line =>
+            tell(cmds, .Open { id: 1, path: data("a.wav"), at: 0.0 })
+            assert next_news(news) == .Some(.Started { id: 1, seconds: 3.0 })
+            wait_ms(300)
+            Out.play(0)
+            wait_ms(100)
+            tell(cmds, .Open { id: 2, path: data("whole.wav"), at: 0.0 })
+            assert next_news(news) == .Some(.Started { id: 2, seconds: 6.0 })
+        }
+    }
+}

@@ -1,0 +1,214 @@
+namespace earshine
+
+fn three() -> App {
+    let a = App.new(["/m/one.mp3", "two.flac", "three.wav"], 1.0)
+    a.out.clear()
+    a
+}
+
+/// The id the feeder would report for track `i` of the current choice.
+fn id(a: App, i: u64) -> u64 { a.player.id(i) }
+
+test "times read like a player" {
+    assert clock(0.0) == "0:00"
+    assert clock(65.9) == "1:05"
+    assert clock(3725.0) == "1:02:05"
+    assert clock(-1.0) == "0:00"
+}
+
+test "opening plays the first track" {
+    let a = App.new(["/m/one.mp3", "two.flac"], 0.5)
+    assert a.playing && a.volume == 0.5
+    assert a.out == [.Open { id: id(a, 0), path: "/m/one.mp3", at: 0.0 }]
+}
+
+test "a track that ends moves on" {
+    let a = three()
+    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 3.0 } })
+    on(mut a, .News { news: .Started { id: id(a, 1), seconds: 4.0 } })
+    assert a.name() == "two" && a.player.seconds == 4.0 && a.at == 0.0
+    assert a.out == [
+        .Then { id: id(a, 1), path: "two.flac" },
+        .Then { id: id(a, 2), path: "three.wav" },
+    ]
+}
+
+test "a failed track says so and moves on" {
+    let a = three()
+    on(mut a, .News { news: .Failed { id: id(a, 0), why: "The file is empty." } })
+    assert a.message == "one could not be played. The file is empty."
+    assert a.out == [.Then { id: id(a, 1), path: "two.flac" }]
+    on(mut a, .News { news: .Started { id: id(a, 1), seconds: 4.0 } })
+    assert a.name() == "two"
+    assert a.message != ""
+    for _ in 0..MESSAGE_TICKS { on(mut a, .Tick) }
+    assert a.message == ""
+}
+
+test "the end stops, and play starts the last track again" {
+    let a = three()
+    on(mut a, .Next)
+    on(mut a, .Next)
+    on(mut a, .News { news: .Started { id: id(a, 2), seconds: 4.0 } })
+    a.out.clear()
+    on(mut a, .News { news: .Ended })
+    assert !a.playing && a.at == 4.0
+    on(mut a, .Next)
+    assert a.out.is_empty()
+    on(mut a, .Toggle)
+    assert a.playing && a.at == 0.0
+    assert a.out == [.Open { id: id(a, 2), path: "three.wav", at: 0.0 }]
+}
+
+test "previous goes to the start first" {
+    let a = three()
+    on(mut a, .Next)
+    on(mut a, .News { news: .Started { id: id(a, 1), seconds: 60.0 } })
+    on(mut a, .Heard { id: id(a, 1), seconds: 10.0 })
+    on(mut a, .Previous)
+    assert a.name() == "two" && a.at == 0.0
+    on(mut a, .Previous)
+    assert a.name() == "one" && a.at == 0.0
+}
+
+test "changing track keeps a pause" {
+    let a = three()
+    on(mut a, .Toggle)
+    assert !a.playing
+    on(mut a, .Next)
+    assert !a.playing && a.name() == "two"
+}
+
+test "seeking stays inside the track" {
+    let a = three()
+    on(mut a, .Skip { by: 5.0 })
+    assert a.out.is_empty()  // its length is not known yet
+    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 8.0 } })
+    a.out.clear()
+    on(mut a, .Skip { by: -5.0 })
+    assert a.at == 0.0
+    on(mut a, .Skip { by: 5.0 })
+    assert a.at == 5.0
+    on(mut a, .Skip { by: 5.0 })
+    assert a.at == 8.0
+    // Only the last place matters to the feeder.
+    assert a.out == [.Seek { seconds: 8.0 }]
+}
+
+test "the time does not jump back after a seek" {
+    let a = three()
+    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 60.0 } })
+    on(mut a, .Heard { id: id(a, 0), seconds: 10.0 })
+    assert a.at == 10.0
+    on(mut a, .SeekTo { seconds: 30.0 })
+    on(mut a, .Heard { id: id(a, 0), seconds: 10.05 })
+    assert a.at == 30.0
+    on(mut a, .Heard { id: id(a, 0), seconds: 30.02 })
+    assert a.at == 30.02
+    on(mut a, .Heard { id: id(a, 0), seconds: 30.1 })
+    assert a.at == 30.1
+    // A place that never comes, as in a damaged file, does not hold the time forever.
+    on(mut a, .SeekTo { seconds: 50.0 })
+    for _ in 0..HOLD_TICKS { on(mut a, .Tick) }
+    on(mut a, .Heard { id: id(a, 0), seconds: 40.0 })
+    assert a.at == 40.0
+}
+
+test "an end that was on its way does not undo a seek" {
+    let a = three()
+    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 60.0 } })
+    on(mut a, .SeekTo { seconds: 10.0 })
+    on(mut a, .News { news: .Ended })
+    assert a.playing
+    on(mut a, .SeekTo { seconds: 60.0 })
+    on(mut a, .News { news: .Ended })
+    assert !a.playing
+}
+
+test "the time of another track is not shown" {
+    let a = three()
+    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 60.0 } })
+    let old = id(a, 0)
+    on(mut a, .Next)
+    on(mut a, .Heard { id: old, seconds: 12.0 })
+    assert a.at == 0.0
+}
+
+test "the volume moves in steps and stays in range" {
+    let a = three()
+    on(mut a, .Louder { by: 0.05 })
+    assert a.volume == 1.0
+    for _ in 0..19 { on(mut a, .Louder { by: -0.05 }) }
+    assert std.f64.abs(a.volume - 0.05) < 0.000001
+    on(mut a, .Louder { by: -0.05 })
+    on(mut a, .Louder { by: -0.05 })
+    assert a.volume == 0.0
+    on(mut a, .SetVolume { to: 0.3 })
+    assert a.volume == 0.3
+}
+
+const VW: f32 = 560.0
+const VH: f32 = 180.0
+
+fn press(mut a: App, mut w: ui.Scene<Msg>, key: ui.KeyIn) {
+    w.input_with(mut a, .Key { key }, draw, { mut a, move m, move c =>
+        on(mut a, m)
+        move c
+    })
+}
+
+test "keys and buttons do what they say" {
+    let a = three()
+    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 100.0 } })
+    a.out.clear()
+    let w = ui.Scene.open<Msg>(64, VW, VH)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    press(mut a, mut w, .Space)
+    assert !a.playing
+    press(mut a, mut w, .Right)
+    assert a.at == 5.0
+    press(mut a, mut w, .Left)
+    assert a.at == 0.0
+    press(mut a, mut w, .Down)
+    assert std.f64.abs(a.volume - 0.95) < 0.000001
+    press(mut a, mut w, .Char { ch: 'n' })
+    assert a.name() == "two"
+    press(mut a, mut w, .Char { ch: 'p' })
+    assert a.name() == "one"
+}
+
+/// Presses the mouse at `part` of the width of a bar.
+fn press_at(mut a: App, mut w: ui.Scene<Msg>, bar: ui.Id, part: f32) needs { std.test.Asserts } {
+    let place = w.rect_of(bar)
+    assert !(place is .None)
+    let r = place ?? ui.Rect.zero()
+    for input in [ui.Input.Down { x: r.x + r.w * part, y: r.y + r.h / 2.0 }, ui.Input.Up { x: r.x + r.w * part, y: r.y + r.h / 2.0 }] {
+        w.input_with(mut a, input, draw, { mut a, move m, move c =>
+            on(mut a, m)
+            move c
+        })
+    }
+}
+
+test "a click on a bar goes to that place" {
+    let a = three()
+    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 100.0 } })
+    let w = ui.Scene.open<Msg>(64, VW, VH)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    press_at(mut a, mut w, ui.key("root").child("place"), 0.25)
+    assert std.f64.abs(a.at - 25.0) < 0.5
+    press_at(mut a, mut w, ui.key("root").child("controls").child("volume"), 0.5)
+    assert std.f64.abs(a.volume - 0.5) < 0.02
+    // The arrow keys still seek after a click on the volume.
+    press(mut a, mut w, .Right)
+    assert std.f64.abs(a.at - 30.0) < 0.5
+}
+
+test "without a sound device the window says so" {
+    let a = three()
+    assert a.note() == "1 of 3"
+    a.output = false
+    assert a.note() == "There is nothing to play sound through. Waiting for a device."
+}
