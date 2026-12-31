@@ -10,12 +10,23 @@ pub const WAVE: u64 = 512
 /// What is heard at one moment. All from 0 to 1, but the waves, which go from -1 to 1.
 pub struct Signals {
     pub loud: f32, pub bass: f32, pub mid: f32, pub treble: f32, pub drums: f32, pub melody: f32
+    pub kick: Hit, pub snare: Hit, pub hat: Hit
+    /// Where in the beat, 0 at the start of each; how many beats in a minute; how sure. Not sure enough: no beat, both are 0.
+    pub beat: f32, pub bpm: f32, pub sure: f32
     pub bands: Vec<f32>, pub left: Vec<f32>, pub right: Vec<f32>
 }
+
+/// The last one: 1 when it hits and gone 300 ms later; seconds since; how many there were in this song.
+@derive(Copy)
+pub struct Hit { pub level: f32, pub since: f32, pub count: u32 }
+
+/// None yet.
+pub const NEVER: Hit = Hit { level: 0.0, since: 3600.0, count: 0 }
 
 pub fn Signals.new() -> Signals {
     Signals {
         loud: 0.0, bass: 0.0, mid: 0.0, treble: 0.0, drums: 0.0, melody: 0.0
+        kick: NEVER, snare: NEVER, hat: NEVER, beat: 0.0, bpm: 0.0, sure: 0.0
         bands: Vec.filled(BANDS, 0.0), left: Vec.filled(WAVE, 0.0), right: Vec.filled(WAVE, 0.0)
     }
 }
@@ -47,6 +58,8 @@ pub struct Ears {
     priv curves: Vec<f32>         // ROWS x CURVES: as shown
     priv scales: Vec<f32>         // ROWS x SCALES
     priv table: Table
+    priv hits: Hits
+    priv beats: Beats
     priv re: Vec<f32>, priv im: Vec<f32>, priv near: Vec<f32>
 }
 
@@ -61,7 +74,7 @@ pub fn Ears.new(rate: u32) -> Ears {
         left: Vec.filled(KEEP, 0.0), right: Vec.filled(KEEP, 0.0)
         power: Vec.filled(ROWS * BANDS, 0.0), peak: Vec.filled(ROWS, 0.0)
         bands: Vec.filled(ROWS * BANDS, 0.0), curves: Vec.filled(ROWS * CURVES, 0.0), scales: Vec.filled(ROWS * SCALES, 0.0)
-        table: Table.new(hz), re: Vec.filled(WINDOW, 0.0), im: Vec.filled(WINDOW, 0.0), near: Vec.filled(2 * BESIDE + 1, 0.0)
+        table: Table.new(hz), hits: Hits.new(hz), beats: Beats.new(looks), re: Vec.filled(WINDOW, 0.0), im: Vec.filled(WINDOW, 0.0), near: Vec.filled(2 * BESIDE + 1, 0.0)
     }
 }
 
@@ -72,6 +85,7 @@ pub fn Ears.start(mut e: Ears, at: u64) {
     e.looked = 0
     e.done = 0
     e.part = 0
+    e.hits.forget(0)
 }
 
 /// The next position to feed.
@@ -100,7 +114,13 @@ pub fn Ears.feed(mut e: Ears, stereo: [f32]) {
         e.got += 1
         if e.got >= e.looked * STEP + WINDOW / 2 {
             e.look()
-            if e.looked > AROUND { e.finish() }
+            e.listen()
+            if e.looked > AROUND {
+                e.finish()
+                e.strike()
+                e.follow()
+                e.done += 1
+            }
         }
     }
 }
@@ -116,12 +136,15 @@ pub fn Ears.forget_after(mut e: Ears, at: u64) {
     e.part = 0
     e.looked = std.num.min(e.looked, looks)
     e.done = std.num.min(e.done, if looks > AROUND { looks - AROUND } else { 0 })
+    e.hits.forget(e.done)
 }
 
 /// What is heard at position `at`. Later than `known` it is the last that is known, falling.
 pub fn Ears.read(e: Ears, at: u64, mut s: Signals) {
     let x = if at > e.base { (at - e.base).to_f64() / e.each.to_f64() } else { 0.0 }
     e.wave(x.to_u64(), mut s)
+    e.hits.read(x, mut s)
+    e.beat_at(x / STEP.to_f64(), mut s)
     let place = x / STEP.to_f64()
     if e.done == 0 {
         for b in 0..BANDS { s.bands[b] = 0.0 }

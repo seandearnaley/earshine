@@ -36,7 +36,11 @@ fn alike(a: [f32], b: [f32]) -> f64 {
 fn same(a: ears.Signals, b: ears.Signals) -> bool {
     a.loud == b.loud && a.bass == b.bass && a.mid == b.mid && a.treble == b.treble && a.drums == b.drums && a.melody == b.melody
         && a.bands == b.bands && a.left == b.left && a.right == b.right
+        && same_hit(a.kick, b.kick) && same_hit(a.snare, b.snare) && same_hit(a.hat, b.hat)
+        && a.beat == b.beat && a.bpm == b.bpm && a.sure == b.sure
 }
+
+fn same_hit(a: ears.Hit, b: ears.Hit) -> bool { a.level == b.level && a.since == b.since && a.count == b.count }
 
 /// What is heard near the end of what was fed.
 fn last(e: ears.Ears) -> Vec<ears.Signals> {
@@ -87,7 +91,7 @@ test "a quiet song dances like a loud one" {
 test "cut into any pieces" {
     provide { Songs } {
         for rate in [48000u32, 96000] {
-            let song = make(FAST, 1, rate, 3).all
+            let song = make(FAST, 1, rate, 7).all
             let whole = ears.Ears.new(rate)
             whole.feed(song)
             let cut = ears.Ears.new(rate)
@@ -102,6 +106,7 @@ test "cut into any pieces" {
             assert cut.wants() == whole.wants() && cut.known() == whole.known()
             let a = last(whole)
             let b = last(cut)
+            assert a[0].sure >= 0.3 && a[0].kick.count > 5
             for i in 0..a.len() { assert same(a[i], b[i]) }
         }
     }

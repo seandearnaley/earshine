@@ -1,0 +1,178 @@
+namespace ears
+
+priv const SHORT: u64 = 512       // samples in the windows that say when
+priv const FINE: u64 = 128        // and how far apart they are: under 3 ms
+priv const PER_STEP: u64 = 4
+priv const FINES: u64 = 4096      // kept: more than the 8 s that the beat needs
+priv const KINDS: u64 = 3         // kick, snare, hat
+priv const KEPT: u64 = 128        // hits of each kind that are remembered
+
+struct Hits {
+    window: Vec<f32>
+    grown: Vec<f32>               // FINES: how much louder than just before, over all pitches
+    old: Vec<f32>, old_at: u64    // the spectrum before, and which one it is
+    from: [u64; 3], to: [u64; 3]  // the pitches that tell the kinds apart, in steps of the long spectrum
+    second: f64                   // samples in one
+    at: Vec<f64>                  // KINDS x KEPT: when, in samples
+    row: Vec<u64>                 // and at which look it was found
+    count: [u64; 3]
+    loudest: Vec<f32>             // ROWS: lately, what the growing is held against
+}
+
+fn Hits.new(hz: f64) -> Hits {
+    Hits {
+        window: audio.hann_window(SHORT), grown: Vec.filled(FINES, 0.0), old: Vec.filled(SHORT / 2, 0.0), old_at: std.u64.MAX
+        from: [place(30.0, hz) + 1, place(3000.0, hz), place(7000.0, hz)]
+        to: [place(130.0, hz) + 1, place(6000.0, hz), place(std.f64.min(16000.0, hz * 0.45), hz)]
+        second: hz, at: Vec.filled(KINDS * KEPT, 0.0), row: Vec.filled(KINDS * KEPT, 0), count: [0; 3], loudest: Vec.filled(ROWS, 0.0)
+    }
+}
+
+/// Hits that were found at look `done` or later are not there any more.
+fn Hits.forget(mut h: Hits, done: u64) {
+    h.old_at = std.u64.MAX
+    for k in 0..KINDS {
+        while h.count[k] > 0 && (done == 0 || h.row[k * KEPT + (h.count[k] - 1) % KEPT] >= done) { h.count[k] -= 1 }
+    }
+}
+
+fn place(f: f64, hz: f64) -> u64 { (f * WINDOW.to_f64() / hz).to_u64() }
+
+/// The logarithms of a short spectrum around fine step `j`, into the first quarter of `re`.
+fn Ears.short(mut e: Ears, j: u64) {
+    let mid = j * FINE
+    for i in 0..SHORT {
+        let k = mid + i
+        if k < SHORT / 2 { e.re[i] = 0.0; e.im[i] = 0.0; continue }
+        let at = (k - SHORT / 2) % KEEP
+        e.re[i] = e.left[at] * e.hits.window[i]
+        e.im[i] = e.right[at] * e.hits.window[i]
+    }
+    audio.fft_radix2_inplace(mut e.re, mut e.im, SHORT)
+    let loud = e.hits.loudest[j / PER_STEP % ROWS]
+    let scale = 90000.0 * 4.0 / (SHORT * SHORT).to_f32() / (loud * loud)
+    for k in 1..SHORT / 2 {
+        let (a, b, c, d) = (e.re[k], e.im[k], e.re[SHORT - k], e.im[SHORT - k])
+        // Half the logarithm of the energy is that of the loudness.
+        e.re[k] = std.f64.ln(1.0 + ((a * a + b * b + c * c + d * d) * scale).to_f64()).to_f32() * 0.5
+    }
+}
+
+/// How much louder every pitch got in each of the fine steps of the newest look.
+fn Ears.listen(mut e: Ears) {
+    let i = e.looked - 1
+    let row = i % ROWS
+    let loud: f32 = 0.0
+    for b in 0..BANDS { loud += e.power[row * BANDS + b] * e.table.weight[b] }
+    let before = if i == 0 { 0.0 } else { e.hits.loudest[(i + ROWS - 1) % ROWS] * e.fade }
+    e.hits.loudest[row] = std.f32.max(std.f32.max(std.f32.sqrt(loud), before), FLOOR)
+    for j in i * PER_STEP..(i + 1) * PER_STEP {
+        if j == 0 {
+            for k in 0..SHORT / 2 { e.hits.old[k] = 0.0 }
+        } else if e.hits.old_at != j - 1 {
+            e.short(j - 1)
+            for k in 1..SHORT / 2 { e.hits.old[k] = e.re[k] }
+        }
+        e.short(j)
+        let grown: f32 = 0.0
+        for k in 1..SHORT / 2 {
+            grown += std.f32.max(e.re[k] - e.hits.old[k], 0.0)
+            e.hits.old[k] = e.re[k]
+        }
+        e.hits.grown[j % FINES] = grown / (SHORT / 2).to_f32()
+        e.hits.old_at = j
+    }
+}
+
+/// The energy of each kind's pitches in the long window that begins at sample `from`.
+fn Ears.kinds(mut e: Ears, from: i64) -> [f32; 3] {
+    for i in 0..WINDOW {
+        let k = from + i.to_i64()
+        if k < 0 { e.re[i] = 0.0; e.im[i] = 0.0; continue }
+        let at = k.to_u64() % KEEP
+        e.re[i] = e.left[at] * e.table.window[i]
+        e.im[i] = e.right[at] * e.table.window[i]
+    }
+    audio.fft_radix2_inplace(mut e.re, mut e.im, WINDOW)
+    let out: [f32; 3] = [0.0; 3]
+    let scale = 4.0 / (WINDOW * WINDOW).to_f32()
+    for n in 0..KINDS {
+        for k in e.hits.from[n]..e.hits.to[n] {
+            let (a, b, c, d) = (e.re[k], e.im[k], e.re[WINDOW - k], e.im[WINDOW - k])
+            out[n] += (a * a + b * b + c * c + d * d) * scale
+        }
+    }
+    out
+}
+
+/// The growing is at its peak when a hit is this many samples behind the middle of the short window.
+priv const EARLY: u64 = 25
+/// What a hit is, is looked at from here on, so that nothing of it is in the window before.
+priv const CLEAR: u64 = 125
+
+/// Is there a hit at fine step `j`? That is where the growing has a peak that stands out.
+fn Ears.onset(e: Ears, j: u64) -> bool {
+    let x = e.hits.grown[j % FINES]
+    let mean: f32 = 0.0
+    for k in 0..61 {
+        if j + k < 30 { continue }
+        let y = e.hits.grown[(j + k - 30) % FINES]
+        mean += y / 61.0
+        if k >= 22 && k < 30 && y >= x || k > 30 && k <= 38 && y > x { return false }
+    }
+    x > mean * 1.6 + 0.02
+}
+
+/// The hits in the fine steps of the look that is being finished.
+fn Ears.strike(mut e: Ears) {
+    let i = e.done
+    for j in i * PER_STEP..(i + 1) * PER_STEP {
+        if !e.onset(j) { continue }
+        let at = j * FINE + EARLY
+        let after = e.kinds((at + CLEAR).to_i64())
+        let before = e.kinds((at + CLEAR).to_i64() - WINDOW.to_i64())
+        let loud = e.hits.loudest[i % ROWS] * e.hits.loudest[i % ROWS]
+        let is = named(after, before, loud, e.hits.grown[j % FINES])
+        for k in 0..KINDS {
+            if !is[k] { continue }
+            let n = k * KEPT + e.hits.count[k] % KEPT
+            e.hits.at[n] = at.to_f64()
+            e.hits.row[n] = i
+            e.hits.count[k] += 1
+        }
+    }
+}
+
+/// Which kinds a hit is, from the energies in 43 ms after it and before it, how loud the song is, and how much everything
+/// grew. A kick can be a hat at the same time. The numbers come from made songs, and hold for others of them; see
+/// `songs/hits_tests.blood`.
+fn named(after: [f32; 3], before: [f32; 3], loud: f32, grown: f32) -> [bool; 3] {
+    let kick = more(after, before, 0, 2.0) && after[0] > loud * 0.316
+    // A snare is noise from 3,000 Hz up; a loud hat has little below 7,000.
+    let snare = more(after, before, 1, 10.0) && after[1] > loud * 0.0016 && after[2] > loud * 0.005 && grown > 0.5
+        && after[2] < after[1] * 5.6
+    [kick, snare, !snare && more(after, before, 2, 2.5) && after[2] > loud * 0.000025]
+}
+
+fn more(after: [f32; 3], before: [f32; 3], k: u64, times: f32) -> bool { after[k] + 1.0e-9 > (before[k] + 1.0e-9) * times }
+
+/// The last hit of each kind at sample `x`.
+fn Hits.read(h: Hits, x: f64, mut s: Signals) {
+    s.kick = h.last(0, x)
+    s.snare = h.last(1, x)
+    s.hat = h.last(2, x)
+}
+
+fn Hits.last(h: Hits, k: u64, x: f64) -> Hit {
+    let n = h.count[k]
+    while n > 0 && h.count[k] - n < KEPT {
+        let at = h.at[k * KEPT + (n - 1) % KEPT]
+        if at <= x {
+            let since = ((x - at) / h.second).to_f32()
+            let left = std.f32.max(1.0 - since / 0.3, 0.0)
+            return Hit { level: left * left, since, count: n.to_u32() }
+        }
+        n -= 1
+    }
+    NEVER
+}

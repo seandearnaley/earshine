@@ -149,5 +149,4 @@ fn Ears.finish(mut e: Ears) {
         let falling = if i == 0 { 0.0 } else { e.bands[old * BANDS + b] - e.fall }
         e.bands[row * BANDS + b] = std.f32.max(std.f32.min(v, 1.0), std.f32.max(falling, 0.0))
     }
-    e.done += 1
 }

@@ -1,0 +1,220 @@
+namespace ears
+
+priv const BLOCK: u64 = 48        // looks: about half a second, after which the tempo is asked for again
+priv const BLOCKS: u64 = 32       // kept
+priv const LONG: u64 = 16         // looked at: 8 s
+priv const LAGS: u64 = 400        // four beats at 60 to the minute, in looks
+priv const NEWS: u64 = 2048       // looks of which the news are kept
+priv const TELLS: u64 = 3         // what is listened to: all that grows, the kicks, the snares
+priv const PLACES: u64 = 64       // parts of a beat when its start is looked for
+
+/// What is known at one look.
+@derive(Copy)
+struct Pulse {
+    at: f64                       // where in the beat
+    long: f64                     // looks in a beat; 0: there is none
+    aim: f64                      // where in the beat it should be, going by the last 8 s
+    sure: f32, want: f32          // `sure` goes towards `want`, so that nothing changes at once
+}
+
+priv const NONE: Pulse = Pulse { at: 0.0, long: 0.0, aim: 0.0, sure: 0.0, want: 0.0 }
+
+struct Beats {
+    looks: f64                    // in a second
+    news: Vec<f32>                // TELLS x NEWS: how much happened at a look
+    like: Vec<f32>                // BLOCKS x TELLS x LAGS: how a block matches what was so many looks before it
+    all: Vec<f32>                 // LAGS: how the last 8 s do, everything together
+    place: Vec<f32>               // PLACES
+    pulse: Vec<Pulse>             // ROWS
+}
+
+fn Beats.new(looks: f64) -> Beats {
+    Beats {
+        looks, news: Vec.filled(TELLS * NEWS, 0.0), like: Vec.filled(BLOCKS * TELLS * LAGS, 0.0), all: Vec.filled(LAGS, 0.0)
+        place: Vec.filled(PLACES, 0.0), pulse: Vec.filled(ROWS, NONE)
+    }
+}
+
+/// At least this sure, or there is no beat.
+priv const SURE: f32 = 0.3
+/// So many kicks or snares in 8 s tell all that they can.
+priv const ENOUGH: f64 = 8.0
+
+/// Squared, so that a drum counts for more than a few light touches.
+fn Ears.grown_in(e: Ears, look: u64) -> f32 {
+    let s: f32 = 0.0
+    for q in 0..PER_STEP { let g = e.hits.grown[(look * PER_STEP + q) % FINES]; s += g * g }
+    s
+}
+
+/// The kicks (`k` 0) or snares (1) around look `i`, each spread over three looks and 1.5 looks late, when all are known.
+fn Hits.around(h: Hits, k: u64, i: u64) -> f32 {
+    let s: f64 = 0.0
+    let n = h.count[k]
+    while n > 0 && h.count[k] - n < KEPT && h.row[k * KEPT + (n - 1) % KEPT] + 4 > i {
+        let off = i.to_f64() - 1.5 - h.at[k * KEPT + (n - 1) % KEPT] / STEP.to_f64()
+        s += std.f64.max(1.0 - std.f64.abs(off) / 1.5, 0.0)
+        n -= 1
+    }
+    s.to_f32()
+}
+
+/// The beat at the look that is being finished.
+fn Ears.follow(mut e: Ears) {
+    let i = e.done
+    let mean: f32 = 0.0
+    for k in 0..17 { if i + k >= 8 { mean += e.grown_in(i + k - 8) / 17.0 } }
+    e.beats.news[i % NEWS] = std.f32.max(e.grown_in(i) - mean, 0.0)
+    for k in 1..TELLS { e.beats.news[k * NEWS + i % NEWS] = e.hits.around(k - 1, i) }
+    let p = if i == 0 { NONE } else { e.beats.pulse[(i - 1) % ROWS] }
+    let step = (1.0 / e.beats.looks).to_f32()
+    p.sure = std.f32.max(std.f32.min(p.want, p.sure + step), p.sure - step)
+    if p.long > 0.0 {
+        // Towards where it should be, by at most 5 ms in a beat.
+        let off = p.aim - p.at
+        off -= std.f64.round(off)
+        let most = 0.005 * e.beats.looks / (p.long * p.long)
+        p.aim = std.f64.fract(p.aim + 1.0 / p.long)
+        p.at = std.f64.fract(p.at + 1.0 / p.long + std.f64.max(std.f64.min(off * 0.02, most), 0.0 - most))
+    }
+    if (i + 1) % BLOCK == 0 { e.ask(i, mut p) }
+    if p.sure < SURE || p.long == 0.0 { p.at = p.aim }
+    e.beats.pulse[i % ROWS] = p
+}
+
+/// How much a kick or a snare tells now: nothing without any, all with enough of them.
+fn Hits.telling(h: Hits, k: u64, i: u64) -> f64 {
+    let n = h.count[k]
+    while n > 0 && h.count[k] - n < KEPT && h.row[k * KEPT + (n - 1) % KEPT] + LONG * BLOCK > i { n -= 1 }
+    std.f64.min((h.count[k] - n).to_f64() / ENOUGH, 1.0)
+}
+
+/// How fast is it, and where does the beat begin? Going by the last 8 s before look `i`.
+fn Ears.ask(mut e: Ears, i: u64, mut p: Pulse) {
+    let b = i / BLOCK
+    for lag in 0..LAGS { e.beats.all[lag] = 0.0 }
+    let sum: f64 = 0.0
+    for t in 0..TELLS {
+        let row = (b % BLOCKS * TELLS + t) * LAGS
+        for lag in 0..LAGS { e.beats.like[row + lag] = 0.0 }
+        for r in b * BLOCK..i + 1 {
+            let x = e.beats.news[t * NEWS + r % NEWS]
+            if x == 0.0 { continue }
+            for lag in 0..std.num.min(LAGS, r + 1) { e.beats.like[row + lag] += x * e.beats.news[t * NEWS + (r - lag) % NEWS] }
+        }
+        let whole: f32 = 0.0
+        for k in 0..std.num.min(LONG, b + 1) { whole += e.beats.like[((b - k) % BLOCKS * TELLS + t) * LAGS] }
+        if whole <= 0.0001 { if t == 0 { p.want = 0.0; return }; continue }
+        // Kicks and snares say more about the beat than everything else.
+        let weight = if t == 0 { 1.0 } else { 2.0 * e.hits.telling(t - 1, i) }
+        sum += weight
+        // What was `lag` before can have been louder, also when it is no longer in the 8 s itself.
+        let was = whole.to_f64()
+        let first = (b + 1 - std.num.min(LONG, b + 1)) * BLOCK
+        for lag in 0..LAGS {
+            if lag > 0 {
+                let gone = if i + 1 >= lag { e.beats.news[t * NEWS + (i + 1 - lag) % NEWS].to_f64() } else { 0.0 }
+                let come = if first >= lag { e.beats.news[t * NEWS + (first - lag) % NEWS].to_f64() } else { 0.0 }
+                was += come * come - gone * gone
+            }
+            let like: f32 = 0.0
+            for k in 0..std.num.min(LONG, b + 1) { like += e.beats.like[((b - k) % BLOCKS * TELLS + t) * LAGS + lag] }
+            let both = std.f64.sqrt(whole.to_f64() * std.f64.max(was, whole.to_f64()))
+            e.beats.all[lag] += (like.to_f64() / both * weight).to_f32()
+        }
+    }
+    let (best, tempo, clear): (f64, f64, f64) = (0.0, 0.0, 0.0)
+    for t in 0..281 {
+        let bpm = 60.0 + t.to_f64() * 0.5
+        let lag = e.beats.looks * 60.0 / bpm
+        let like: f64 = 0.0
+        // Most music repeats best after four beats, and after two.
+        for k in 1..5 { like += e.beats.matching(lag * k.to_f64()) * [1.0f64, 1.5, 1.0, 2.5][k - 1] }
+        like /= 6.0 * sum
+        // People tap near 120 when they can choose, and do not change their mind without a reason.
+        let far = std.f64.log2(bpm / 120.0)
+        let score = like * std.f64.exp(0.0 - 0.5 * far * far)
+        if p.long > 0.0 && std.f64.abs(lag / p.long - 1.0) < 0.03 { score *= 1.1 }
+        if score > best { best = score; tempo = bpm; clear = like }
+    }
+    p.want = std.f64.min(clear, 1.0).to_f32()
+    if tempo == 0.0 { return }
+    // Between two looks: four beats together say it most exactly.
+    let lag = e.beats.looks * 240.0 / tempo
+    let (x, y, z) = (e.beats.matching(lag - 1.0), e.beats.matching(lag), e.beats.matching(lag + 1.0))
+    let bend = x - 2.0 * y + z
+    if bend < 0.0 { lag += std.f64.max(std.f64.min(0.5 * (x - z) / bend, 1.0), 0.0 - 1.0) }
+    p.long = lag / 4.0
+    p.aim = e.start_of(i, p)
+}
+
+/// How well the last 8 s match themselves `lag` looks before.
+fn Beats.matching(b: Beats, lag: f64) -> f64 {
+    let k = lag.to_u64()
+    if lag < 0.0 || k + 1 >= LAGS { return 0.0 }
+    let part = lag - k.to_f64()
+    b.all[k].to_f64() * (1.0 - part) + b.all[k + 1].to_f64() * part
+}
+
+/// Where in the beat look `i` is: most of what grows does so where beats begin, and kicks and snares are there.
+fn Ears.start_of(mut e: Ears, i: u64, p: Pulse) -> f64 {
+    for k in 0..PLACES { e.beats.place[k] = 0.0 }
+    let to = (i + AROUND - 2) * PER_STEP
+    let from = if to > 3000 { to - 3000 } else { 0 }
+    let whole: f32 = 0.0
+    for j in from..to { let g = e.hits.grown[j % FINES]; whole += g * g }
+    for j in from..to {
+        let g = e.hits.grown[j % FINES]
+        e.beats.put((j * FINE + EARLY).to_f64() / STEP.to_f64() - i.to_f64(), p.long, g * g / std.f32.max(whole, 0.0001))
+    }
+    for k in 0..2 {
+        let n = e.hits.count[k]
+        let first = n
+        while first > 0 && n - first < KEPT && e.hits.row[k * KEPT + (first - 1) % KEPT] + LONG * BLOCK > i { first -= 1 }
+        let one = (1.0 / std.f64.max((n - first).to_f64(), ENOUGH)).to_f32()
+        for q in first..n { e.beats.put(e.hits.at[k * KEPT + q % KEPT] / STEP.to_f64() - i.to_f64(), p.long, one) }
+    }
+    let at: u64 = 0
+    for k in 1..PLACES { if e.beats.around(k) > e.beats.around(at) { at = k } }
+    if p.sure >= SURE {
+        // It stays where it is when that is nearly as good.
+        let now = std.f64.round((1.0 - p.at) * PLACES.to_f64()).to_u64() + PLACES - 3
+        let near = now
+        for k in now..now + 7 { if e.beats.around(k) > e.beats.around(near) { near = k } }
+        if e.beats.around(near) * 1.25 > e.beats.around(at) { at = near % PLACES }
+    }
+    let (x, y, z) = (e.beats.around(at + PLACES - 1), e.beats.around(at), e.beats.around(at + 1))
+    let bend = x - 2.0 * y + z
+    let shift = if bend < 0.0 { std.f32.max(std.f32.min(0.5 * (x - z) / bend, 1.0), 0.0 - 1.0) } else { 0.0 }
+    std.f64.fract(2.0 - (at.to_f64() + shift.to_f64()) / PLACES.to_f64())
+}
+
+/// Something of size `x` happened `t` looks from now.
+fn Beats.put(mut b: Beats, t: f64, long: f64, x: f32) {
+    let place = std.f64.fract(t / long + 1000.0) * PLACES.to_f64()
+    let k = place.to_u64()
+    let part = (place - k.to_f64()).to_f32()
+    b.place[k % PLACES] += x * (1.0 - part)
+    b.place[(k + 1) % PLACES] += x * part
+}
+
+fn Beats.around(b: Beats, k: u64) -> f32 {
+    b.place[k % PLACES] * 2.0 + b.place[(k + 1) % PLACES] + b.place[(k + PLACES - 1) % PLACES]
+}
+
+/// The beat at `place`, counted in looks.
+fn Ears.beat_at(e: Ears, place: f64, mut s: Signals) {
+    s.beat = 0.0
+    s.bpm = 0.0
+    s.sure = 0.0
+    if e.done == 0 { return }
+    let last = e.done - 1
+    let i = std.num.min(place.to_u64(), last)
+    if last - i >= ROWS { i = last - ROWS + 1 }
+    let p = e.beats.pulse[i % ROWS]
+    s.sure = p.sure
+    if p.sure < SURE || p.long == 0.0 { return }
+    s.beat = std.f64.fract(p.at + std.f64.max(place - i.to_f64(), 0.0) / p.long).to_f32()
+    if s.beat >= 1.0 { s.beat = 0.0 }
+    s.bpm = (60.0 * e.beats.looks / p.long).to_f32()
+}

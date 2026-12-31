@@ -100,3 +100,9 @@ ran: from the window's own pixels on macOS and Windows, from a recording of a vi
   because it only gets finished pictures.
 - With pictures of 59 ms each on the Mac, the window itself still ran at 88 turns a second.
 - Linux needs the "mailbox" setting that Earshine already uses. Without it the recording stopped after two pictures.
+
+### What listening costs
+
+60 s of music take the ears 0.48 s on the Mac (built program): under 1 % of one processor core. Of that, 0.19 s find hits and the beat.
+
+How well hits and the beat are found in made songs that the rules were not set with is in `songs/hits_tests.blood`.

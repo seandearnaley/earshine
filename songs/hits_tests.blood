@@ -1,0 +1,130 @@
+/// Hits and the beat in the made songs. The rules were set with seeds 1 to 3; these are others.
+namespace songs
+
+struct Found { kicks: Vec<f64>, snares: Vec<f64>, hats: Vec<f64>, bpm: Vec<f32>, sure: Vec<f32>, beat: Vec<f32> }
+
+priv const EVERY: u64 = 512
+
+/// Everything the ears say about a song, looked at every `EVERY` frames.
+fn listen(mut e: ears.Ears, s: [f32], from: u64) -> Found {
+    let out = Found { kicks: [], snares: [], hats: [], bpm: [], sure: [], beat: [] }
+    let now = ears.Signals.new()
+    let at = from
+    let (k, n, h): (u32, u32, u32) = (0, 0, 0)
+    while (at - from) * 2 < s.len() {
+        while e.known() < at + 2048 && (e.wants() - from) * 2 < s.len() {
+            let i = (e.wants() - from) * 2
+            e.feed(s[i..std.num.min(i + 8192, s.len())])
+        }
+        e.read(at, mut now)
+        let t = (at - from).to_f64() / 48000.0
+        if now.kick.count != k { k = now.kick.count; out.kicks.push(t - now.kick.since.to_f64()) }
+        if now.snare.count != n { n = now.snare.count; out.snares.push(t - now.snare.since.to_f64()) }
+        if now.hat.count != h { h = now.hat.count; out.hats.push(t - now.hat.since.to_f64()) }
+        out.bpm.push(now.bpm)
+        out.sure.push(now.sure)
+        out.beat.push(now.beat)
+        at += EVERY
+    }
+    out
+}
+
+fn hear(s: [f32]) -> Found {
+    let e = ears.Ears.new(48000)
+    listen(mut e, s, 0)
+}
+
+/// Of 100 real ones, how many were met within 10 ms; of 100 named, how many are wrong; the middle distance in ms.
+fn score(found: [f64], song: Song, what: u32) -> (f64, f64, f64) {
+    let real = [song.at[i] for i in 0..song.at.len() if song.what[i] == what]
+    let off: Vec<f64> = []
+    for r in real { for f in found { if (f - r).abs() < 0.010 { off.push((f - r).abs() * 1000.0); break } } }
+    off.sort()
+    if off.is_empty() { return (0.0, 100.0, 1000.0) }
+    let n = off.len().to_f64()
+    let wrong = if found.is_empty() { 0.0 } else { (found.len().to_f64() - n) / found.len().to_f64() * 100.0 }
+    (n / real.len().to_f64() * 100.0, wrong, off[off.len() / 2])
+}
+
+fn kick(seed: u32) needs { Songs } {
+    let song = make(FOUR, seed, 48000, 40)
+    let (met, wrong, off) = score(hear(song.all).kicks, song, KICK)
+    assert met >= 95.0
+    assert wrong <= 5.0
+    assert off <= 4.0
+}
+
+test "kicks are found where they are" { provide { Songs } { kick(4) } }
+test "kicks are found where they are, in another song" { provide { Songs } { kick(5) } }
+
+fn drums(kind: u32, seed: u32) needs { Songs } {
+    let song = make(kind, seed, 48000, 30)
+    let (met, wrong, _) = score(hear(song.all).snares, song, SNARE)
+    assert met >= 85.0
+    assert wrong <= 15.0
+}
+
+test "snares too" { provide { Songs } { drums(FOUR, 6) } }
+test "snares too, in a broken beat" { provide { Songs } { drums(FAST, 4) } }
+
+fn speed(kind: u32, seed: u32) -> f64 needs { Songs } {
+    let f = hear(make(kind, seed, 48000, 14).all)
+    // From second 8 to 13 it says the same all the time.
+    let bpm = f.bpm[750]
+    for i in 750..1219 { assert f.sure[i] >= 0.3 && (f.bpm[i] - bpm).abs() < 1.0 }
+    bpm.to_f64()
+}
+
+test "tempo" { provide { Songs } { assert (speed(FOUR, 4) - 128.0).abs() < 1.0 } }
+test "tempo of a slow song" { provide { Songs } { assert (speed(SLOW, 5) - 76.0).abs() < 1.0 } }
+test "tempo of a fast song" {
+    provide { Songs } {
+        let bpm = speed(FAST, 6)
+        assert (bpm - 174.0).abs() < 1.0 || (bpm - 87.0).abs() < 1.0
+    }
+}
+
+test "the beat falls on the kicks" {
+    provide { Songs } {
+        let song = make(FOUR, 5, 48000, 40)
+        let f = hear(song.all)
+        for i in 0..song.at.len() {
+            if song.what[i] != KICK || song.at[i] < 10.0 || song.at[i] > 39.0 { continue }
+            // Between two looks the beat goes on evenly.
+            let x = song.at[i] * 48000.0 / EVERY.to_f64()
+            let k = x.to_u64()
+            let step = 128.0 / 60.0 * EVERY.to_f64() / 48000.0
+            let beat = f.beat[k].to_f64() + (x - k.to_f64()) * step
+            let off = (beat - std.f64.round(beat)).abs()
+            assert off < 0.03
+        }
+        // It never jumps: from look to look it goes on by a beat's share, give or take 5 ms in a beat.
+        for i in 940..f.beat.len() - 100 {
+            let went = (f.beat[i] - f.beat[i - 1]).to_f64()
+            if went < 0.0 { went += 1.0 }
+            assert went > 0.0215 && went < 0.0240
+        }
+    }
+}
+
+test "no beat is claimed in speech" {
+    provide { Songs } {
+        for seed in [4u32, 5] {
+            let f = hear(make(SPEECH, seed, 48000, 20).all)
+            for i in 0..f.sure.len() { assert f.sure[i] < 0.3; assert f.beat[i] == 0.0 }
+        }
+    }
+}
+
+test "a seek forgets the old song" {
+    provide { Songs } {
+        let e = ears.Ears.new(48000)
+        e.feed(make(FOUR, 4, 48000, 12).all)
+        e.start(3000000)
+        let song = make(SLOW, 4, 48000, 14)
+        let f = listen(mut e, song.all, 3000000)
+        for t in f.kicks { assert t > song.at[0] - 0.010 }
+        for t in f.snares { assert t > song.at[0] - 0.010 }
+        assert f.sure[0] == 0.0 && (f.bpm[750] - 76.0).abs() < 1.0
+    }
+}
