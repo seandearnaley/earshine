@@ -4,3 +4,4 @@
 /app/earshine
 /app/earshine.exe
 /app/*.dll
+/visual/wgpu/

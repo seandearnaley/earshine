@@ -26,7 +26,7 @@ is stopped. The sound never waits for any of it.
 - A flash is seen within 20 ms of its beat being heard, on real screens.
 - A visual is a WGSL file. The same file gives the same picture on every system.
 - The word on screen is "visual", never "plugin" or "shader".
-- wgpu-native v29.0.1.1 is pinned, with `spikes/first-sound/tools/wgpu-small-memory.patch` and one graphics system each: Metal, Vulkan, Vulkan.
+- wgpu-native v29.0.1.1 is pinned, with `tools/wgpu-small-memory.patch` and one graphics system each: Metal, Vulkan, Vulkan.
 
 ## Review focus
 

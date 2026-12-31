@@ -1,0 +1,36 @@
+// Runs a visual's shader on the graphics chip. Everything here belongs to the window's thread, and nothing waits but `close`.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#define ES_VIS_WIDE 512 // how many values each row of `heard` has
+#define ES_VIS_ROWS 3
+#define ES_VIS_BANDS 96 // and each row of `past`
+#define ES_VIS_PAST 256
+
+// Opening takes about half a second, on a thread of its own. Call it until it is not 0: 1 when a graphics chip is ready,
+// 2 when there is none. With `pixels` the pictures come back as bytes; without, as textures the Mac's window can show.
+uint32_t es_vis_open(uint32_t pixels);
+void es_vis_close(void); // gives all the memory back; waits for the picture in work
+uint64_t es_vis_error(char *text, size_t room);
+
+// Starts making a visual ready, which takes about 0.2 s. 0 when the one before is still being made: ask again. The text has
+// `visual_vs`, `visual_fs` and `finish_fs`; visual.c says what they may read.
+uint32_t es_vis_load(const char *wgsl, size_t bytes);
+// 0 while it is made, 1 when it is there, 2 when it was refused. Then the visual before stays, and `error` says why.
+uint32_t es_vis_loaded(void);
+
+// `heard`: ES_VIS_ROWS rows of ES_VIS_WIDE. `past`: ES_VIS_PAST rows of ES_VIS_BANDS.
+void es_vis_sound(const float *heard, size_t heard_n, const float *past, size_t past_n);
+// 1 when the picture is on its way, 0 when none can be started now.
+uint32_t es_vis_draw(uint32_t w, uint32_t h, const uint8_t *frame, size_t frame_n, const uint8_t *sound, size_t sound_n,
+                     const uint8_t *params, size_t params_n, uint64_t tag);
+// The newest finished picture: its Metal texture, or 1 when its bytes can be fetched. 0 when there is none newer than the
+// last. It stays as it is until two more were handed out. `took_ns` is what the graphics chip needed for it.
+uint64_t es_vis_newest(uint64_t *tag, uint32_t *w, uint32_t *h, uint64_t *took_ns);
+uint64_t es_vis_pixels(uint8_t *rgba, size_t bytes); // that picture's bytes, once
+uint32_t es_vis_lost(void); // 1 when the graphics chip is gone. Close, then open again
+
+// For tests.
+void es_vis_fake_none(uint32_t on);
+void es_vis_fake_lost(void);

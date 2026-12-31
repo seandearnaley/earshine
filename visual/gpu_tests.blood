@@ -1,0 +1,239 @@
+/// The picture engine without a window. On a computer without a graphics chip only the first test fails; the others have
+/// nothing to look at and pass.
+namespace visual
+
+/// What `Gpu.load` takes: our own inputs, and three functions it calls.
+priv const HEAD: str = "
+struct Sound { a: vec4f, b: vec4f }
+@group(0) @binding(0) var<uniform> frame: vec4f;
+@group(0) @binding(1) var<uniform> params: vec4f;
+@group(0) @binding(2) var<uniform> sound: Sound;
+@group(0) @binding(3) var heard: texture_2d<f32>;
+@group(0) @binding(4) var past: texture_2d<f32>;
+@group(0) @binding(5) var before: texture_2d<f32>;
+@group(0) @binding(6) var smooth_: sampler;
+@group(0) @binding(7) var picture: texture_2d<f32>;
+@vertex fn visual_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment fn finish_fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let c = clamp(textureLoad(picture, vec2i(at.xy), 0).rgb, vec3f(0.0), vec3f(1.0));
+  return vec4f(select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c < vec3f(0.0031308)), 1.0);
+}
+"
+
+fn paint(body: str) -> str {
+    let s: str = HEAD.clone()
+    s.push("@fragment fn visual_fs(@builtin(position) at: vec4f) -> @location(0) vec4f { ${body} }\n")
+    s
+}
+
+fn wait_ms(ms: i64) needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(ms)) ?? () }
+
+/// False when this computer has no graphics chip we can use.
+fn opened() -> bool needs { Gpu, std.tasks.Tasks } {
+    for _ in 0..5000 {
+        match Gpu.open(1) { 0 => wait_ms(2), 1 => { return true }, _ => { return false } }
+    }
+    false
+}
+
+/// 1 when it is ready to draw, 2 when it was refused.
+fn made(wgsl: str) -> u32 needs { Gpu, std.tasks.Tasks } {
+    while Gpu.load(std.bytes.of_str(wgsl)) == 0 { wait_ms(1) }
+    for _ in 0..5000 {
+        let is = Gpu.loaded()
+        if is != 0 { return is }
+        wait_ms(2)
+    }
+    0
+}
+
+fn floats(v: [f32]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for x in v { out.push_u32_le(x.to_bits()) }
+    out
+}
+
+struct Shown { tag: u64, w: u32, h: u32, took: u64, rgba: Vec<u8> }
+
+/// The newest finished picture, if there is one.
+fn look() -> Option<Shown> needs { Gpu } {
+    let tag: u64 = 0
+    let w: u32 = 0
+    let h: u32 = 0
+    let took: u64 = 0
+    if Gpu.newest(mut tag, mut w, mut h, mut took) == 0 { return .None }
+    let rgba: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
+    if Gpu.pixels(mut rgba) == 0 { return .None }
+    .Some(Shown { tag, w, h, took, rgba })
+}
+
+/// Draws one picture and waits until it is there.
+fn shot(w: u32, h: u32, params: [f32], tag: u64) -> Shown needs { Gpu, std.tasks.Tasks } {
+    let nothing = floats([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    let sent = false
+    for _ in 0..5000 {
+        if !sent { sent = Gpu.draw(w, h, nothing[0..16], nothing, floats(params), tag) == 1 }
+        match look() { .Some(s) => { if s.tag == tag { return s } }, .None => {} }
+        wait_ms(1)
+    }
+    Shown { tag: 0, w: 0, h: 0, took: 0, rgba: [] }
+}
+
+fn near(got: u8, want: u64, off: u64) -> bool {
+    let g = got.to_u64()
+    g + off >= want && g <= want + off
+}
+
+const NONE: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+
+test "this computer has a graphics chip for the tests" {
+    provide { Gpu, std.tasks.PoolTasks } {
+        assert opened()
+        Gpu.close()
+    }
+}
+
+test "a plain colour comes back" {
+    provide { Gpu, std.tasks.PoolTasks } {
+        if !opened() { return () }
+        assert made(paint("return vec4f(1.0, 0.5, 0.0, 1.0);")) == 1
+        let s = shot(64, 64, NONE, 7)
+        assert s.tag == 7 && s.w == 64 && s.h == 64
+        for i in 0..64 * 64 {
+            assert near(s.rgba[i * 4], 255, 1) && near(s.rgba[i * 4 + 1], 188, 1) && near(s.rgba[i * 4 + 2], 0, 1) && s.rgba[i * 4 + 3] == 255
+        }
+        assert s.took > 0 && s.took < 1_000_000_000
+        Gpu.close()
+    }
+}
+
+test "the last picture can be built on" {
+    provide { Gpu, std.tasks.PoolTasks } {
+        if !opened() { return () }
+        assert made(paint("return textureLoad(before, vec2i(at.xy), 0) + vec4f(0.1);")) == 1
+        for i in 1..5 { assert shot(32, 32, NONE, i).tag == i }
+        let s = shot(32, 32, NONE, 5)
+        assert near(s.rgba[0], 188, 3) // 0.5 of light
+        // Another size goes on from there instead of from black.
+        assert near(shot(48, 16, NONE, 6).rgba[0], 203, 3) // 0.6
+        Gpu.close()
+    }
+}
+
+test "only finished pictures are handed out" {
+    provide { Gpu, std.tasks.PoolTasks } {
+        if !opened() { return () }
+        assert made(paint("return vec4f(params.x / 255.0, params.y / 255.0, 0.0, 1.0);")) == 1
+        let nothing = floats([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        // What each tag must look like is learned one by one first.
+        let red: Vec<u8> = []
+        for t in 0..64 { red.push(shot(8, 8, [t.to_f32() * 4.0, 0.0, 0.0, 0.0], 1000 + t).rgba[0]) }
+        let seen: u64 = 0
+        let last: u64 = 0
+        let sent: u64 = 0
+        for _ in 0..4000 {
+            if sent < 200 {
+                let t = sent + 1
+                if Gpu.draw(320, 200, nothing[0..16], nothing, floats([(t % 64).to_f32() * 4.0, 0.0, 0.0, 0.0]), 2000 + t) == 1 { sent = t }
+            }
+            match look() {
+                .Some(s) => {
+                    assert s.tag > last
+                    last = s.tag
+                    if s.tag >= 2000 {
+                        let want = red[(s.tag - 2000) % 64]
+                        for i in 0..320 * 200 { assert s.rgba[i * 4] == want }
+                        seen += 1
+                    }
+                }
+                .None => wait_ms(1)
+            }
+            if last == 2200 { break }
+        }
+        assert last == 2200 && seen >= 20
+        Gpu.close()
+    }
+}
+
+test "a broken visual leaves the one before" {
+    provide { Gpu, std.tasks.PoolTasks } {
+        if !opened() { return () }
+        assert made(paint("return vec4f(0.0, 1.0, 0.0, 1.0);")) == 1
+        assert shot(16, 16, NONE, 1).rgba[1] == 255
+        assert made(paint("return vec4f(nonsense, 1.0, 0.0, 1.0);")) == 2
+        let text: Vec<u8> = Vec.filled(2048, 0)
+        let n = Gpu.error(mut text)
+        let why = std.text.from_utf8_lossy(text[0..n])
+        assert why.contains("nonsense")
+        assert why.contains("wgsl:18:") // the line it is on
+        assert shot(16, 16, NONE, 2).rgba[1] == 255
+        Gpu.close()
+    }
+}
+
+/// The graphics driver keeps up to about 55 MB in reserve once it had to. A forgotten picture costs 3 MB or more, each time.
+const RESERVE: u64 = 60_000_000
+
+test "other sizes, also silly ones" {
+    provide { Gpu, sound.Use, std.tasks.PoolTasks } {
+        if !opened() { return () }
+        assert made(paint("return vec4f(1.0);")) == 1
+        let start: u64 = 0
+        for i in 0..100 {
+            for (w, h) in [(1u32, 1u32), (1100u32, 720u32), (720u32, 1100u32), (0u32, 50u32)] {
+                if w == 0 { assert Gpu.draw(w, h, [], [], [], 9) == 0; continue }
+                let s = shot(w, h, NONE, i * 10 + 1)
+                assert s.w == w && s.h == h && s.rgba[0] == 255 && s.rgba[s.rgba.len() - 2] == 255
+            }
+            if i == 9 { start = sound.Use.memory() }
+        }
+        assert sound.Use.memory() < start + RESERVE
+        Gpu.close()
+    }
+}
+
+test "closing gives the memory back" {
+    provide { Gpu, sound.Use, std.tasks.PoolTasks } {
+        if !opened() { return () }
+        Gpu.close()
+        let start: u64 = 0
+        for i in 0..40 {
+            assert opened()
+            assert made(paint("return vec4f(1.0);")) == 1
+            assert shot(1100, 720, NONE, 1).tag == 1
+            Gpu.close()
+            if i == 4 { start = sound.Use.memory() }
+        }
+        assert sound.Use.memory() < start + RESERVE
+    }
+}
+
+test "no device is an answer" {
+    provide { Gpu, std.tasks.PoolTasks } {
+        Gpu.fake_none(1)
+        assert !opened()
+        let text: Vec<u8> = Vec.filled(512, 0)
+        let n = Gpu.error(mut text)
+        assert std.text.from_utf8_lossy(text[0..n]) == "Visuals need a graphics card that Earshine can use."
+        assert Gpu.load([1u8]) == 1 && Gpu.loaded() == 2
+        assert Gpu.draw(10, 10, [], [], [], 1) == 0 && look() is .None
+        Gpu.close()
+        Gpu.fake_none(0)
+    }
+}
+
+test "a lost device is told, and opens again" {
+    provide { Gpu, std.tasks.PoolTasks } {
+        if !opened() { return () }
+        assert made(paint("return vec4f(1.0);")) == 1
+        assert shot(16, 16, NONE, 1).tag == 1 && Gpu.lost() == 0
+        Gpu.fake_lost()
+        assert Gpu.lost() == 1 && Gpu.draw(16, 16, [], [], [], 2) == 0
+        Gpu.close()
+        assert opened() && Gpu.lost() == 0
+        assert made(paint("return vec4f(1.0);")) == 1 && shot(16, 16, NONE, 3).tag == 3
+        Gpu.close()
+    }
+}

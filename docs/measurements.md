@@ -81,3 +81,22 @@ place, and play, next, seek, pause and stop worked through it. On Linux the same
 - Linux again ran on a virtual screen. Nobody has yet used stage 2 at the Linux and Windows machines' own screens.
 - The Windows rows above, with a sound device.
 - A real drag from Finder, Explorer or Files by hand, and how the file dialogs look on macOS and Windows.
+
+## Stage 3, 2026-12-31
+
+### The picture engine in a window
+
+A throwaway program showed pictures of 1280x720 in Blood's window. Each carried its own number in blocks, which was read back while it
+ran: from the window's own pixels on macOS and Windows, from a recording of a virtual screen on Linux.
+
+| | macOS, M1 Pro | Linux, UHD 630 | Windows, GTX 1060 |
+|---|---|---|---|
+| Pictures looked at, easy ones | 110 of 539 | 329 of 710 | 243 of 1,215 |
+| Pictures looked at, heavy ones | 182 of 559 (8 ms each) | 254 of 334 (34 ms each) | 270 of 849 (4 ms each) |
+| Torn, or older than the one before | 0 | 0 | 0 |
+| Orange, written as 255, 188, 0 | 255, 188, 0 | 255, 188, 0 | 255, 188, 0 |
+
+- The Mac's window shows wgpu's picture without copying it, and without the one-frame lag of [#10734](https://github.com/anomalyco/blood/issues/10734),
+  because it only gets finished pictures.
+- With pictures of 59 ms each on the Mac, the window itself still ran at 88 turns a second.
+- Linux needs the "mailbox" setting that Earshine already uses. Without it the recording stopped after two pictures.

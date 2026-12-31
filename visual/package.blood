@@ -1,0 +1,34 @@
+/// Draws a visual with the graphics chip, for the moment it will be seen.
+Package {
+    name: "visual"
+    test_caps: [.Clock, .Scheduler]
+    test_deps: [Dep { name: "sound", caps: [.Scheduler], allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["es_vis_*"]
+        // The library comes from tools/build_wgpu.sh.
+        macos: Link {
+            c_sources: ["native/visual.c"]
+            include_dirs: ["native/webgpu"]
+            c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra"]
+            lib_dirs: ["wgpu"]
+            libs: ["wgpu_native"]
+            frameworks: ["Foundation", "Metal", "QuartzCore"]
+        }
+        // Blood's window uses the same shared library.
+        linux: Link {
+            c_sources: ["native/visual.c"]
+            include_dirs: ["native/webgpu"]
+            c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_GNU_SOURCE"]
+            lib_dirs: ["wgpu"]
+            libs: ["wgpu_native"]
+        }
+        windows: Link {
+            c_sources: ["native/visual.c"]
+            include_dirs: ["native/webgpu"]
+            c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_CRT_SECURE_NO_WARNINGS"]
+            lib_dirs: ["wgpu"]
+            libs: ["wgpu_native.dll"]
+            ld_flags: ["-Wl,/DELAYLOAD:wgpu_native.dll"] // read on first use, so that Earshine starts without it
+        }
+    }
+}

@@ -1,0 +1,28 @@
+/// The graphics chip, as the C side offers it. `native/visual.h` says what each call does.
+namespace visual
+
+/// How many values a row of `heard` has, and how many rows there are; the same for `past`.
+pub const WIDE: u64 = 512
+pub const ROWS: u64 = 3
+pub const BANDS: u64 = 96
+pub const PAST: u64 = 256
+
+/// What `Gpu.open` and `Gpu.loaded` answer.
+pub const WORKING: u32 = 0
+pub const DONE: u32 = 1
+pub const FAILED: u32 = 2
+
+pub extern service Gpu {
+    fn open(pixels: u32) -> u32 = "es_vis_open"
+    fn close() = "es_vis_close"
+    fn error(mut text: [u8]) -> u64 = "es_vis_error"
+    fn load(wgsl: [u8]) -> u32 = "es_vis_load"
+    fn loaded() -> u32 = "es_vis_loaded"
+    fn sound(heard: [f32], past: [f32]) = "es_vis_sound"
+    fn draw(w: u32, h: u32, frame: [u8], sound: [u8], params: [u8], tag: u64) -> u32 = "es_vis_draw"
+    fn newest(mut tag: u64, mut w: u32, mut h: u32, mut took_ns: u64) -> u64 = "es_vis_newest"
+    fn pixels(mut rgba: [u8]) -> u64 = "es_vis_pixels"
+    fn lost() -> u32 = "es_vis_lost"
+    fn fake_none(on: u32) = "es_vis_fake_none"
+    fn fake_lost() = "es_vis_fake_lost"
+}

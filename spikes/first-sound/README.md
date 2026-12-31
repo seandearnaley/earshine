@@ -83,7 +83,7 @@ Linux figures leave out. "In use" below is what Task Manager shows. All in MB, 1
 | wgpu built with small memory blocks, Vulkan only | 103 to 109 | 230 | 114 |
 
 wgpu asks the graphics driver for memory in blocks of 128 MB or more, plus 64 MB ones for ordinary memory; a frame here
-needs about 3 MB. Its small-block setting is not reachable from C, so `tools/wgpu-small-memory.patch`
+needs about 3 MB. Its small-block setting is not reachable from C, so [the patch](../../tools/wgpu-small-memory.patch)
 changes that one line. Memory did not creep up over 40 s, apart from the test's own recording of the sound.
 
 - With the patch, Direct3D 12 and OpenGL use about the same in-use memory (118 and 111). Unpatched, Direct3D 12 used most (229).
