@@ -1,0 +1,6 @@
+/// Decoding, feeding, output, and the clock that says which sample is being heard.
+Package {
+    name: "sound"
+    caps: [.Scheduler]
+    deps: [Dep { name: "audio", source: .Blood }]
+}

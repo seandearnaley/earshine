@@ -1,0 +1,2 @@
+/// Which track plays, and what comes before and after it.
+namespace core

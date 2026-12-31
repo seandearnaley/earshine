@@ -1,0 +1,12 @@
+namespace earshine
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let o = parse(std.os.args())
+        if o.files.is_empty() {
+            std.sys.Stdio.eprintln("usage: earshine FILE...")
+            return 64
+        }
+    }
+    0
+}

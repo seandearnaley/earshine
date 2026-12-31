@@ -1,0 +1,11 @@
+/// What the command line asked for.
+namespace earshine
+
+pub struct Options { pub files: Vec<str> = [] }
+
+pub fn parse(args: [str]) -> Options { Options { files: [a.clone() for a in args] } }
+
+test "files are kept in the order given" {
+    let o = parse(["a.mp3", "b c.flac"])
+    assert o.files == ["a.mp3", "b c.flac"]
+}

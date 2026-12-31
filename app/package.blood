@@ -1,0 +1,11 @@
+/// The program: arguments, windows, keyboard and wiring.
+Package {
+    name: "earshine"
+    version: "0.1.0"
+    entry: "earshine.main"
+    caps: [.Stdio, .Env, .Scheduler]
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "sound", caps: [.Scheduler], allow_ffi: true }
+    ]
+}

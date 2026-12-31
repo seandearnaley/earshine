@@ -1,0 +1,5 @@
+/// Rules with no access to files, sound or screen: the queue, and later playlists and edits.
+Package {
+    name: "core"
+    caps: []
+}

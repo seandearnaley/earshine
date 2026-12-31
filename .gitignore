@@ -1,0 +1,6 @@
+.blood/
+.superpowers/
+.DS_Store
+/app/earshine
+/app/earshine.exe
+/app/*.dll

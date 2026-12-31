@@ -1,0 +1,5 @@
+/// Earshine: a player first, a visualizer second, an editor third. See PRODUCT.md and docs/build-plan.md.
+Workspace {
+    toolchain: "0.0.28"
+    members: ["app", "core", "sound"]
+}
