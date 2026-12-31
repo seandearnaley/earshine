@@ -25,11 +25,11 @@ fn rig(body: |std.sync.Channel<Cmd>, std.sync.Channel<News>, std.sync.Mutex<Time
 
 fn tell(cmds: std.sync.Channel<Cmd>, move c: Cmd) { let _ = cmds.send(move c) }
 
-/// The next news within two seconds.
+/// The next news within two seconds, leaving out the questions about what follows.
 fn next_news(news: std.sync.Channel<News>) -> Option<News> needs { std.tasks.Tasks } {
     for _ in 0..400 {
         match news.try_recv() {
-            .Ok(n) => return .Some(n)
+            .Ok(n) => if !(n is .Wants { .. }) { return .Some(n) }
             .Err(_) => wait_ms(5)
         }
     }
@@ -300,6 +300,25 @@ test "a paused song still says how long it is" {
             wait_ms(100)
             tell(cmds, .Open { id: 2, path: data("whole.wav"), at: 0.0 })
             assert next_news(news) == .Some(.Started { id: 2, seconds: 6.0 })
+        }
+    }
+}
+
+test "what follows is asked for once, and early" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        rig { cmds, news, _line =>
+            tell(cmds, .Open { id: 1, path: data("a.wav"), at: 0.0 })
+            wait_ms(300)
+            assert news.try_recv() is .Ok(.Wants { after: 1 })
+            tell(cmds, .Then { id: 2, path: data("b.wav") })
+            wait_ms(300)
+            // The seek reads track 1 again, but what follows it is known.
+            tell(cmds, .Seek { seconds: 2.5 })
+            wait_ms(300)
+            assert news.try_recv() is .Ok(.Started { id: 1, .. })
+            // Track 2 was taken up when the end of track 1 was read.
+            assert news.try_recv() is .Ok(.Wants { after: 2 })
+            assert news.try_recv() is .Err(_)
         }
     }
 }

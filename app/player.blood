@@ -33,14 +33,15 @@ pub fn Player.hear(mut p: Player, n: sound.News) -> Option<sound.Cmd> {
             p.waiting = false
             p.seconds = seconds
             let _ = p.queue.jump(id % ROUND)
-            .Some(p.after(id % ROUND))
+            .None
         }
         .Failed { id, why } => {
             if id / ROUND != p.round { return .None }
             p.waiting = false
             p.message = "${track_name(p.files[id % ROUND])} could not be played. ${why}"
-            .Some(p.after(id % ROUND))
+            .None
         }
+        .Wants { after } => if after / ROUND == p.round { .Some(p.after(after % ROUND)) } else { .None }
         .Ended => {
             if !p.waiting { p.ended = true }
             .None
@@ -89,13 +90,16 @@ test "the queue follows the track that is heard" {
     let p = Player.new(["a.mp3", "b.mp3", "c.mp3"])
     let first = p.open(0.0)
     assert first == .Open { id: id_of(first), path: "a.mp3", at: 0.0 }
-    let one = p.hear(.Started { id: id_of(first), seconds: 3.0 })
-    assert p.seconds == 3.0
+    let one = p.hear(.Wants { after: id_of(first) })
     assert path_of(one) == "b.mp3"
-    let two = p.hear(.Started { id: id_of_next(one), seconds: 4.0 })
-    assert p.queue.current() == .Some(1) && p.seconds == 4.0
+    assert p.hear(.Started { id: id_of(first), seconds: 3.0 }) == .None
+    assert p.queue.current() == .Some(0) && p.seconds == 3.0
+    let two = p.hear(.Wants { after: id_of_next(one) })
     assert path_of(two) == "c.mp3"
-    assert p.hear(.Started { id: id_of_next(two), seconds: 5.0 }) == .Some(.ThenStop)
+    let _ = p.hear(.Started { id: id_of_next(one), seconds: 4.0 })
+    assert p.queue.current() == .Some(1) && p.seconds == 4.0
+    assert p.hear(.Wants { after: id_of_next(two) }) == .Some(.ThenStop)
+    let _ = p.hear(.Started { id: id_of_next(two), seconds: 5.0 })
     assert !p.ended
     assert p.hear(.Ended) == .None
     assert p.ended
@@ -104,10 +108,12 @@ test "the queue follows the track that is heard" {
 test "the queue skips a failed track" {
     let p = Player.new(["/m/a.mp3", "b.mp3"])
     let first = p.open(0.0)
-    let next = p.hear(.Failed { id: id_of(first), why: "The file is empty." })
+    let _ = p.hear(.Failed { id: id_of(first), why: "The file is empty." })
     assert p.message == "a could not be played. The file is empty."
+    let next = p.hear(.Wants { after: id_of(first) })
     assert path_of(next) == "b.mp3"
-    assert p.hear(.Failed { id: id_of_next(next), why: "This is a folder, not a file." }) == .Some(.ThenStop)
+    let _ = p.hear(.Failed { id: id_of_next(next), why: "This is a folder, not a file." })
+    assert p.hear(.Wants { after: id_of_next(next) }) == .Some(.ThenStop)
     let _ = p.hear(.Ended)
     assert p.ended
 }
@@ -121,9 +127,10 @@ test "old news does not disturb a new choice" {
     // These were on their way while the person chose.
     assert p.hear(.Started { id: id_of(first) + 1, seconds: 3.0 }) == .None
     assert p.hear(.Failed { id: id_of(first) + 1, why: "x" }) == .None
+    assert p.hear(.Wants { after: id_of(first) }) == .None
     assert p.hear(.Ended) == .None
     assert !p.ended && p.message == "" && p.queue.current() == .Some(2)
-    assert p.hear(.Started { id: id_of(third), seconds: 3.0 }) == .Some(.ThenStop)
+    assert p.hear(.Wants { after: id_of(third) }) == .Some(.ThenStop)
 }
 
 fn id_of(c: sound.Cmd) -> u64 { match c { .Open { id, .. } => id, .Then { id, .. } => id, _ => 0 } }

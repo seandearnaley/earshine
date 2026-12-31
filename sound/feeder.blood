@@ -7,7 +7,7 @@ pub enum Cmd {
     Open { id: u64, path: str, at: f64 }
     /// What follows the last track given, with no gap.
     Then { id: u64, path: str }
-    /// Nothing follows it. Without this, the feeder waits for a `Then` and never says `Ended`.
+    /// Nothing follows it. Until the feeder has this or a `Then`, it never says `Ended`.
     ThenStop
     /// Moves within the track that is being heard.
     Seek { seconds: f64 }
@@ -19,12 +19,15 @@ pub enum News {
     /// Sent when the track is heard, with its length.
     Started { id: u64, seconds: f64 }
     Failed { id: u64, why: str }
+    /// Asks what follows this track, once and long before it is needed. Answer with `Then` or `ThenStop`.
+    Wants { after: u64 }
     /// Sent when the last sample has been heard.
     Ended
 }
 
 priv const BATCH: u64 = 2048
 
+@derive(Eq)
 priv struct Next { id: u64, path: str }
 
 /// A track with sound in the buffer. The feeder reads up to 1.4 s ahead, so there can be several.
@@ -46,6 +49,8 @@ priv struct Feeder {
     again: Vec<Next> = []  // read ahead once, then put back by a seek
     then: Option<Next> = .None
     stop: bool = false
+    newest: Option<u64> = .None  // the last track given
+    asked: bool = false          // what follows it has been asked for
     busy: bool = false     // an end is still to be announced
     end: Option<u64> = .None
     finished: bool = false
@@ -75,13 +80,17 @@ pub fn feed(
                 .Open { id, path, at } => {
                     open = .Some((Next { id, path }, at))
                     seek = .None
+                    f.newest = .Some(id)
                     f.again = []
                     f.then = .None
                     f.stop = false
+                    f.asked = false
                 }
                 .Then { id, path } => {
+                    f.newest = .Some(id)
                     f.then = .Some(Next { id, path })
                     f.stop = false
+                    f.asked = false
                 }
                 .ThenStop => {
                     f.then = .None
@@ -100,8 +109,18 @@ pub fn feed(
         if seek is .Some(seconds) {
             if f.place(Out.heard(Out.now())) is .Some((k, _)) { f.move_to(line, k, seconds) }
         }
+        f.ask()
         f.tell(news)
         if !f.push() || !f.more(line) { std.tasks.sleep(std.time.millis(5))? }
+    }
+}
+
+/// Asks at once, not when the track is heard: a track too short to start alone is heard only with what follows it.
+priv fn Feeder.ask(mut f: Feeder) {
+    if f.asked || f.stop || f.then != .None { return }
+    if f.newest is .Some(after) {
+        f.asked = true
+        f.say.push(.Wants { after })
     }
 }
 
@@ -150,6 +169,14 @@ priv fn Feeder.start(mut f: Feeder, line: std.sync.Mutex<Timeline>, next: Next, 
         return
     }
     let from = f.go(at, rate, frames)
+    // Some damaged files open well and then give nothing.
+    let buf: Vec<f32> = Vec.filled(BATCH * 2, 0.0)
+    let n = Source.read(f.src, mut buf)
+    if n == 0 && from == 0.0 {
+        f.close()
+        f.say.push(.Failed { id: next.id, why: "There is no sound in this file." })
+        return
+    }
     if rate != f.src_rate {
         f.flush()
         f.tune(rate)
@@ -160,6 +187,7 @@ priv fn Feeder.start(mut f: Feeder, line: std.sync.Mutex<Timeline>, next: Next, 
     f.finished = false
     f.busy = true
     f.begin(line, next, from, frames.to_f64() / rate.to_f64(), told)
+    if n > 0 { f.resample(buf, n) }
 }
 
 /// Moves the open file and returns the second it now stands at.

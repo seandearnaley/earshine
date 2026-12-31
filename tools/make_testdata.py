@@ -68,12 +68,15 @@ open(os.path.join(OUT, "empty.mp3"), "wb").close()
 flac = open(os.path.join(OUT, "whole.flac"), "rb").read()
 open(os.path.join(OUT, "cut.flac"), "wb").write(flac[: len(flac) // 2])
 open(os.path.join(OUT, "notes.mp3"), "w").write("Shopping: eggs, milk, new headphones.\n" * 40)
+wav("tiny.wav", 44100, whole[:882])  # 20 ms: shorter than what the output wants before it starts
+open(os.path.join(OUT, "hollow.wav"), "wb").write(open(os.path.join(OUT, "tiny.wav"), "rb").read()[:44])  # promises sound, has none
 shutil.copy(os.path.join(OUT, "a.wav"), os.path.join(OUT, "Żółć – 日本 🎵.wav"))
 
 # FLAC that is sound in itself but odd as a whole: a piece missing, the start missing, a sample rate of 5 Hz.
 probe = ["ffprobe", "-v", "error", "-show_entries", "packet=pos", "-of", "csv=p=0", "whole.flac"]
 starts = [int(line.strip(",")) for line in subprocess.check_output(probe, cwd=OUT, text=True).split()]
 late = flac[: starts[0]] + flac[starts[20] :]
+open(os.path.join(OUT, "stub.flac"), "wb").write(flac[: starts[0] + 300])  # a download that broke off in the first block
 open(os.path.join(OUT, "hole.flac"), "wb").write(flac[: starts[15]] + flac[starts[35] :])
 open(os.path.join(OUT, "late.flac"), "wb").write(late)
 

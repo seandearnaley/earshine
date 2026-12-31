@@ -1,0 +1,78 @@
+/// The window's logic and the feeder together, heard through the null output.
+namespace earshine
+
+struct Played {
+    ended: bool
+    last: u64     // the track shown at the end
+    frames: u64   // from the first sound to the last
+    gaps: u64
+    message: str
+}
+
+/// Plays test files to the end of the list, for eight seconds at most.
+fn play_list(names: [str]) -> Played needs { sound.Out, sound.Source, std.tasks.Tasks } {
+    let files: Vec<str> = []
+    for n in names { files.push("sound/testdata/${n}") }
+    let rate = sound.Out.open(sound.OUT_NULL)
+    let cmds: std.sync.Channel<sound.Cmd> = std.sync.Channel.new(16)
+    let news: std.sync.Channel<sound.News> = std.sync.Channel.new(64)
+    let line = std.sync.Mutex.new(sound.Timeline.new(rate))
+    let a = App.new(move files, 1.0)
+    let buf: Vec<f32> = Vec.filled(9600, 0.0)
+    let at: u64 = 0
+    let first: u64 = 0
+    let last: u64 = 0
+    scope {
+        let feeder = fork { sound.feed(cmds, news, line, rate) ?? () }
+        for _ in 0..1600 {
+            pass_on(mut a, cmds)
+            std.tasks.sleep(std.time.millis(5)) ?? ()
+            listen(mut a, news, line)
+            loop {
+                let n = sound.Out.tape(mut buf)
+                if n == 0 { break }
+                for i in 0..n {
+                    if buf[i * 2] != 0.0 {
+                        if first == 0 { first = at + i }
+                        last = at + i
+                    }
+                }
+                at += n
+            }
+            if a.player.ended { break }
+        }
+        let _ = cmds.send(.Quit)
+        let _ = feeder.join_ok()
+    }
+    let gaps = sound.Out.gaps()
+    let _ = std.sync.Mutex.into_inner(move line)
+    std.sync.Channel.release(move cmds)
+    std.sync.Channel.release(move news)
+    sound.Out.close()
+    Played { ended: a.player.ended, last: a.player.queue.current() ?? 99, frames: last - first, gaps, message: a.message.clone() }
+}
+
+test "a file without sound is skipped" {
+    provide { sound.Out, sound.Source, std.tasks.PoolTasks } {
+        let p = play_list(["hollow.wav", "tiny.wav", "stub.flac", "mono.wav", "hollow.wav"])
+        assert p.ended && p.gaps == 0 && p.last == 3
+        assert p.frames > 48800 && p.frames < 49000  // 20 ms and 1 s, with nothing between them
+        assert std.text.contains(p.message, "hollow could not be played.")
+    }
+}
+
+test "a file without sound alone says so" {
+    provide { sound.Out, sound.Source, std.tasks.PoolTasks } {
+        let p = play_list(["hollow.wav"])
+        assert p.ended && p.frames == 0 && p.message != ""
+        let q = play_list(["stub.flac"])
+        assert q.ended && q.frames == 0 && q.message != ""
+    }
+}
+
+test "a very short file plays" {
+    provide { sound.Out, sound.Source, std.tasks.PoolTasks } {
+        let p = play_list(["tiny.wav"])
+        assert p.ended && p.message == "" && p.frames > 900 && p.frames < 1000
+    }
+}
