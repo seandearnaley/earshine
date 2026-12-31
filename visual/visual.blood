@@ -20,6 +20,12 @@ pub fn Error.text(e: Error) -> str { e.said.clone() }
 /// it, see `complaint`.
 pub fn load(id: str, text: str) -> Visual fails { Error } {
     match open_bracket(text) { .Some(e) => { fail e }, .None => {} }
+    match check(text) { .Some(e) => { fail e }, .None => {} }
+    load_unchecked(id, text)?
+}
+
+/// `load` without the rules of `check`. Its code may end whoever compiles it.
+pub fn load_unchecked(id: str, text: str) -> Visual fails { Error } {
     let made = shader.gpu_source(id, text) catch { e =>
         fail Error { said: if e.line == 0 { e.msg.clone() } else { "Line ${e.line}: ${e.msg}" } }
     }
@@ -74,9 +80,16 @@ pub fn pack_frame(w: u32, h: u32, time: f64, dpr: f32) -> Vec<u8> {
 
 /// What the graphics side said about a visual it refused, in one line, with the line of the person's own file.
 pub fn Visual.complaint(v: Visual, said: str) -> str {
-    let what = between(said, "error: ", "\n") ?? between(said, "", "\n") ?? said.clone()
+    let what = between(said, "error: ", "\n") ?? last_line(said)
     let line = std.text.parse_u64(between(said, "wgsl:", ":") ?? "") ?? 0
     if line > v.before && line <= v.before + v.lines { "Line ${line - v.before}: ${what}" } else { what }
+}
+
+/// Without an "error: " it goes from "Validation Error" at the top to the reason at the bottom.
+fn last_line(s: str) -> str {
+    let last: str = ""
+    for l in s.split("\n") { if !l.trim().is_empty() { last = l.trim().clone() } }
+    last
 }
 
 fn between(s: str, a: str, b: str) -> Option<str> {

@@ -1,0 +1,204 @@
+/// What the text of a visual must keep to. All of it is checked before anything is compiled, because a compiler that has to
+/// deal with too much may end the whole program or never finish, and because the answer is then the same on every system.
+namespace visual
+
+/// Words, numbers and signs of `shade` when every call is written out. What we ship needs up to about 11,000.
+pub const STEPS: u64 = 60000
+priv const SIGNS: u64 = 200       // that calculate, one after the other; also `else` in a row
+priv const PLACES: u64 = 1024     // in an array, with the arrays in it
+priv const HELD: u64 = 4096       // numbers in a struct
+priv const FAR: u64 = 1000000000000
+priv const NO: u64 = 0xffffffffffffffff     // nothing of that name
+
+/// The first rule that a visual's text breaks. A text that is no WGSL at all breaks none: `load` says so.
+pub fn check(text: str) -> Option<Error> {
+    let t = shader.lex(text) catch { _ => return .None }
+    try {
+        words(text, t)?
+        chains(text, t)?
+        sizes(text, t)?
+    } catch { e => return .Some(e) }
+    let n = steps(text)
+    if n <= STEPS { return .None }
+    let long = if n >= 1000000 { "more than a million" } else { commas(n) }
+    .Some(Error { said: "One point would take ${long} steps because its functions call each other so often. ${commas(STEPS)} are allowed." })
+}
+
+fn commas(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let low = "${1000 + n % 1000}"
+    "${commas(n / 1000)},${low[1..4]}"
+}
+
+fn at_line(t: shader.Tok, said: str) -> Error { Error { said: "Line ${t.line}: $said" } }
+
+fn is(text: str, t: [shader.Tok], i: u64, what: str) -> bool { i < t.len() && text[t[i].a..t[i].b] == what }
+
+/// Names that are ours, and inputs that a visual cannot have.
+fn words(text: str, t: [shader.Tok]) fails { Error } {
+    for i in 0..t.len() {
+        if t[i].kind != shader.T_IDENT { continue }
+        let w: str = text[t[i].a..t[i].b]
+        if w.len() > 1 && w.ends_with("_") { fail at_line(t[i], "names that end in _ are Earshine's.") }
+        let own = w == "group" || w == "binding" || w == "compute" || w == "vertex" || w == "fragment"
+        if w == "override" || own && i > 0 && is(text, t, i - 1, "@") {
+            fail at_line(t[i], "a visual has no inputs or entry points of its own. It gets the sound from sound.bass and the like.")
+        }
+    }
+}
+
+/// How deep a compiler has to go for one statement. What follows a comma begins anew; a bracket counts for what it is in.
+fn chains(text: str, t: [shader.Tok]) fails { Error } {
+    let open: Vec<(u64, u64)> = [(0, 0)]      // for each bracket: signs since the last comma, and the most before it
+    let elses: Vec<u64> = [0]                 // for each block: `else` in a row
+    let first: u64 = 0                        // of the statement
+    let dots: u64 = 0                         // on one value
+    for i in 0..t.len() {
+        if t[i].kind != shader.T_PUNCT { continue }
+        let w: str = text[t[i].a..t[i].b]
+        let top = open.len() - 1
+        dots = if w == "." { dots + 1 } else { 0 }
+        match w {
+            "{" | "}" => {
+                open = [(0, 0)]
+                first = i + 1
+                if w == "{" { elses.push(0); continue }
+                if elses.len() > 1 { elses.truncate(elses.len() - 1) }
+                let block = elses.len() - 1
+                elses[block] = if is(text, t, i + 1, "else") { elses[block] + 1 } else { 0 }
+                if elses[block] > SIGNS { fail at_line(t[i], "there are too many else in a row. ${SIGNS} are allowed.") }
+            }
+            ";" | "," => {
+                open[top] = (0, std.num.max(open[top].0, open[top].1))
+                if w == ";" && top == 0 { open[0] = (0, 0); first = i + 1 }
+            }
+            "(" | "[" => open.push((if w == "[" { 1 } else { 0 }, 0))
+            ")" | "]" => if top > 0 {
+                let (now, most) = open.pop() ?? (0, 0)
+                open[top - 1].0 += std.num.max(now, most)
+            }
+            "." | "=" | "->" | "@" | ":" => {}
+            _ => open[top].0 += if w == "--" { 2 } else { 1 }
+        }
+        if open[open.len() - 1].0 > SIGNS || dots > SIGNS { fail at_line(t[first], "this is too long. Split it into several lines with let.") }
+    }
+}
+
+/// What the file calls by a name: where its own types begin, and its whole numbers.
+struct Named { types: std.Map<str, u64>, sizes: std.Map<str, u64>, numbers: std.Map<str, u64> }
+
+fn sizes(text: str, t: [shader.Tok]) fails { Error } {
+    let n = Named { types: std.Map.new<str, u64>(), sizes: std.Map.new<str, u64>(), numbers: std.Map.new<str, u64>() }
+    for i in 0..t.len() {
+        if i + 3 >= t.len() || t[i].kind != shader.T_IDENT || t[i + 1].kind != shader.T_IDENT { continue }
+        let name = text[t[i + 1].a..t[i + 1].b].clone()
+        if is(text, t, i, "struct") || is(text, t, i, "alias") { let _ = n.types.insert(name, i) } else if is(text, t, i, "const") {
+            let at = if is(text, t, i + 2, ":") { i + 4 } else { i + 2 }
+            // Two of one name, in different functions: the larger one counts.
+            if is(text, t, at, "=") && at + 2 < t.len() && t[at + 1].kind == shader.T_INT && is(text, t, at + 2, ";") {
+                let had = n.numbers.get(name) ?? 0
+                let _ = n.numbers.insert(name, std.num.max(had, t[at + 1].iv))
+            }
+        }
+    }
+    for i in 0..t.len() {
+        if is(text, t, i, "array") && is(text, t, i + 1, "<") {
+            if size(text, t, mut n, i, 0)?.0 > PLACES { fail at_line(t[i], "an array can have ${commas(PLACES)} places.") }
+        }
+        if is(text, t, i, "struct") && struct_size(text, t, mut n, i, 0)? > HELD { fail at_line(t[i], "a struct can hold ${commas(HELD)} numbers.") }
+    }
+}
+
+/// How many numbers the type at `i` holds, and where it ends. A vector counts as one.
+fn size(text: str, t: [shader.Tok], mut n: Named, i: u64, deep: u64) -> (u64, u64) fails { Error } {
+    if i >= t.len() || deep > 64 { return (FAR, i) }
+    if !is(text, t, i + 1, "<") {
+        let name = text[t[i].a..t[i].b].clone()
+        let at = n.types.get(name) ?? NO
+        if at == NO { return (1, i + 1) }
+        let had = n.sizes.get(name) ?? NO
+        if had != NO { return (had, i + 1) }
+        let s = if is(text, t, at, "alias") { size(text, t, mut n, at + 3, deep + 1)?.0 } else { struct_size(text, t, mut n, at, deep + 1)? }
+        let _ = n.sizes.insert(name, s)
+        return (s, i + 1)
+    }
+    if !is(text, t, i, "array") {
+        let end = i + 2
+        while end < t.len() && !text[t[end].a..t[end].b].starts_with(">") { end += 1 }
+        return (1, end + 1)
+    }
+    let (one, at) = size(text, t, mut n, i + 2, deep + 1)?
+    if !is(text, t, at, ",") { return (one, at + 1) }
+    let many = if at + 2 >= t.len() || !text[t[at + 2].a..t[at + 2].b].starts_with(">") { NO } else if t[at + 1].kind == shader.T_INT {
+        t[at + 1].iv
+    } else { n.numbers.get(text[t[at + 1].a..t[at + 1].b].clone()) ?? NO }
+    if many == NO { fail at_line(t[i], "write the size of an array as one number, or as the name of a const that is one.") }
+    (if one == 0 || many < FAR / one { one * many } else { FAR }, at + 3)
+}
+
+fn struct_size(text: str, t: [shader.Tok], mut n: Named, at: u64, deep: u64) -> u64 fails { Error } {
+    let i = at + 3
+    let sum: u64 = 0
+    while i < t.len() && !is(text, t, i, "}") {
+        if is(text, t, i, "@") && is(text, t, i + 2, "(") {
+            if (is(text, t, i + 1, "size") || is(text, t, i + 1, "align")) && i + 3 < t.len() { sum += std.num.min(t[i + 3].iv / 4, FAR) }
+            while i < t.len() && !is(text, t, i, ")") { i += 1 }
+        } else if is(text, t, i, ":") {
+            let (s, end) = size(text, t, mut n, i + 1, deep + 1)?
+            sum = std.num.min(sum + s, FAR)
+            i = std.num.max(end, i + 1)
+            continue
+        }
+        i += 1
+    }
+    sum
+}
+
+/// Words, numbers and signs of `shade` when every call is written out, with Blood's helpers and ours. 0 without a `shade`.
+pub fn steps(text: str) -> u64 {
+    let all: str = shader.WGSL_PRELUDE.clone()
+    all.push(GIVEN)
+    all.push("\n")
+    all.push(text)
+    let t = shader.lex(all) catch { _ => return 0 }
+    let known = std.Map.new<str, u64>()
+    let starts: Vec<u64> = []
+    for i in 0..t.len() {
+        if is(all, t, i, "fn") && i + 1 < t.len() {
+            let _ = known.insert(all[t[i + 1].a..t[i + 1].b].clone(), starts.len())
+            starts.push(i)
+        }
+    }
+    let shade = known.get("shade") ?? return 0
+    // From each function: its own words, and whom it calls. `sum` is only right once the callees are done, so they go first.
+    let sum: Vec<u64> = Vec.filled(starts.len(), 0)
+    let state: Vec<u8> = Vec.filled(starts.len(), 0)      // 1: being counted, 2: done
+    let work: Vec<(u64, u64, u64)> = [(shade, starts[shade], 0)]      // function, place in it, open brackets
+    state[shade] = 1
+    while work.len() > 0 {
+        let top = work.len() - 1
+        let (f, i, deep) = work[top]
+        let ends = i >= t.len() || t[i].kind == shader.T_EOF
+        let w: str = if ends { "" } else { all[t[i].a..t[i].b] }
+        if ends || deep == 1 && w == "}" {
+            state[f] = 2
+            work.truncate(top)
+            continue
+        }
+        if t[i].kind == shader.T_IDENT && i != starts[f] + 1 && is(all, t, i + 1, "(") {
+            let g = known.get(w.clone()) ?? NO
+            if g != NO {
+                if state[g] == 0 {
+                    state[g] = 1
+                    work.push((g, starts[g], 0))
+                    continue      // and this word again when it is done
+                }
+                // One that is still being counted calls itself. The compiler refuses that.
+                if state[g] == 2 { sum[f] = std.num.min(sum[f] + sum[g], FAR) }
+            }
+        }
+        if deep > 0 { sum[f] = std.num.min(sum[f] + 1, FAR) }
+        work[top] = (f, i + 1, if w == "{" { deep + 1 } else if w == "}" { deep - 1 } else { deep })
+    }
+    sum[shade]
+}

@@ -84,9 +84,9 @@ fn shade(uv: vec2f, px: vec2f) -> vec4f {
 
   // Etched into the glass: squares, eight of them high, and a scale along the middle of each beam. The glow lights them.
   let square = size.y / 8.0;
-  let from_ = (at - 0.5) * size;
-  let g = abs(fract(from_ / square + 0.5) - 0.5) * square;
-  let fine = abs(fract(from_.x / square * 5.0 + 0.5) - 0.5) * square * 0.2;
+  let start = (at - 0.5) * size;
+  let g = abs(fract(start / square + 0.5) - 0.5) * square;
+  let fine = abs(fract(start.x / square * 5.0 + 0.5) - 0.5) * square * 0.2;
   let row = min(abs(at.y - 0.27), abs(at.y - 0.73)) * size.y;
   let marks = etched(fine) * (1.0 - smoothstep(square * 0.09, square * 0.09 + 1.0, row));
   let lines = max(max(etched(g.x), etched(g.y)) * 0.55, max(etched(row), marks));

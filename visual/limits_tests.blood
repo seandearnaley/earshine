@@ -1,0 +1,121 @@
+namespace visual
+
+const SHADE: str = "fn shade(uv: vec2f, px: vec2f) -> vec4f {"
+
+fn rule(text: str) -> str { match check(text) { .Some(e) => e.text(), .None => "" } }
+
+/// Functions that each call the next one four times.
+fn tree(deep: u64) -> str {
+    let s: str = "fn f0(x: f32) -> f32 { return fract(x * 1.7 + 0.1); }\n"
+    for i in 1..deep + 1 { s.push("fn f${i}(x: f32) -> f32 { return f${i - 1}(x) + f${i - 1}(x + 1.0) + f${i - 1}(x + 2.0) + f${i - 1}(x + 3.0); }\n") }
+    s.push("${SHADE} return vec4f(f${deep}(uv.x)); }\n")
+    s
+}
+fn sum(terms: u64) -> str {
+    let s: str = "${SHADE} return vec4f(uv.x"
+    for _ in 1..terms { s.push(" + uv.y") }
+    s.push("); }\n")
+    s
+}
+fn about(n: u64, want: u64) -> bool { n > want - want / 10 && n < want + want / 10 }
+
+test "what we ship keeps to the rules" {
+    provide { std.sys.Host } {
+        for (id, want) in [("beam", 1864u64), ("corona", 10959)] {
+            let text = std.sys.Fs.read_text("../visuals/${id}.wgsl") catch { _ => std.sys.Fs.read_text("visuals/${id}.wgsl") ?? "" }
+            assert text != ""
+            assert rule(text) == ""
+            assert about(steps(text), want)
+        }
+        for id in shader.library_ids() { assert rule(shader.library_source(id) ?? "") == "" }
+    }
+}
+
+test "calls are written out" {
+    assert rule(tree(3)) == ""
+    assert steps(tree(3)) > 64 * 14
+    assert rule(tree(7)).starts_with("One point would take ") && rule(tree(7)).ends_with(" steps because its functions call each other so often. 60,000 are allowed.")
+    assert rule(tree(60)) == "One point would take more than a million steps because its functions call each other so often. 60,000 are allowed."
+    // Thousands of functions in a row are no tree.
+    let s: str = "fn f0(x: f32) -> f32 { return x; }\n"
+    for i in 1..1500 { s.push("fn f${i}(x: f32) -> f32 { return f${i - 1}(x); }\n") }
+    s.push("${SHADE} return vec4f(f1499(uv.x)); }")
+    assert rule(s) == ""
+}
+
+test "a circle of calls is left to the compiler" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        let text = "fn a(x: f32) -> f32 { return b(x); }\nfn b(x: f32) -> f32 { return a(x); }\n${SHADE} return vec4f(a(uv.x)); }"
+        assert rule(text) == ""
+        assert refused(text).contains("cyclic")
+    }
+}
+
+/// What the graphics side says about a visual, or nothing when it takes it.
+fn refused(text: str) -> str needs { Gpu, std.tasks.Tasks, std.sys.Env, std.test.Asserts } {
+    if !opened() { return "cyclic" }
+    let v = load_unchecked("x", text) catch { e => { Gpu.close(); return e.text() } }
+    let is = made(v.wgsl)
+    let said: Vec<u8> = Vec.filled(4096, 0)
+    let n = Gpu.error(mut said)
+    Gpu.close()
+    if is == DONE { "" } else { v.complaint(std.text.from_utf8_lossy(said[0..n])) }
+}
+
+/// A visual whose fourth line is `line`, or whose second is.
+fn body(line: str) -> str { "// one\n// two\n${SHADE}\n${line}\n  return vec4f(1.0);\n}" }
+fn one(line: str) -> str { "// one\n${line}\n${SHADE} return vec4f(1.0); }" }
+
+test "each rule names its line" {
+    assert rule(body("  let a = uv.x${" + 1.0".repeat(201)};")) == "Line 4: this is too long. Split it into several lines with let."
+    assert rule(body("  let a = ${"-".repeat(201)}1.0;")) == "Line 4: this is too long. Split it into several lines with let."
+    assert rule(body("  let a = ${"- ".repeat(201)}1.0;")) == "Line 4: this is too long. Split it into several lines with let."
+    assert rule(body("  let a = uv${".xy".repeat(201)};")) == "Line 4: this is too long. Split it into several lines with let."
+    assert rule(body("  let a = (uv.x${" + 1.0".repeat(120)}) + (uv.x${" + 1.0".repeat(120)});")) == "Line 4: this is too long. Split it into several lines with let."
+    assert rule(body("  if (uv.x > 1.0) {}${" else if (uv.x > 2.0) {}".repeat(201)}")) == "Line 4: there are too many else in a row. 200 are allowed."
+    let large = "Line 2: an array can have 1,024 places."
+    assert rule(one("var<private> a: array<f32, 1025>;")) == large
+    assert rule(one("const N = 5000; var<private> a: array<vec4<f32>, N>;")) == large
+    assert rule(one("var<private> a: array<array<f32, 100>, 100>;")) == large
+    assert rule(one("struct S { a: array<f32, 600> }; var<private> a: array<S, 2>;")) == large
+    assert rule(one("alias A = array<f32, 600>; var<private> a: array<A, 2>;")) == large
+    assert rule(one("var<private> a: array<f32, 10 * 10>;")) == "Line 2: write the size of an array as one number, or as the name of a const that is one."
+    assert rule(one("struct S { a: array<f32, 1000>, b: array<f32, 1000>, c: array<f32, 1000>, d: array<f32, 1000>, e: array<f32, 1000> }")) == "Line 2: a struct can hold 4,096 numbers."
+    assert rule(one("struct S { @size(400000000) a: f32 }")) == "Line 2: a struct can hold 4,096 numbers."
+    let own = "Line 2: a visual has no inputs or entry points of its own. It gets the sound from sound.bass and the like."
+    assert rule(one("@group(0) @binding(9) var<uniform> a: vec4f;")) == own
+    assert rule(one("@compute @workgroup_size(1) fn go() {}")) == own
+    assert rule(one("override a: f32 = 1.0;")) == own
+    assert rule(one("const guard_ = 1;")) == "Line 2: names that end in _ are Earshine's."
+}
+
+test "a struct in a struct, again and again" {
+    let s: str = "struct S0 { a: f32, b: f32 }\n"
+    for i in 1..60 { s.push("struct S${i} { a: S${i - 1}, b: S${i - 1} }\n") }
+    s.push("${SHADE} return vec4f(1.0); }")
+    assert rule(s) == "Line 13: a struct can hold 4,096 numbers."
+    assert rule("struct A { b: B }\nstruct B { a: A }\n${SHADE} return vec4f(1.0); }").starts_with("Line 1: a struct can hold")
+}
+
+test "comments and names are not mistaken" {
+    let table = "const A = array<f32, 300>(${"-1.0, ".repeat(300)});"
+    assert rule("// @compute x_ override\n/* @group(0) */\n${table}\nconst group = 1.0; const my_array = 2.0;\n${SHADE} _ = px; let a = uv; return vec4f(a.x * a.y * group); }") == ""
+    assert rule(sum(200)) == ""
+}
+
+test "long sums do not end the program" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        for terms in [100u64, 1000, 6000] { let _ = refused(sum(terms)) }
+        let chain: str = "${SHADE} if (uv.x > 1.0) {}"
+        for _ in 0..1500 { chain.push(" else if (uv.x > 2.0) {}") }
+        let _ = refused("${chain} return vec4f(1.0); }")
+        let _ = refused("${SHADE} return vec4f(${"- ".repeat(20000)}uv.x); }")
+    }
+}
+
+test "the reason is said, not Validation Error" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        let said = refused("@group(0) @binding(9) var<uniform> mine: vec4f;\n${SHADE} return mine; }")
+        if opened() { Gpu.close(); assert said == "Binding is missing from the pipeline layout" }
+    }
+}

@@ -10,12 +10,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Compilers go down one step for each term of a sum, and the Mac's usual 512 KB end after about a thousand. Only what is used
+// costs memory.
+#define STACK ((size_t)64 << 20)
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 typedef HANDLE Thread;
 #define RUNS DWORD WINAPI
-static int thread_start(Thread *t, LPTHREAD_START_ROUTINE f) { return (*t = CreateThread(NULL, 0, f, NULL, 0, NULL)) != NULL; }
+static int thread_start(Thread *t, LPTHREAD_START_ROUTINE f) {
+    return (*t = CreateThread(NULL, STACK, f, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL)) != NULL;
+}
 static void thread_join(Thread t) { WaitForSingleObject(t, INFINITE); CloseHandle(t); }
 static uint64_t now_ns(void) {
     LARGE_INTEGER f, c;
@@ -29,7 +35,13 @@ static void nap(void) { Sleep(1); }
 #include <time.h>
 typedef pthread_t Thread;
 #define RUNS void *
-static int thread_start(Thread *t, void *(*f)(void *)) { return pthread_create(t, NULL, f, NULL) == 0; }
+static int thread_start(Thread *t, void *(*f)(void *)) {
+    pthread_attr_t a;
+    if (pthread_attr_init(&a)) return 0;
+    int ok = !pthread_attr_setstacksize(&a, STACK) && !pthread_create(t, &a, f, NULL);
+    pthread_attr_destroy(&a);
+    return ok;
+}
 static void thread_join(Thread t) { pthread_join(t, NULL); }
 static uint64_t now_ns(void) {
     struct timespec t;
