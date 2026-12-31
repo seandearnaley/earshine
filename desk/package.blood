@@ -8,12 +8,12 @@ Package {
         macos: Link {
             c_sources: ["native/desk.c", "native/hold.c", "native/mac.m", "native/media_mac.m"]
             c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-fobjc-arc"]
-            frameworks: ["AppKit", "MediaPlayer", "UniformTypeIdentifiers"]
+            frameworks: ["AppKit", "MediaPlayer", "Metal", "QuartzCore", "UniformTypeIdentifiers"]
         }
         linux: Link {
             c_sources: ["native/desk.c", "native/hold.c", "native/linux.c", "native/screen_linux.c", "native/media_linux.c"]
             c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_GNU_SOURCE"]
-            libs: ["xcb", "dbus-1"]
+            libs: ["xcb", "xcb-randr", "dbus-1"]
         }
         windows: Link {
             c_sources: ["native/desk.c", "native/hold.c", "native/win.c", "native/media_win.c"]

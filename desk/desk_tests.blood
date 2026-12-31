@@ -125,3 +125,13 @@ test "the pointer and the display can be switched as often as one likes" {
         close()
     }
 }
+
+test "without a window a picture is never seen, and the screen is a usual one" {
+    provide { Desk } {
+        for own in [false, true] {
+            carry(own, 1000)
+            assert frame_ns(own) == 16666667
+        }
+        assert seen() == .None
+    }
+}

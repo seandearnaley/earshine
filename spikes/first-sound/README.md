@@ -47,7 +47,7 @@ for that answer forever. With `MESA_VK_WSI_PRESENT_MODE=mailbox` it showed every
 well. `sound_linux.c` sets that. It only affects Mesa drivers (Intel, AMD), not NVIDIA's. Seen on GNOME's
 Mutter 50.1 with a virtual display; not known on a real screen or other desktops.
 
-`tools/screen_watch.py` records a virtual display and is how the freeze was found: the app's own
+[`screen_watch.py`](../../tools/screen_watch.py) records a virtual display and is how the freeze was found: the app's own
 "pictures handed to the window" kept counting while nothing was shown. Do not trust that count alone.
 
 ### Building it on Linux
@@ -93,7 +93,7 @@ changes that one line. Memory did not creep up over 40 s, apart from the test's 
 To rebuild the library: get wgpu-native v29.0.1.1 with its submodules, apply the patch, set `LIBCLANG_PATH` to
 LLVM's `bin`, and run `cargo build --release --locked --no-default-features --features wgsl,vulkan` with Rust 1.93 (about a minute).
 
-`tools/win_watch.c` is the Windows version of the screen watcher. It reads only this app's window.
+[`win_watch.c`](../../tools/win_watch.c) is the Windows version of the screen watcher. It now lives in the project's `tools` and reads only Earshine's window.
 
 ### Building it on Windows
 

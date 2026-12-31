@@ -106,3 +106,24 @@ ran: from the window's own pixels on macOS and Windows, from a recording of a vi
 60 s of music take the ears 0.48 s on the Mac (built program): under 1 % of one processor core. Of that, 0.19 s find hits and the beat.
 
 How well hits and the beat are found in made songs that the rules were not set with is in `songs/hits_tests.blood`.
+
+### On the beat
+
+The visual `tools/flash.wgsl` is white for 50 ms on each kick. The song is made by `tools/beat_song.c`, which also writes down where its kicks are. Volume 0. Numbers are
+milliseconds from the kick being heard to the first white picture being seen; below 0 is early. A picture stays 17 ms, so a spread of about 17 cannot be avoided.
+
+| Where | Kicks | Middle | 95 of 100 between | Within 20 ms |
+|---|---|---|---|---|
+| Mac, own screen, glass and full screen | 94 | -0.3 | -13 and 18 | 98 of 100 |
+| Linux, virtual screen at 120 Hz, glass | 39 | -1.9 | -11 and 10 | 100 of 100 |
+| Linux, virtual screen at 120 Hz, full screen | 39 | 6.3 | -5 and 17 | 100 of 100 |
+| Linux, virtual screen at 60 Hz, glass | 39 | 9.9 | -19 and 25 | 87 of 100 |
+| Linux, virtual screen at 60 Hz, full screen | 39 | 3.0 | -14 and 30 | 89 of 100 |
+| Windows | not measured | | | |
+
+- **Mac:** macOS itself says when each picture was on the screen, and Earshine learns its delay from that. The numbers come from the program's `--report`.
+- **Linux and Windows** do not say. There the delay is the time until the window has drawn the picture, plus 1.5 of the screen's pictures in full screen and 2.5 in a window, where the
+  desktop puts the windows together first. That was found on the Linux virtual screen with `tools/screen_watch.py` and `tools/on_beat.py`.
+- At 60 Hz the recorder of the virtual screen misses about every third picture, so those numbers read a little too late.
+- **Windows** has no numbers yet: the computer had no sound device and nobody was signed in at its screen. `tools/win_watch.c` is ready for it.
+- No Linux or Windows computer's own screen has been watched yet.

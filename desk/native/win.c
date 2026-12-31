@@ -251,6 +251,19 @@ uint32_t es_desk_window(uint32_t own) {
     return 1 | (full ? 2 : 0) | (IsIconic(h) || cloaked(h) || covered(h) ? 4 : 0);
 }
 
+// Nobody tells here when a picture was on the screen.
+void es_desk_carry(uint32_t own, uint64_t asked_ns) { (void)own, (void)asked_ns; }
+uint32_t es_desk_seen(uint64_t *asked_ns, uint64_t *seen_ns) { (void)asked_ns, (void)seen_ns; return 0; }
+
+uint64_t es_desk_frame_ns(uint32_t own) {
+    HWND h = own ? own_window() : window;
+    MONITORINFOEXW m = {.cbSize = sizeof m};
+    DEVMODEW d = {.dmSize = sizeof d};
+    if (!h || !IsWindow(h) || !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&m)) return 0;
+    // 0 and 1 stand for whatever the screen does by itself.
+    return EnumDisplaySettingsW(m.szDevice, ENUM_CURRENT_SETTINGS, &d) && d.dmDisplayFrequency > 1 ? 1000000000u / d.dmDisplayFrequency : 0;
+}
+
 // The system counts, so each time only once.
 void es_desk_pointer(uint32_t show) {
     static int gone;

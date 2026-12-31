@@ -401,7 +401,7 @@ void es_out_drop(void) {
     atomic_store_explicit(&drop_to, atomic_load_explicit(&wr, memory_order_relaxed), memory_order_release);
 }
 
-int64_t es_out_heard(uint64_t at_ns) {
+static int64_t clock_at(uint64_t at_ns, int beyond) {
     uint64_t n = atomic_load_explicit(&block_n, memory_order_acquire), pos = 0;
     if (!n) return -1;
     for (uint64_t i = n; i > 0 && n - i < BLOCKS - 1; i--) {
@@ -413,9 +413,19 @@ int64_t es_out_heard(uint64_t at_ns) {
         pos = p;
         if (ns <= at_ns) {
             double played = (double)(at_ns - ns) * atomic_load_explicit(&rate, memory_order_relaxed) / 1e9;
-            return (int64_t)(p + (played < (double)len ? (uint64_t)played : len));
+            if (played < (double)len) return (int64_t)(p + (uint64_t)played);
+            // An empty block: it is paused, or there was nothing just then. If there is by now, it goes on with the next one.
+            if (!beyond || i < n || (!len && !atomic_load_explicit(&playing, memory_order_relaxed))) return (int64_t)(p + len);
+            // The device goes on where the sound does: after a drop that is not where it stopped.
+            uint64_t end = p + len, drop = atomic_load_explicit(&drop_to, memory_order_acquire), w = atomic_load_explicit(&wr, memory_order_acquire);
+            if (end < drop) end = drop;
+            uint64_t to = end + (uint64_t)(played - (double)len);
+            return (int64_t)(to < w ? to : w > end ? w : end);
         }
         if (i == 1) return -1;  // the first sound is still on its way
     }
     return (int64_t)pos;
 }
+
+int64_t es_out_heard(uint64_t at_ns) { return clock_at(at_ns, 0); }
+int64_t es_out_will(uint64_t at_ns) { return clock_at(at_ns, 1); }

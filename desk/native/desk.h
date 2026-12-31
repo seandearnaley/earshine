@@ -17,6 +17,10 @@ void es_desk_nothing(void);
 void es_desk_close(void);
 // Bits: 1 it is there, 2 it is full, 4 nobody can see it. `own` is the visual's window, the other one the player's.
 uint32_t es_desk_window(uint32_t own);
+// The next time this window is drawn it has a picture that was asked for at that time (the clock is es_out_now's).
+void es_desk_carry(uint32_t own, uint64_t asked_ns);
+uint32_t es_desk_seen(uint64_t *asked_ns, uint64_t *seen_ns);  // 1 and when one was on the screen. Only macOS tells
+uint64_t es_desk_frame_ns(uint32_t own);  // how long its screen shows one picture, or 0
 void es_desk_pointer(uint32_t show);  // over the visual's window
 void es_desk_awake(uint32_t on);      // the display
 uint32_t es_desk_still(void);         // 1 when the system wants little motion

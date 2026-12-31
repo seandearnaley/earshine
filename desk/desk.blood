@@ -10,6 +10,9 @@ pub extern service Desk {
     fn nothing() = "es_desk_nothing"
     fn close() = "es_desk_close"
     fn window(own: u32) -> u32 = "es_desk_window"
+    fn carry(own: u32, asked_ns: u64) = "es_desk_carry"
+    fn seen(mut asked_ns: u64, mut seen_ns: u64) -> u32 = "es_desk_seen"
+    fn frame_ns(own: u32) -> u64 = "es_desk_frame_ns"
     fn pointer(show: u32) = "es_desk_pointer"
     fn awake(on: u32) = "es_desk_awake"
     fn still() -> u32 = "es_desk_still"
@@ -99,6 +102,21 @@ pub struct Window {
 pub fn window(own: bool) -> Window needs { Desk } {
     let bits = Desk.window(if own { 1 } else { 0 })
     Window { there: bits & 1 != 0, full: bits & 2 != 0, hidden: bits & 4 != 0 }
+}
+
+/// The next time this window is drawn it shows a picture that was asked for at `asked_ns`. On the window's thread.
+pub fn carry(own: bool, asked_ns: u64) needs { Desk } { Desk.carry(if own { 1 } else { 0 }, asked_ns) }
+
+/// When a picture was asked for, and when it was on the screen. Each is told once. Only macOS knows.
+pub fn seen() -> Option<(u64, u64)> needs { Desk } {
+    let (asked, at) = (0u64, 0u64)
+    if Desk.seen(mut asked, mut at) == 1 { .Some((asked, at)) } else { .None }
+}
+
+/// How long the window's screen shows one picture. Without a window, 60 a second.
+pub fn frame_ns(own: bool) -> u64 needs { Desk } {
+    let ns = Desk.frame_ns(if own { 1 } else { 0 })
+    if ns == 0 { 16666667 } else { ns }
 }
 
 /// Hides the pointer over the visual's window, and shows it again.

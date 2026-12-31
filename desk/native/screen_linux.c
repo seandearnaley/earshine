@@ -5,6 +5,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <xcb/randr.h>
 #include <xcb/xcb.h>
 
 xcb_connection_t *desk_x(xcb_window_t *root);  // our own connection, or NULL
@@ -93,6 +94,38 @@ uint32_t es_desk_window(uint32_t own) {
     free(s);
     if (!(out & 4) && at.seen && covered(c, root, w, at)) out |= 4;
     return out;
+}
+
+// Nobody tells here when a picture was on the screen.
+void es_desk_carry(uint32_t own, uint64_t asked_ns) { (void)own, (void)asked_ns; }
+uint32_t es_desk_seen(uint64_t *asked_ns, uint64_t *seen_ns) { (void)asked_ns, (void)seen_ns; return 0; }
+
+static uint64_t frame_of(const xcb_randr_get_screen_resources_current_reply_t *all, xcb_randr_mode_t mode) {
+    const xcb_randr_mode_info_t *m = xcb_randr_get_screen_resources_current_modes(all);
+    for (int i = 0; i < xcb_randr_get_screen_resources_current_modes_length(all); i++)
+        if (m[i].id == mode && m[i].dot_clock) return (uint64_t)m[i].htotal * m[i].vtotal * 1000000000u / m[i].dot_clock;
+    return 0;
+}
+
+uint64_t es_desk_frame_ns(uint32_t own) {
+    xcb_window_t root, w = desk_x_window(own != 0);
+    xcb_connection_t *c = desk_x(&root);
+    if (!c || !w) return 0;
+    const xcb_query_extension_reply_t *there = xcb_get_extension_data(c, &xcb_randr_id);
+    if (!there || !there->present) return 0;
+    Place at = place(c, root, w);
+    int x = at.x + at.w / 2, y = at.y + at.h / 2;
+    xcb_randr_get_screen_resources_current_reply_t *all =
+        xcb_randr_get_screen_resources_current_reply(c, xcb_randr_get_screen_resources_current(c, root), NULL);
+    uint64_t ns = 0;
+    const xcb_randr_crtc_t *screens = all ? xcb_randr_get_screen_resources_current_crtcs(all) : NULL;
+    for (int i = 0; all && !ns && i < xcb_randr_get_screen_resources_current_crtcs_length(all); i++) {
+        xcb_randr_get_crtc_info_reply_t *s = xcb_randr_get_crtc_info_reply(c, xcb_randr_get_crtc_info(c, screens[i], all->config_timestamp), NULL);
+        if (s && s->mode && x >= s->x && x < s->x + s->width && y >= s->y && y < s->y + s->height) ns = frame_of(all, s->mode);
+        free(s);
+    }
+    free(all);
+    return ns;
 }
 
 void es_desk_pointer(uint32_t show) {

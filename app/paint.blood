@@ -3,7 +3,9 @@
 namespace earshine
 
 /// From one picture to the next.
-priv const EACH_NS: u64 = 16666667
+const EACH_NS: u64 = 16666667
+/// So many pictures back it is known when they were asked for. Never more than three are on their way.
+priv const BACK: u64 = 8
 /// So much is heard in one turn of the window's loop: about 170 ms, so that it never takes long.
 priv const LOOKS: u64 = 16
 /// The one place in a window that a picture of the graphics chip goes to, on the Mac.
@@ -28,6 +30,12 @@ pub struct Paint {
     priv some: Vec<f32> = []
     priv heard: ears.Signals
     priv given: visual.Given
+    // The moment.
+    priv aim: visual.Aim
+    priv asked_at: Vec<u64>           // when the last pictures were asked for, by their number
+    priv drawn: Option<u64> = .None   // the window draws one now that was asked for then
+    priv frame_ns: u64 = EACH_NS      // of the screen that has the window
+    priv looked: u64 = 0              // when that was found out
     // The picture.
     priv last: u64 = 0                // when the last one was due
     priv before: u64 = 0              // and the last turn of the loop
@@ -40,15 +48,16 @@ pub struct Paint {
     /// For the report: pictures shown, and the graphics chip's time for them.
     pub shown: u64 = 0
     pub took: u64 = 0
+    pub notes: Notes = Notes {}
 }
 
 pub fn Paint.new(folder: str) -> Paint {
-    Paint { folder: folder.clone(), mac: std.os.target() is .MacOs, ears: ears.Ears.new(48000), heard: ears.Signals.new(), given: visual.Given.new() }
+    Paint { folder: folder.clone(), mac: std.os.target() is .MacOs, ears: ears.Ears.new(48000), heard: ears.Signals.new(), given: visual.Given.new(), aim: visual.Aim.new(), asked_at: Vec.filled(BACK, 0) }
 }
 
 /// One turn. Call it often.
 pub fn Paint.turn(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, now: u64)
-    needs { std.sys.Fs, ui.WindowHost, ui.MacUnsafeHost, sound.Out, visual.Gpu }
+    needs { std.sys.Fs, ui.WindowHost, ui.MacUnsafeHost, sound.Out, visual.Gpu, desk.Desk }
 {
     let to = if a.picture() == .Some(.Glass) { Win.Main } else { Win.Visual }
     if p.win is .Some(w) { if w != to || a.picture() == .None { p.let_go(mut a, mut r) } }
@@ -71,6 +80,19 @@ pub fn Paint.turn(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, now:
         return
     }
     p.prepare(mut a)
+    // The window draws between two turns, and that takes its time too.
+    if p.drawn is .Some(asked) {
+        if !p.mac { p.aim.handed(asked, now, p.frame_ns, a.picture() == .Some(.Full)) }
+        p.drawn = .None
+    }
+    if now - p.looked > 1000000000 {
+        p.looked = now
+        p.frame_ns = desk.frame_ns(to == .Visual)
+    }
+    while desk.seen() is .Some(s) {
+        p.aim.shown(s.0, s.1)
+        p.notes.seen(s.0, s.1)
+    }
     let paints = a.paints()
     let since = std.f64.min((now - p.before).to_f64() / 1.0e9, 0.1)
     p.before = now
@@ -82,6 +104,7 @@ pub fn Paint.turn(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, now:
 /// How long the window's loop may sleep, in milliseconds.
 pub fn Paint.rest(p: Paint, a: App, now: u64) -> u64 {
     if p.engine != .On || !a.paints() { return 1000 / TICKS_PER_SECOND }
+    if p.drawn != .None { return 1 }
     if p.work > 0 { return 2 }
     let due = p.last + EACH_NS
     if now >= due { 1 } else { std.num.min((due - now) / 1000000 + 1, 16) }
@@ -145,10 +168,11 @@ fn Paint.prepare(mut p: Paint, mut a: App) needs { std.sys.Fs, visual.Gpu } {
     }
 }
 
-/// Hears what is still to come, and says what is heard now.
+/// Hears what is still to come, and says what is heard when the next picture is seen.
 fn Paint.listen(mut p: Paint, a: App, now: u64, since: f64) needs { sound.Out } {
     let rate = sound.Out.rate()
-    let heard = sound.Out.heard(now)
+    // The middle of the time that it is on the screen: what happens in that time is then never far from it.
+    let heard = sound.Out.will(p.aim.moment(now) + EACH_NS / 2)
     let from = if heard > 0 { heard.to_u64() } else { 0 }
     // Asked first, so that nothing old is kept.
     let redone = sound.Out.redone()
@@ -172,10 +196,11 @@ fn Paint.listen(mut p: Paint, a: App, now: u64, since: f64) needs { sound.Out } 
         if n * 2 < p.some.len() { break }
     }
     if a.playing && heard >= 0 { p.ears.read(from, mut p.heard) } else { p.heard.rest(since.to_f32()) }
+    p.notes.at = heard
 }
 
 /// Gives the window the newest picture.
-fn Paint.show(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, to: Win) needs { ui.WindowHost, ui.MacUnsafeHost, visual.Gpu } {
+fn Paint.show(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, to: Win) needs { ui.WindowHost, ui.MacUnsafeHost, visual.Gpu, desk.Desk } {
     if !r.is_open(to) { return }
     let (tag, w, h, took) = (0u64, 0u32, 0u32, 0u64)
     let got = visual.Gpu.newest(mut tag, mut w, mut h, mut took)
@@ -196,6 +221,9 @@ fn Paint.show(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, to: Win)
     p.win = .Some(to)
     p.shown += 1
     p.took += took
+    let asked = p.asked_at[tag % BACK]
+    if mac { desk.carry(to == .Visual, asked) }
+    p.drawn = .Some(asked)
     a.eyes.image = held
     if first { a.changes += 1 }
     r.invalidate(to)
@@ -215,5 +243,7 @@ fn Paint.draw(mut p: Paint, a: App, r: ui.app.Runner<Win, Msg>, to: Win, now: u6
     p.given.taken()
     p.count += 1
     p.work += 1
+    p.asked_at[p.count % BACK] = now
+    p.notes.drawn(now, p.heard, p.rate)
     p.last = if now - p.last > 2 * EACH_NS { now } else { p.last + EACH_NS }
 }

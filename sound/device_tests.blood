@@ -545,3 +545,52 @@ test "reading while it plays" {
         assert tape[300 * 2..played * 2] == song[300 * 2..played * 2]
     }
 }
+
+test "the clock says where the sound will be" {
+    provide { Out, std.tasks.PoolTasks } {
+        assert Out.open(OUT_NULL) == 48000
+        assert Out.will(Out.now()) == -1
+        assert Out.push(tone(440.0, 60000)) == 60000
+        Out.play(1)
+        wait_ms(150)
+        // The best of three: on a busy computer the null output itself can be held up.
+        let best: i64 = 48000
+        for _ in 0..3 {
+            let then = Out.now() + 80000000
+            let guess = Out.will(then)
+            // What is known already is not guessed.
+            assert Out.will(then - 100000000) == Out.heard(then - 100000000)
+            wait_ms(200)
+            let off = guess - Out.heard(then)
+            best = std.num.min(best, std.num.max(off, 0 - off))
+        }
+        assert best < 100
+        Out.play(0)
+        wait_ms(150)
+        assert Out.will(Out.now() + 80000000) == Out.heard(Out.now())
+        Out.close()
+    }
+}
+
+test "after a jump the clock looks into the new sound" {
+    // The new sound is there at once, or the device has asked for it in vain first.
+    for late in [0i64, 60] {
+        provide { Out, std.tasks.PoolTasks } {
+            assert Out.open(OUT_NULL) == 48000
+            assert Out.push(tone(440.0, 48000)) == 48000
+            Out.play(1)
+            wait_ms(150)
+            Out.drop()
+            if late > 0 { wait_ms(late) }
+            assert Out.push(tone(880.0, 20000)) == 20000
+            let then = Out.now() + 80000000
+            let guess = Out.will(then)
+            assert guess >= 48000
+            wait_ms(200)
+            let off = guess - Out.heard(then)
+            // It cannot know to the last block when the new sound will begin.
+            assert off < 1500 && off > -1500
+            Out.close()
+        }
+    }
+}

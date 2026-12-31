@@ -1,4 +1,4 @@
-# THROWAWAY SPIKE. Records a Mutter virtual display: when each frame appeared, and how bright it was.
+# Records a Mutter virtual display: when each frame appeared, and how bright it was.
 # usage: screen_watch.py SECONDS OUT.txt [FRAME.raw]   (saving a frame slows the recording)
 # each line: arrival ns, compositor's own time ns, brightness
 import sys, time

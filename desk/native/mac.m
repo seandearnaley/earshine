@@ -1,6 +1,9 @@
 // macOS: drops land on Blood's own view, and dialogs are sheets.
 #include "desk.h"
+#include <pthread.h>
 #import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 
@@ -126,6 +129,58 @@ uint32_t es_desk_window(uint32_t own) {
     NSWindow *w = own ? own_window() : window;
     if (!w) return 0;
     return 1 | (w.styleMask & NSWindowStyleMaskFullScreen ? 2 : 0) | (w.occlusionState & NSWindowOcclusionStateVisible ? 0 : 4);
+}
+
+// A layer says when what it handed out was on the screen, but only to whoever asks then. Blood asks for it itself, so this
+// goes in between. The handler runs on a thread of the system's.
+static CALayer *carrier;
+static uint64_t carried;  // both belong to the window's thread, which is where Blood draws
+static pthread_mutex_t seen_gate = PTHREAD_MUTEX_INITIALIZER;
+static struct { uint64_t asked, at; } seen[16];
+static uint32_t seen_n;
+static IMP next_drawable;
+
+static id next_drawable_told(id self, SEL sel) {
+    id<CAMetalDrawable> d = ((id(*)(id, SEL))next_drawable)(self, sel);
+    if (!d || !carried || self != carrier || !NSThread.isMainThread) return d;
+    uint64_t asked = carried;
+    carried = 0;
+    [d addPresentedHandler:^(id<MTLDrawable> x) {
+        if (x.presentedTime <= 0) return;  // it never was
+        pthread_mutex_lock(&seen_gate);
+        if (seen_n == 16) memmove(seen, seen + 1, sizeof *seen * --seen_n);
+        seen[seen_n].asked = asked;
+        seen[seen_n++].at = (uint64_t)(x.presentedTime * 1e9);
+        pthread_mutex_unlock(&seen_gate);
+    }];
+    return d;
+}
+
+void es_desk_carry(uint32_t own, uint64_t asked_ns) {
+    NSWindow *w = own ? own_window() : window;
+    Class c = NSClassFromString(@"UiMetalView");
+    NSView *v = c && w.contentView ? find(w.contentView, c) : nil;
+    if (![v.layer isKindOfClass:CAMetalLayer.class]) return;
+    if (!next_drawable) next_drawable = method_setImplementation(class_getInstanceMethod(CAMetalLayer.class, @selector(nextDrawable)), (IMP)next_drawable_told);
+    carrier = v.layer;
+    carried = asked_ns;
+}
+
+uint32_t es_desk_seen(uint64_t *asked_ns, uint64_t *seen_ns) {
+    pthread_mutex_lock(&seen_gate);
+    uint32_t got = seen_n > 0;
+    if (got) {
+        *asked_ns = seen[0].asked;
+        *seen_ns = seen[0].at;
+        memmove(seen, seen + 1, sizeof *seen * --seen_n);
+    }
+    pthread_mutex_unlock(&seen_gate);
+    return got;
+}
+
+uint64_t es_desk_frame_ns(uint32_t own) {
+    NSInteger hz = (own ? own_window() : window).screen.maximumFramesPerSecond;
+    return hz > 0 ? 1000000000u / (uint64_t)hz : 0;
 }
 
 // The system shows it again by itself as soon as it moves.

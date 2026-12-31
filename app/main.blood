@@ -171,11 +171,13 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
     let picture: u64 = 0  // the number of the cover the window has
     let folder = near_program(["visuals", "../Resources/visuals", "../visuals"], "") ?? ""
     let paint = Paint.new(folder)
+    paint.notes.on = o.report
     a.eyes.offer(visual.find(folder))
     if o.visual is .Some(v) { a.eyes.begin(v.0, v.1) }
     let around = Around {}
     let pressed: u64 = 0
     let state = ""
+    let told: u64 = 0
     let failed: u64 = 0  // when the picture of the window could not be saved at first
     while r.next(mut a, shell, { win, a, mut v => if win == .Main { draw(a, mut v) } else { draw_visual(a, mut v) } }, { mut a, move m, mut c =>
         update(mut a, move m, mut c)
@@ -202,6 +204,12 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             pressed += 1
         }
         if o.report {
+            // Which moment of the sound is which moment of the clock, for whoever watches the screen.
+            if sound.Out.now() - told > 1000000000 {
+                told = sound.Out.now()
+                let at = sound.Out.heard(told)
+                if at >= 0 { say("clock ${told} ${at} ${sound.Out.rate()}") }
+            }
             let new = where_all_is(a, r)
             if new != state { say("${std.f64.floor(ran * 100.0) / 100.0} s: ${new}") }
             state = new
@@ -266,7 +274,8 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
                 }
             }
             if o.scroll { say(evenly(frames)) }
-            if o.report { say("visual ${a.eyes.id}: ${paint.shown} pictures, ${(paint.took / std.num.max<u64>(paint.shown, 1)).to_f64() / 1.0e6} ms each on the graphics chip${if a.eyes.why == "" { "" } else { ". ${a.eyes.why}" }}") }
+            if o.report { say("visual ${a.eyes.id}: ${paint.shown} pictures, ${(paint.took / std.num.max<u64>(paint.shown, 1)).to_f64() / 1.0e6} ms each on the graphics chip${if a.eyes.why == "" { "" } else { ". ${a.eyes.why}" }}")
+                say(paint.notes.told()) }
             paint.close(mut a, mut r)
             return 0
         }

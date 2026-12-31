@@ -1,0 +1,76 @@
+/// For the report: how well pictures meet their moment, where the system says when they were seen.
+namespace earshine
+
+pub struct Notes {
+    pub on: bool = false
+    /// The place in the sound that the next picture is for, or -1. That is the middle of its time on the screen.
+    pub at: i64 = -1
+    priv wait: Vec<Drawn> = []
+    priv kicks: u32 = 0
+    priv off: Vec<f64> = []   // ms from the sound it was for to the one heard in the middle of its time
+    priv late: Vec<f64> = []  // ms from a kick to its first picture
+}
+
+/// `kick` is where the kick was that this picture is the first to know of, or -1.
+@derive(Copy)
+struct Drawn { asked: u64, at: i64, kick: i64, seen: u64, rate: f64 }
+
+pub fn Notes.drawn(mut n: Notes, asked: u64, s: ears.Signals, rate: u32) {
+    if !n.on || n.at < 0 || rate == 0 { return }
+    let new = s.kick.count > n.kicks && s.kick.since < 0.1
+    n.kicks = s.kick.count
+    let kick = if new { n.at - (s.kick.since.to_f64() * rate.to_f64()).to_i64() } else { -1 }
+    if n.wait.len() >= 16 { n.wait = n.wait[1..n.wait.len()].to_vec() }
+    n.wait.push(Drawn { asked, at: n.at, kick, seen: 0, rate: rate.to_f64() })
+}
+
+pub fn Notes.seen(mut n: Notes, asked: u64, seen: u64) needs { sound.Out } {
+    for d in n.wait {
+        if d.asked != asked { continue }
+        let heard = sound.Out.heard(seen)
+        n.compare(d, heard)
+        return
+    }
+}
+
+fn Notes.compare(mut n: Notes, d: Drawn, heard: i64) {
+    if heard < 0 { return }
+    let off = (heard - d.at).to_f64() * 1000.0 / d.rate
+    // A jump in between is none of the aim's business.
+    if std.f64.abs(off) > 500.0 { return }
+    n.off.push(off + EACH_NS.to_f64() / 2.0e6)
+    if d.kick >= 0 { n.late.push((heard - d.kick).to_f64() * 1000.0 / d.rate) }
+}
+
+pub fn Notes.told(n: Notes) -> str {
+    if n.off.is_empty() { return "nobody says when the pictures were seen" }
+    "in the middle of their time, after the sound they are for: ${spread(n.off)}\nfirst picture of a kick after the kick: ${spread(n.late)}"
+}
+
+/// Where most of them lie.
+fn spread(v: [f64]) -> str {
+    if v.is_empty() { return "none" }
+    let s = v.to_vec()
+    s.sort()
+    let near = 0u64
+    for x in s { if std.f64.abs(x) <= 20.0 { near += 1 } }
+    "${s.len()} times, middle ${tenth(s[s.len() / 2])} ms, 95 of 100 from ${tenth(s[s.len() / 40])} to ${tenth(s[s.len() - 1 - s.len() / 40])}, ${near * 100 / s.len()} of 100 within 20 ms"
+}
+
+fn tenth(x: f64) -> f64 { std.f64.round(x * 10.0) / 10.0 }
+
+test "notes compare a picture with the sound of its moment" {
+    let n = Notes { on: true }
+    let s = ears.Signals.new()
+    for i in 0..40i64 {
+        n.at = 48000 + i * 800
+        s.kick = ears.Hit { level: 1.0, since: 0.01, count: if i < 20 { 1 } else { 2 } }
+        n.drawn(i.to_u64(), s, 48000)
+        n.compare(n.wait[n.wait.len() - 1], n.at + 240)
+    }
+    assert n.told() == "in the middle of their time, after the sound they are for: 40 times, middle 13.3 ms, 95 of 100 from 13.3 to 13.3, 100 of 100 within 20 ms\nfirst picture of a kick after the kick: 2 times, middle 15.0 ms, 95 of 100 from 15.0 to 15.0, 100 of 100 within 20 ms"
+}
+
+test "without a word from the system the notes say so" {
+    assert Notes {}.told() == "nobody says when the pictures were seen"
+}

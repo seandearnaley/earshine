@@ -1,4 +1,5 @@
-// THROWAWAY SPIKE. Watches only the test's own window, as Windows composes it: when it changed and how bright it was.
+// Watches only Earshine's own window (its largest), as Windows composes it: when it changed and how bright it was.
+// cc -O2 tools/win_watch.c -lgdi32 -luser32 -o win_watch.exe
 // usage: win_watch SECONDS OUT.txt    each line: time ns (same clock as the app), the same again, brightness
 #include <windows.h>
 #include <stdint.h>
@@ -6,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 static HWND found;
+static LONG most;
 static uint64_t now_ns(void) {
     LARGE_INTEGER f, c;
     QueryPerformanceFrequency(&f);
@@ -20,13 +22,16 @@ static BOOL CALLBACK look(HWND h, LPARAM u) {
     GetWindowThreadProcessId(h, &pid);
     HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (p) { QueryFullProcessImageNameA(p, 0, name, &n); CloseHandle(p); }
-    if (strstr(name, "first_sound.exe")) { found = h; return FALSE; }
+    RECT r;
+    if (strstr(name, "earshine.exe") && GetClientRect(h, &r) && r.right * r.bottom > most) { found = h; most = r.right * r.bottom; }
     return TRUE;
 }
 int main(int argc, char **argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     uint64_t end = now_ns() + (uint64_t)(atof(argv[1]) * 1e9);
     while (!found && now_ns() < end) { EnumWindows(look, 0); Sleep(20); }
+    Sleep(3000);  // until it is as large as it is going to be
+    EnumWindows(look, 0);
     if (!found) return 1;
     RECT r;
     GetClientRect(found, &r);

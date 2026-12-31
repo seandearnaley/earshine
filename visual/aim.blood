@@ -1,0 +1,117 @@
+/// For which moment the next picture has to be. A picture is seen some time after it was asked for, and by then the music is
+/// further on. How long that takes is learned from the pictures so far.
+namespace visual
+
+/// The delay is the middle one of so many: one late picture does not move it, and another screen does within a third of a second.
+priv const KEPT: u64 = 31
+/// So much of the way to it is gone with each picture, so that the picture does not jump.
+priv const STEP: f64 = 0.15
+/// Before anything is known: two and a half pictures of a usual screen.
+priv const FIRST_NS: f64 = 41000000.0
+/// Longer is no delay any more but a pause.
+priv const MOST_NS: u64 = 500000000
+
+pub struct Aim {
+    priv last: Vec<u64> = []
+    priv at: u64 = 0
+    priv delay: f64 = FIRST_NS
+}
+
+pub fn Aim.new() -> Aim { Aim {} }
+
+/// A picture that was asked for at `asked_ns` was seen at `seen_ns`.
+pub fn Aim.shown(mut a: Aim, asked_ns: u64, seen_ns: u64) {
+    if seen_ns < asked_ns || seen_ns - asked_ns > MOST_NS { return }
+    a.learn(seen_ns - asked_ns)
+}
+
+/// Where the system does not say when: the window got it at `done_ns`, and its screen needs `frame_ns` for a picture. It waits
+/// half of that for the next one to begin, and is there after one more. In a window the desktop puts it together with the
+/// others first. These numbers were measured (docs/measurements.md).
+pub fn Aim.handed(mut a: Aim, asked_ns: u64, done_ns: u64, frame_ns: u64, full: bool) {
+    a.shown(asked_ns, done_ns + frame_ns * (if full { 3 } else { 5 }) / 2)
+}
+
+/// When a picture will be seen that is asked for `now`.
+pub fn Aim.moment(a: Aim, now: u64) -> u64 { now + a.delay.to_u64() }
+
+fn Aim.learn(mut a: Aim, took: u64) {
+    if a.last.len() < KEPT { a.last.push(took) } else {
+        let i = a.at
+        a.last[i] = took
+        a.at = (i + 1) % KEPT
+    }
+    let sorted = a.last.clone()
+    sorted.sort()
+    a.delay += STEP * (sorted[sorted.len() / 2].to_f64() - a.delay)
+}
+
+/// `n` pictures at `hz` that are seen `delay` ms after they were asked for. Returns the time after the last.
+fn see(mut a: Aim, from: u64, n: u64, hz: u64, delay: f64) -> u64 {
+    let t = from
+    for _ in 0..n {
+        a.shown(t, t + (delay * 1.0e6).to_u64())
+        t += 1000000000 / hz
+    }
+    t
+}
+
+/// How far ahead it looks, in ms.
+fn ahead(a: Aim) -> f64 { (a.moment(1000000000) - 1000000000).to_f64() / 1.0e6 }
+
+test "it learns the delay" {
+    for real in [41.0f64, 8.0, 70.0] {
+        let a = Aim.new()
+        let _ = see(mut a, 0, 60, 60, real)
+        assert std.f64.abs(ahead(a) - real) < 2.0
+    }
+}
+
+test "the delay where the system does not say when a picture is seen" {
+    // It takes 9 ms to be made. In full screen it is seen one and a half of the screen's pictures later, in a window one more.
+    for (full, real) in [(true, 34.0f64), (false, 50.7)] {
+        let a = Aim.new()
+        for i in 0..60u64 { a.handed(i * 16666667, i * 16666667 + 9000000, 16666667, full) }
+        assert std.f64.abs(ahead(a) - real) < 2.0
+    }
+}
+
+test "one late picture changes little" {
+    let a = Aim.new()
+    let t = see(mut a, 0, 60, 60, 41.0)
+    t = see(mut a, t, 1, 60, 200.0)
+    assert std.f64.abs(ahead(a) - 41.0) < 5.0
+    let _ = see(mut a, t, 30, 60, 41.0)
+    assert std.f64.abs(ahead(a) - 41.0) < 2.0
+}
+
+test "another screen" {
+    let a = Aim.new()
+    let t = see(mut a, 0, 120, 60, 41.0)
+    t = see(mut a, t, 144, 144, 17.0)
+    assert std.f64.abs(ahead(a) - 17.0) < 2.0
+    let _ = see(mut a, t, 60, 60, 41.0)
+    assert std.f64.abs(ahead(a) - 41.0) < 2.0
+}
+
+test "never into the past" {
+    let a = Aim.new()
+    // Seen before it was asked for, or never: such a report is wrong.
+    for i in 1..100u64 { a.shown(i * 16666667, i * 16666667 - 5000000) }
+    for i in 1..100u64 { a.shown(i * 16666667, 0) }
+    assert a.moment(1000) >= 1000 && ahead(a) < 100.0
+    // Nor far into the future after a computer has slept.
+    for i in 1..100u64 { a.shown(i * 16666667, i * 16666667 + 3600000000000) }
+    assert ahead(a) < 100.0
+}
+
+test "it does not jump" {
+    let a = Aim.new()
+    let t = see(mut a, 0, 60, 60, 41.0)
+    let before = ahead(a)
+    for _ in 0..60 {
+        t = see(mut a, t, 1, 60, 58.0)
+        assert std.f64.abs(ahead(a) - before) < 4.0
+        before = ahead(a)
+    }
+}
