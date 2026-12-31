@@ -1,6 +1,7 @@
 // macOS: drops land on Blood's own view, and dialogs are sheets.
 #include "desk.h"
 #include <pthread.h>
+#include <unistd.h>
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -200,7 +201,8 @@ void es_desk_fake_drop(const uint8_t *paths, size_t len) {
         NSMutableArray *urls = [NSMutableArray array];
         for (const char *p = (const char *)paths, *end = p + len; p < end; p += strlen(p) + 1)
             [urls addObject:[NSURL fileURLWithPath:@(p) isDirectory:NO]];
-        NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+        // The system's own unique names are only the time: tests that run at the same moment would share one.
+        NSPasteboard *board = [NSPasteboard pasteboardWithName:[NSString stringWithFormat:@"earshine-test-%d", getpid()]];
         [board clearContents];
         [board writeObjects:urls];
         take(board, NSZeroPoint);
