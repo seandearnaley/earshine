@@ -109,6 +109,8 @@ Detailed in [stage-3-visualizer.md](plans/stage-3-visualizer.md), planned and bu
 
 ### Stage 4: Visuals from anyone
 
+Detailed in [stage-4-visuals-from-anyone.md](plans/stage-4-visuals-from-anyone.md). Lua was timed for it and is fast enough.
+
 A visual is a folder: a shader, an optional script, and a name. Drop it in and it appears.
 
 1. Its settings become sliders and switches automatically, from notes in the shader (the format of Blood's `shader` package).
