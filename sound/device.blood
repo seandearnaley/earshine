@@ -13,6 +13,7 @@ pub shareable extern service Out {
     fn space() -> u64 = "es_out_space"
     fn push(stereo: [f32]) -> u64 = "es_out_push"
     fn pushed() -> u64 = "es_out_pushed"
+    fn unpush(from: u64) -> u32 = "es_out_unpush"
     fn drop() = "es_out_drop"
     fn finish() = "es_out_finish"
     fn heard(at_ns: u64) -> i64 = "es_out_heard"
@@ -37,7 +38,7 @@ pub shareable extern service Use {
 
 /// Files, decoded to stereo at their own rate.
 pub shareable extern service Source {
-    /// 0 when the file cannot be played; `source_error` then says why.
+    /// 0 when the file cannot be played; `source_error` then says why. `frames` is 0 when its length is not known.
     fn open(path: [u8], mut rate: u32, mut frames: u64) -> u64 = "es_src_open"
     fn error(mut text: [u8]) -> u64 = "es_src_error"
     /// Frames read; 0 at the end.

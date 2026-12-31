@@ -86,7 +86,7 @@ void render(float *dst, uint32_t n, uint64_t heard_ns) {
         }
     }
     if (r >= drop) {
-        uint64_t from = r, have = w - r;
+        uint64_t from = r, have = w > r ? w - r : 0;  // less than none: some was taken back at the last moment
         uint32_t start = i, want = n - i;
         // Not before there is enough to go on, or it would run dry again at once.
         if (!flowing && have && (have >= want + hz * 3 / 100 || last)) flowing = 1, starved = 0;
@@ -336,7 +336,8 @@ uint64_t es_out_first(void) { return atomic_load(&first_ns); }
 void es_out_finish(void) { atomic_store_explicit(&finished, 1, memory_order_release); }
 
 uint64_t es_out_space(void) {
-    return FRAMES - (atomic_load_explicit(&wr, memory_order_relaxed) - atomic_load_explicit(&rd, memory_order_acquire));
+    uint64_t w = atomic_load_explicit(&wr, memory_order_relaxed), r = atomic_load_explicit(&rd, memory_order_acquire);
+    return FRAMES - (w > r ? w - r : 0);
 }
 
 uint64_t es_out_push(const float *stereo, size_t floats) {
@@ -346,6 +347,17 @@ uint64_t es_out_push(const float *stereo, size_t floats) {
     atomic_store_explicit(&wr, w + n, memory_order_release);
     if (n) atomic_store_explicit(&finished, 0, memory_order_release);
     return n;
+}
+
+// Far enough ahead of what is being played, so that `render` cannot be reading it. Should this thread be held up right
+// in here for all that time, some of it is still heard, and the first of what is pushed next is not.
+uint32_t es_out_unpush(uint64_t from) {
+    if (from >= atomic_load_explicit(&wr, memory_order_relaxed)) return 1;
+    uint64_t due = atomic_load_explicit(&rd, memory_order_acquire), drop = atomic_load_explicit(&drop_to, memory_order_relaxed);
+    if (from < (due > drop ? due : drop) + atomic_load(&rate) / 10) return 0;
+    atomic_store_explicit(&finished, 0, memory_order_release);
+    atomic_store_explicit(&wr, from, memory_order_release);
+    return 1;
 }
 
 void es_out_drop(void) {

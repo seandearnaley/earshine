@@ -79,6 +79,8 @@ late = flac[: starts[0]] + flac[starts[20] :]
 open(os.path.join(OUT, "stub.flac"), "wb").write(flac[: starts[0] + 300])  # a download that broke off in the first block
 open(os.path.join(OUT, "hole.flac"), "wb").write(flac[: starts[15]] + flac[starts[35] :])
 open(os.path.join(OUT, "late.flac"), "wb").write(late)
+# What a program writes that sends its FLAC on before it knows how long it will be.
+open(os.path.join(OUT, "unsaid.flac"), "wb").write(flac[:21] + bytes([flac[21] & 0xF0, 0, 0, 0, 0]) + flac[26:])
 
 
 def crc(data, poly, bits):

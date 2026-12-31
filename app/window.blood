@@ -63,7 +63,7 @@ priv fn App.seek(mut a: App, to: f64) {
     a.going = true
     a.going_left = HOLD_TICKS
     a.player.ended = false
-    if a.out.len() > 0 && a.out[a.out.len() - 1] is .Seek { .. } { let _ = a.out.pop() ?? .ThenStop }
+    if a.out.len() > 0 && a.out[a.out.len() - 1] is .Seek { .. } { let _ = a.out.pop() ?? .Quit }
     a.out.push(.Seek { seconds: a.at })
 }
 

@@ -182,7 +182,7 @@ Today the feeder asks once what follows and keeps the answer. It reads up to 1.4
 **Produces:** `Cmd.Then { after: u64, id: u64, path: str }` and `Cmd.ThenStop { after: u64 }`. They may come at any time and as often as wanted. The latest one counts,
 even when the old next track is already in the buffer. One whose `after` is neither being heard nor the last one given is ignored.
 
-- [ ] **Step 1: Write the failing tests**, on the null output
+- [x] **Step 1: Write the failing tests**, on the null output
 
 | Test | Asserts |
 |---|---|
@@ -192,10 +192,10 @@ even when the old next track is already in the buffer. One whose `after` is neit
 | `"a late answer changes nothing"` | `Then { after: a }` once `b` is heard: `b` plays on |
 | `"a FLAC of unknown length can be sought"` | a FLAC whose header says 0 frames: `seek` to 1.5 s is exact, and its length is known once it has been read to the end |
 
-- [ ] **Step 2:** Run `blood test sound -k "answer"`. Expected: refused, `Then` has no field `after`.
-- [ ] **Step 3:** Implement. When the old next track is already in the buffer, use `move_to` for the track being heard at the second being heard, then carry on with the new one.
-- [ ] **Step 4:** Run `tools/check.sh` on all three systems, `blood test sound` five times on each. Expected: all pass.
-- [ ] **Step 5:** Commit `feat(sound): let what follows be replaced`
+- [x] **Step 2:** Run `blood test sound -k "answer"`. Expected: refused, `Then` has no field `after`.
+- [x] **Step 3:** Implement. When the old next track is already in the buffer, use `move_to` for the track being heard at the second being heard, then carry on with the new one.
+- [x] **Step 4:** Run `tools/check.sh` on all three systems, `blood test sound` five times on each. Expected: all pass.
+- [x] **Step 5:** Commit `feat(sound): let what follows be replaced`
 
 ### Task 5: What Blood's window lacks
 

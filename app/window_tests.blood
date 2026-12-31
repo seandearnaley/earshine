@@ -28,7 +28,7 @@ test "a track that ends moves on" {
     on(mut a, .News { news: .Started { id: id(a, 1), seconds: 4.0 } })
     assert a.name() == "two" && a.player.seconds == 4.0 && a.at == 0.0
     on(mut a, .News { news: .Wants { after: id(a, 1) } })
-    assert a.out == [.Then { id: id(a, 2), path: "three.wav" }]
+    assert a.out == [.Then { after: id(a, 1), id: id(a, 2), path: "three.wav" }]
 }
 
 test "a failed track says so and moves on" {
@@ -36,7 +36,7 @@ test "a failed track says so and moves on" {
     on(mut a, .News { news: .Failed { id: id(a, 0), why: "The file is empty." } })
     assert a.message == "one could not be played. The file is empty."
     on(mut a, .News { news: .Wants { after: id(a, 0) } })
-    assert a.out == [.Then { id: id(a, 1), path: "two.flac" }]
+    assert a.out == [.Then { after: id(a, 0), id: id(a, 1), path: "two.flac" }]
     on(mut a, .News { news: .Started { id: id(a, 1), seconds: 4.0 } })
     assert a.name() == "two"
     assert a.message != ""

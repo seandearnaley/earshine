@@ -2,13 +2,15 @@
 namespace sound
 
 @derive(Eq, Show)
+/// Every start of a track needs an `id` of its own, also when a track repeats.
 pub enum Cmd {
     /// Play this now, from `at` seconds.
     Open { id: u64, path: str, at: f64 }
-    /// What follows the last track given, with no gap.
-    Then { id: u64, path: str }
+    /// What follows track `after`, with no gap. The last answer counts, until the next track is heard: what was to follow
+    /// before, and all after that, is forgotten. Ignored when `after` is over or was never given.
+    Then { after: u64, id: u64, path: str }
     /// Nothing follows it. Until the feeder has this or a `Then`, it never says `Ended`.
-    ThenStop
+    ThenStop { after: u64 }
     /// Moves within the track that is being heard.
     Seek { seconds: f64 }
     Quit
@@ -46,9 +48,8 @@ priv struct Feeder {
     made: u64 = 0     // the position of the next frame to go into `ready`
     base: u64 = 0     // everything before this position was dropped or is old
     tracks: Vec<Track> = []
-    again: Vec<Next> = []  // read ahead once, then put back by a seek
-    then: Option<Next> = .None
-    stop: bool = false
+    coming: Vec<Next> = []  // what follows the last of `tracks`, still to be opened
+    stop: bool = false           // nothing follows `newest`
     newest: Option<u64> = .None  // the last track given
     asked: bool = false          // what follows it has been asked for
     busy: bool = false     // an end is still to be announced
@@ -81,21 +82,12 @@ pub fn feed(
                     open = .Some((Next { id, path }, at))
                     seek = .None
                     f.newest = .Some(id)
-                    f.again = []
-                    f.then = .None
+                    f.coming = []
                     f.stop = false
                     f.asked = false
                 }
-                .Then { id, path } => {
-                    f.newest = .Some(id)
-                    f.then = .Some(Next { id, path })
-                    f.stop = false
-                    f.asked = false
-                }
-                .ThenStop => {
-                    f.then = .None
-                    f.stop = true
-                }
+                .Then { after, id, path } => f.follow(line, after, .Some(Next { id, path }), open is .Some(_))
+                .ThenStop { after } => f.follow(line, after, .None, open is .Some(_))
                 .Seek { seconds } => { seek = .Some(seconds) }
                 .Quit => return
             }
@@ -117,11 +109,66 @@ pub fn feed(
 
 /// Asks at once, not when the track is heard: a track too short to start alone is heard only with what follows it.
 priv fn Feeder.ask(mut f: Feeder) {
-    if f.asked || f.stop || f.then != .None { return }
+    if f.asked || f.stop || f.coming.len() > 0 { return }
     if f.newest is .Some(after) {
         f.asked = true
         f.say.push(.Wants { after })
     }
+}
+
+/// Lets `next`, or nothing, follow track `after`. While `opening`, what is in the buffer is about to go anyway.
+priv fn Feeder.follow(mut f: Feeder, line: std.sync.Mutex<Timeline>, after: u64, next: Option<Next>, opening: bool)
+    needs { Out, Source }
+{
+    let keep = f.coming.len()
+    let known = f.newest == .Some(after)
+    let last: Option<u64> = .None  // where `after` is in `tracks`
+    if !known {
+        for i in 0..f.coming.len() {
+            if f.coming[i].id == after {
+                keep = i + 1
+                known = true
+            }
+        }
+    }
+    if !known && !opening {
+        let now = match f.place(Out.heard(Out.now())) { .Some((k, _)) => k, .None => 0 }
+        for k in now..f.tracks.len() { if f.tracks[k].id == after { last = .Some(k) } }
+        known = last != .None
+        keep = 0
+    }
+    if !known { return }
+    let was: Option<u64> = if keep < f.coming.len() { .Some(f.coming[keep].id) } else { .None }
+    if last is .Some(k) { if k + 1 < f.tracks.len() { was = .Some(f.tracks[k + 1].id) } }
+    if next is .Some(n) { if was == .Some(n.id) { return } }  // as it is already
+    f.coming = f.coming[0..keep].to_vec()
+    if last is .Some(k) { if k + 1 < f.tracks.len() { f.take_back(line, k + 1) } }
+    f.newest = .Some(after)
+    f.stop = next == .None
+    f.asked = f.stop
+    if next is .Some(n) {
+        f.newest = .Some(n.id)
+        f.coming.push(n.clone())
+    }
+}
+
+/// Forgets track `k` and those after it, which were read ahead. What is heard before them stays as it is.
+priv fn Feeder.take_back(mut f: Feeder, line: std.sync.Mutex<Timeline>, k: u64) needs { Out, Source } {
+    let at = f.tracks[k].at
+    let pushed = Out.pushed()
+    f.close()  // the file being read is always that of the last track
+    if at < pushed && Out.unpush(at) == 0 {
+        f.cut(line)  // due in less than 0.1 s: a fade now, and on with what follows
+        return
+    }
+    f.ready = if at < pushed { [] } else { f.ready[0..f.sent + (at - pushed) * 2].to_vec() }
+    if at < pushed { f.sent = 0 }
+    f.tracks = f.tracks[0..k].to_vec()
+    line.with { l => l.forget_after(if at > 0 { at - 1 } else { 0 }) }
+    f.made = at
+    f.end = .None
+    f.finished = false
+    f.restart()
 }
 
 priv fn Feeder.close(mut f: Feeder) needs { Source } {
@@ -220,10 +267,10 @@ priv fn Feeder.place(f: Feeder, heard: i64) -> Option<(u64, f64)> {
 
 /// Goes to a second of track `k`. The ones after it, already read ahead, will be read again.
 priv fn Feeder.move_to(mut f: Feeder, line: std.sync.Mutex<Timeline>, k: u64, seconds: f64) needs { Out, Source } {
-    let again: Vec<Next> = []
-    for i in k + 1..f.tracks.len() { again.push(Next { id: f.tracks[i].id, path: f.tracks[i].path.clone() }) }
-    for n in f.again { again.push(n.clone()) }
-    f.again = move again
+    let coming: Vec<Next> = []
+    for i in k + 1..f.tracks.len() { coming.push(Next { id: f.tracks[i].id, path: f.tracks[i].path.clone() }) }
+    for n in f.coming { coming.push(n.clone()) }
+    f.coming = move coming
     let last = k + 1 == f.tracks.len()
     let next = Next { id: f.tracks[k].id, path: f.tracks[k].path.clone() }
     let length = f.tracks[k].seconds
@@ -270,14 +317,9 @@ priv fn Feeder.more(mut f: Feeder, line: std.sync.Mutex<Timeline>) -> bool needs
         if n > 0 { f.resample(buf, n) } else { f.close() }
         return true
     }
-    if f.again.len() > 0 {
-        let next = f.again[0].clone()
-        f.again = f.again[1..f.again.len()].to_vec()
-        f.start(line, next, 0.0, false)
-        return true
-    }
-    if f.then.clone() is .Some(next) {
-        f.then = .None
+    if f.coming.len() > 0 {
+        let next = f.coming[0].clone()
+        f.coming = f.coming[1..f.coming.len()].to_vec()
         f.start(line, next, 0.0, false)
         return true
     }

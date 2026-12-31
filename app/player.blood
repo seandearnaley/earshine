@@ -58,7 +58,7 @@ pub fn Player.id(p: Player, i: u64) -> u64 { p.round * ROUND + i }
 pub fn Player.id_now(p: Player) -> u64 { p.id(p.queue.current() ?? 0) }
 
 priv fn Player.after(p: Player, i: u64) -> sound.Cmd {
-    if i + 1 < p.files.len() { .Then { id: p.id(i + 1), path: p.files[i + 1].clone() } } else { .ThenStop }
+    if i + 1 < p.files.len() { .Then { after: p.id(i), id: p.id(i + 1), path: p.files[i + 1].clone() } } else { .ThenStop { after: p.id(i) } }
 }
 
 /// A track's name until its tags are read: the file name without its ending.
@@ -98,7 +98,7 @@ test "the queue follows the track that is heard" {
     assert path_of(two) == "c.mp3"
     let _ = p.hear(.Started { id: id_of_next(one), seconds: 4.0 })
     assert p.queue.current() == .Some(1) && p.seconds == 4.0
-    assert p.hear(.Wants { after: id_of_next(two) }) == .Some(.ThenStop)
+    assert p.hear(.Wants { after: id_of_next(two) }) == .Some(.ThenStop { after: id_of_next(two) })
     let _ = p.hear(.Started { id: id_of_next(two), seconds: 5.0 })
     assert !p.ended
     assert p.hear(.Ended) == .None
@@ -113,7 +113,7 @@ test "the queue skips a failed track" {
     let next = p.hear(.Wants { after: id_of(first) })
     assert path_of(next) == "b.mp3"
     let _ = p.hear(.Failed { id: id_of_next(next), why: "This is a folder, not a file." })
-    assert p.hear(.Wants { after: id_of_next(next) }) == .Some(.ThenStop)
+    assert p.hear(.Wants { after: id_of_next(next) }) == .Some(.ThenStop { after: id_of_next(next) })
     let _ = p.hear(.Ended)
     assert p.ended
 }
@@ -130,9 +130,9 @@ test "old news does not disturb a new choice" {
     assert p.hear(.Wants { after: id_of(first) }) == .None
     assert p.hear(.Ended) == .None
     assert !p.ended && p.message == "" && p.queue.current() == .Some(2)
-    assert p.hear(.Wants { after: id_of(third) }) == .Some(.ThenStop)
+    assert p.hear(.Wants { after: id_of(third) }) == .Some(.ThenStop { after: id_of(third) })
 }
 
 fn id_of(c: sound.Cmd) -> u64 { match c { .Open { id, .. } => id, .Then { id, .. } => id, _ => 0 } }
-fn id_of_next(c: Option<sound.Cmd>) -> u64 { id_of(c ?? .ThenStop) }
-fn path_of(c: Option<sound.Cmd>) -> str { match c ?? .ThenStop { .Then { path, .. } => path.clone(), _ => "" } }
+fn id_of_next(c: Option<sound.Cmd>) -> u64 { id_of(c ?? .Quit) }
+fn path_of(c: Option<sound.Cmd>) -> str { match c ?? .Quit { .Then { path, .. } => path.clone(), _ => "" } }

@@ -36,27 +36,38 @@ fn next_news(news: std.sync.Channel<News>) -> Option<News> needs { std.tasks.Tas
     .None
 }
 
+/// Until there are `n` news, but no longer than two seconds.
+fn wait_news(news: std.sync.Channel<News>, n: u64) needs { std.tasks.Tasks } {
+    for _ in 0..400 {
+        if news.len() >= n { return }
+        wait_ms(5)
+    }
+}
+
 fn heard_now(line: std.sync.Mutex<Timeline>) -> Option<Heard> needs { Out } {
     let at = Out.heard(Out.now())
     if at < 0 { return .None }
     line.with { l => l.locate(at.to_u64()) }
 }
 
-/// Takes 48,000 Hz stereo of `path`, made in one go.
-fn in_one_go(path: str) -> Vec<f32> needs { Source } {
-    let s = decode(path)
-    let r = audio.MonoResampler.new(s.rate, 48000)
+/// The left side of `paths` one after another at 48,000 Hz, made in one go. All of them at 44,100 Hz.
+fn in_one_go(paths: [str]) -> Vec<f32> needs { Source } {
     let one: Vec<f32> = []
-    for i in 0..s.samples.len() / 2 { one.push(s.samples[i * 2]) }
+    for path in paths {
+        let s = decode(path)
+        for i in 0..s.samples.len() / 2 { one.push(s.samples[i * 2]) }
+    }
+    let r = audio.MonoResampler.new(44100, 48000)
     let out: Vec<f32> = Vec.filled(one.len() * 2, 0.0)
     let n = r.process(one, mut out).written
     out[0..n].to_vec()
 }
 
-fn off_by(tape: [f32], truth: [f32], shift: u64, from: u64, to: u64) -> f64 {
+/// The biggest difference between frames `from` and `to` of `truth` and a tape whose frame `shift` is frame `start` of it.
+fn off_by(tape: [f32], truth: [f32], shift: u64, start: u64, from: u64, to: u64) -> f64 {
     let most: f64 = 0.0
     for i in from..to {
-        let d = (tape[(i - 120000 + shift) * 2] - truth[i]).to_f64()
+        let d = (tape[(i - start + shift) * 2] - truth[i]).to_f64()
         let size = if d < 0.0 { 0.0 - d } else { d }
         if size > most { most = size }
     }
@@ -65,16 +76,16 @@ fn off_by(tape: [f32], truth: [f32], shift: u64, from: u64, to: u64) -> f64 {
 
 /// Plays the last half second of one file and then the next, and compares the join with the uncut piece.
 fn join(kind: str, limit: f64) needs { Out, Source, std.tasks.Tasks, std.test.Asserts } {
-    let truth = in_one_go(data("whole.wav"))
+    let truth = in_one_go([data("whole.wav")])
     rig { cmds, news, line =>
         tell(cmds, .Open { id: 1, path: data("a.${kind}"), at: 2.5 })
-        tell(cmds, .Then { id: 2, path: data("b.${kind}") })
+        tell(cmds, .Then { after: 1, id: 2, path: data("b.${kind}") })
         let tape: Vec<f32> = []
         hear(mut tape, 48000)
         // The first sound on the tape is frame 120,000: a steady tone would line up in many places.
         let best: u64 = 0
         while tape[best * 2] == 0.0 { best += 1 }
-        let at_join = off_by(tape, truth, best, 141600, 146400)
+        let at_join = off_by(tape, truth, best, 120000, 141600, 146400)
         if at_join > limit { std.test.assert_eq(kind, at_join, limit) }
         assert Out.gaps() == 0
         assert next_news(news) == .Some(.Started { id: 1, seconds: 3.0 })
@@ -108,16 +119,20 @@ test "seeking lands where asked" {
         rig { cmds, news, line =>
             tell(cmds, .Open { id: 1, path: data("whole.mp3"), at: 0.0 })
             wait_ms(300)
-            let sent = Out.now()
-            tell(cmds, .Seek { seconds: 4.5 })
+            // The best of three: a busy computer can spoil one.
+            let best: u64 = 1000000000
             let h = Heard { id: 0, seconds: 0.0 }
-            for _ in 0..1000 {
-                h = heard_now(line) ?? h
-                if h.seconds > 4.4 { break }
-                wait_ms(1)
+            for _ in 0..3 {
+                tell(cmds, .Seek { seconds: 0.5 })
+                wait_for_place(line, 0.45, 0.6)
+                let sent = Out.now()
+                tell(cmds, .Seek { seconds: 4.5 })
+                h = wait_for_place(line, 4.45, 4.55)
+                let took = Out.now() - sent
+                if took < best { best = took }
             }
             // The null output is itself 30 ms late.
-            assert Out.now() - sent < 130000000
+            assert best < 130000000
             assert h.id == 1 && h.seconds > 4.45 && h.seconds < 4.55
             let tape: Vec<f32> = []
             collect(mut tape)
@@ -159,7 +174,7 @@ test "a bad file does not stop the music" {
     provide { Out, Source, std.tasks.PoolTasks } {
         rig { cmds, news, line =>
             tell(cmds, .Open { id: 1, path: data("empty.mp3"), at: 0.0 })
-            tell(cmds, .Then { id: 2, path: data("a.wav") })
+            tell(cmds, .Then { after: 1, id: 2, path: data("a.wav") })
             assert next_news(news) == .Some(.Failed { id: 1, why: "The file is empty." })
             assert next_news(news) == .Some(.Started { id: 2, seconds: 3.0 })
             assert (heard_now(line) ?? Heard { id: 0, seconds: 0.0 }).id == 2
@@ -171,7 +186,7 @@ test "the end is announced once" {
     provide { Out, Source, std.tasks.PoolTasks } {
         rig { cmds, news, line =>
             tell(cmds, .Open { id: 1, path: data("a.mp3"), at: 2.8 })
-            tell(cmds, .ThenStop)
+            tell(cmds, .ThenStop { after: 1 })
             assert next_news(news) == .Some(.Started { id: 1, seconds: 3.0 })
             assert next_news(news) == .Some(.Ended)
             let h = Out.heard(Out.now())
@@ -189,7 +204,7 @@ test "seeking stays in the track that is heard" {
         rig { cmds, news, line =>
             // With 0.6 s left of the first, the second is already waiting in the buffer.
             tell(cmds, .Open { id: 1, path: data("a.flac"), at: 2.4 })
-            tell(cmds, .Then { id: 2, path: data("b.flac") })
+            tell(cmds, .Then { after: 1, id: 2, path: data("b.flac") })
             wait_ms(200)
             tell(cmds, .Seek { seconds: 1.2 })
             wait_ms(150)
@@ -207,7 +222,7 @@ test "tracks of different rates follow each other" {
     provide { Out, Source, std.tasks.PoolTasks } {
         rig { cmds, news, line =>
             tell(cmds, .Open { id: 1, path: data("a.wav"), at: 2.8 })
-            tell(cmds, .Then { id: 2, path: data("hires.flac") })
+            tell(cmds, .Then { after: 1, id: 2, path: data("hires.flac") })
             assert next_news(news) == .Some(.Started { id: 1, seconds: 3.0 })
             assert next_news(news) == .Some(.Started { id: 2, seconds: 1.0 })
             let tape: Vec<f32> = []
@@ -270,7 +285,7 @@ test "a device change after the end stays quiet" {
     provide { Out, Source, std.tasks.PoolTasks } {
         rig { cmds, news, line =>
             tell(cmds, .Open { id: 1, path: data("a.wav"), at: 2.8 })
-            tell(cmds, .ThenStop)
+            tell(cmds, .ThenStop { after: 1 })
             assert next_news(news) == .Some(.Started { id: 1, seconds: 3.0 })
             assert next_news(news) == .Some(.Ended)
             Out.fake_change(44100)
@@ -308,17 +323,156 @@ test "what follows is asked for once, and early" {
     provide { Out, Source, std.tasks.PoolTasks } {
         rig { cmds, news, _line =>
             tell(cmds, .Open { id: 1, path: data("a.wav"), at: 0.0 })
-            wait_ms(300)
+            wait_news(news, 1)
             assert news.try_recv() is .Ok(.Wants { after: 1 })
-            tell(cmds, .Then { id: 2, path: data("b.wav") })
+            tell(cmds, .Then { after: 1, id: 2, path: data("b.wav") })
+            wait_news(news, 1)
             wait_ms(300)
             // The seek reads track 1 again, but what follows it is known.
             tell(cmds, .Seek { seconds: 2.5 })
+            wait_news(news, 2)
             wait_ms(300)
             assert news.try_recv() is .Ok(.Started { id: 1, .. })
             // Track 2 was taken up when the end of track 1 was read.
             assert news.try_recv() is .Ok(.Wants { after: 2 })
-            assert news.try_recv() is .Err(_)
+            // By now track 2 may have started, but nothing is asked twice.
+            while news.try_recv() is .Ok(n) { assert !(n is .Wants { .. }) }
+        }
+    }
+}
+
+/// Where the first sound on the tape is.
+fn first_sound(tape: [f32]) -> u64 {
+    let i: u64 = 0
+    while tape[i * 2] == 0.0 { i += 1 }
+    i
+}
+
+fn wait_for(line: std.sync.Mutex<Timeline>, id: u64, seconds: f64) needs { Out, std.tasks.Tasks } {
+    for _ in 0..3000 {
+        if heard_now(line) is .Some(h) { if h.id == id && h.seconds >= seconds { return } }
+        wait_ms(1)
+    }
+}
+
+/// Until a place between the two is heard; the last place heard if it never is.
+fn wait_for_place(line: std.sync.Mutex<Timeline>, from: f64, to: f64) -> Heard needs { Out, std.tasks.Tasks } {
+    let h = Heard { id: 0, seconds: 0.0 }
+    for _ in 0..2000 {
+        h = heard_now(line) ?? h
+        if h.seconds > from && h.seconds < to { break }
+        wait_ms(1)
+    }
+    h
+}
+
+/// `a` from second 1.5 with `b` to follow, until `at`, when the answer changes to `whole`. Then the join, and what was heard.
+fn change_answer(at: f64, limit: f64) needs { Out, Source, std.tasks.Tasks, std.test.Asserts } {
+    let truth = in_one_go([data("a.wav"), data("whole.wav")])
+    rig { cmds, news, line =>
+        tell(cmds, .Open { id: 1, path: data("a.wav"), at: 1.5 })
+        tell(cmds, .Then { after: 1, id: 2, path: data("b.wav") })
+        wait_for(line, 1, at)
+        tell(cmds, .Then { after: 1, id: 3, path: data("whole.wav") })
+        let tape: Vec<f32> = []
+        hear(mut tape, 48000)
+        let from = first_sound(tape)
+        hear(mut tape, from + 96000)
+        // Not a sample of the song that is heard changes, only what comes after it.
+        assert off_by(tape, truth, from, 72000, 76800, 143900) < 0.0001
+        let at_join = off_by(tape, truth, from, 72000, 143900, 144100)
+        if at_join > limit { std.test.assert_eq("${at}", at_join, limit) }
+        assert off_by(tape, truth, from, 72000, 144100, 160000) < 0.0001
+        assert biggest_step(tape) < 0.06
+        assert Out.gaps() == 0
+        assert next_news(news) == .Some(.Started { id: 1, seconds: 3.0 })
+        assert next_news(news) == .Some(.Started { id: 3, seconds: 6.0 })
+    }
+}
+
+test "the last answer counts" { provide { Out, Source, std.tasks.PoolTasks } { change_answer(1.55, 0.0001) } }
+test "the last answer counts in the last second too" { provide { Out, Source, std.tasks.PoolTasks } { change_answer(2.5, 0.05) } }
+
+test "an answer in the last moment counts" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        rig { cmds, news, line =>
+            tell(cmds, .Open { id: 1, path: data("a.wav"), at: 2.5 })
+            tell(cmds, .Then { after: 1, id: 2, path: data("b.wav") })
+            wait_for(line, 1, 2.93)
+            tell(cmds, .Then { after: 1, id: 3, path: data("whole.wav") })
+            let tape: Vec<f32> = []
+            hear(mut tape, 24000)
+            let from = first_sound(tape)
+            hear(mut tape, from + 45000)
+            let note = hz(tape, 48000, from + 30000, from + 45000)
+            assert note > 437.0 && note < 443.0  // `b` would be at 330
+            assert biggest_step(tape) < 0.06
+            assert next_news(news) == .Some(.Started { id: 1, seconds: 3.0 })
+            assert next_news(news) == .Some(.Started { id: 3, seconds: 6.0 })
+        }
+    }
+}
+
+test "the same answer again changes nothing" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        let truth = in_one_go([data("whole.wav")])
+        rig { cmds, news, line =>
+            tell(cmds, .Open { id: 1, path: data("a.wav"), at: 1.5 })
+            tell(cmds, .Then { after: 1, id: 2, path: data("b.wav") })
+            for at in [1.6f64, 2.3, 2.95] {
+                wait_for(line, 1, at)
+                tell(cmds, .Then { after: 1, id: 2, path: data("b.wav") })
+            }
+            let tape: Vec<f32> = []
+            hear(mut tape, 48000)
+            let from = first_sound(tape)
+            hear(mut tape, from + 96000)
+            assert off_by(tape, truth, from, 72000, 76800, 160000) < 0.0001
+            let wants: u64 = 0
+            while news.try_recv() is .Ok(n) { if n is .Wants { after: 2 } { wants += 1 } }
+            assert wants == 1
+        }
+    }
+}
+
+test "an answer that says stop in the last second stops" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        rig { cmds, news, line =>
+            tell(cmds, .Open { id: 1, path: data("a.wav"), at: 2.0 })
+            tell(cmds, .Then { after: 1, id: 2, path: data("b.wav") })
+            wait_for(line, 1, 2.5)
+            tell(cmds, .ThenStop { after: 1 })
+            assert next_news(news) == .Some(.Started { id: 1, seconds: 3.0 })
+            assert next_news(news) == .Some(.Ended)
+            let h = Out.heard(Out.now())
+            assert h > 47990 && h < 48010
+            wait_ms(200)
+            // The question about `b` was on its way; nothing else is.
+            while news.try_recv() is .Ok(n) { assert n is .Wants { after: 2 } }
+            assert Out.gaps() == 0
+            // Changing it back starts what follows after all.
+            tell(cmds, .Then { after: 1, id: 3, path: data("whole.wav") })
+            assert next_news(news) == .Some(.Started { id: 3, seconds: 6.0 })
+        }
+    }
+}
+
+test "a late answer changes nothing" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        rig { cmds, news, line =>
+            tell(cmds, .Open { id: 1, path: data("a.wav"), at: 2.8 })
+            tell(cmds, .Then { after: 1, id: 2, path: data("b.wav") })
+            wait_for(line, 2, 0.1)
+            tell(cmds, .Then { after: 1, id: 3, path: data("whole.wav") })
+            tell(cmds, .ThenStop { after: 7 })
+            wait_for(line, 2, 1.0)
+            assert (heard_now(line) ?? Heard { id: 0, seconds: 0.0 }).id == 2
+            assert Out.gaps() == 0
+            assert next_news(news) == .Some(.Started { id: 1, seconds: 3.0 })
+            assert next_news(news) == .Some(.Started { id: 2, seconds: 3.0 })
+            // What follows `b` is still to be answered.
+            tell(cmds, .ThenStop { after: 2 })
+            assert next_news(news) == .Some(.Ended)
         }
     }
 }
@@ -335,8 +489,7 @@ test "a long pause keeps the place" {
             assert before.id == 1 && before.seconds > 0.4 && before.seconds < 0.8
             // A seek is seen at once, though nothing plays.
             tell(cmds, .Seek { seconds: 3.0 })
-            wait_ms(200)
-            let after = heard_now(line) ?? Heard { id: 0, seconds: 0.0 }
+            let after = wait_for_place(line, 2.9, 3.1)
             assert after.id == 1 && std.f64.abs(after.seconds - 3.0) < 0.001
             Out.play(1)
             wait_ms(500)

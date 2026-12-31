@@ -269,6 +269,22 @@ void flac_seek(Flac *f, uint64_t frame) {
     f->at = lo;
 }
 
+// For a file that does not say how long it is: where its last whole frame ends. That is searched for from further and
+// further back: one frame can take 2 MB.
+static uint64_t length(Flac *f) {
+    uint64_t frames = 0;
+    for (uint64_t back = 65536; !frames && back <= 4194304; back *= 8) {
+        uint64_t at = f->end - f->first > back ? f->end - back : f->first;
+        Head h;
+        while (find_head(f, at, f->end, &at, &h)) {
+            if (read_frame(f, at, &h) == 1) frames = h.pos + h.size, at = tell(f);
+            else at++;
+        }
+    }
+    go(f, f->first);
+    return frames;
+}
+
 Flac *flac_open(FILE *file, FlacInfo *info) {
     uint8_t h[42];
     Flac *f = calloc(1, sizeof *f);
@@ -314,6 +330,7 @@ Flac *flac_open(FILE *file, FlacInfo *info) {
     go(f, f->first);
     f->pcm = malloc((size_t)f->info.block * f->info.channels * sizeof *f->pcm);
     if (!f->pcm) goto bad;
+    if (!f->info.frames) f->info.frames = length(f);
     *info = f->info;
     return f;
 bad:

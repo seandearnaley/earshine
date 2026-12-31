@@ -12,6 +12,7 @@ void es_out_volume(double v);   // 0..1, smoothed over 5 ms
 uint64_t es_out_space(void);    // frames that fit now
 uint64_t es_out_push(const float *stereo, size_t floats);  // frames taken
 uint64_t es_out_pushed(void);        // position the next pushed frame will get
+uint32_t es_out_unpush(uint64_t from);  // takes back frames from position `from` on. 0 when they are due too soon for that
 void es_out_drop(void);              // fade 5 ms, then forget everything not yet heard
 void es_out_finish(void);            // nothing follows, so running empty is the end and not a gap
 int64_t es_out_heard(uint64_t at_ns);  // position heard at that time; holds while paused; -1 before the first sound
@@ -32,7 +33,7 @@ uint64_t es_use_cpu(void);     // nanoseconds, all threads
 uint64_t es_use_age(void);     // nanoseconds since the system started the program
 
 // Files, decoded to stereo at their own rate. One thread at a time.
-uint64_t es_src_open(const uint8_t *path, size_t len, uint32_t *rate, uint64_t *frames);  // 0 on failure
+uint64_t es_src_open(const uint8_t *path, size_t len, uint32_t *rate, uint64_t *frames);  // 0 on failure; no `frames`: not known
 uint64_t es_src_error(uint8_t *text, size_t cap);  // why the last open failed, as a sentence
 uint64_t es_src_read(uint64_t src, float *stereo, size_t floats);  // frames; 0 at the end
 uint32_t es_src_seek(uint64_t src, uint64_t frame);  // exact; 1 on success

@@ -7,17 +7,17 @@ Package {
     ffi: Ffi {
         symbols: ["es_*"]
         macos: Link {
-            c_sources: ["native/engine.c", "native/source.c", "native/mac.m"]
+            c_sources: ["native/engine.c", "native/source.c", "native/flac.c", "native/mac.m"]
             c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra"]
             frameworks: ["CoreFoundation", "AudioToolbox", "CoreAudio"]
         }
         linux: Link {
-            c_sources: ["native/engine.c", "native/source.c", "native/linux.c"]
+            c_sources: ["native/engine.c", "native/source.c", "native/flac.c", "native/linux.c"]
             c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_GNU_SOURCE"]
             libs: ["avformat", "avcodec", "swresample", "avutil", "pipewire-0.3"]
         }
         windows: Link {
-            c_sources: ["native/engine.c", "native/source.c", "native/win.c", "native/flac.c"]
+            c_sources: ["native/engine.c", "native/source.c", "native/flac.c", "native/win.c"]
             c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_CRT_SECURE_NO_WARNINGS"]
             libs: ["ole32", "mfplat", "mfreadwrite", "mfuuid", "wmcodecdspuuid", "avrt"]
         }

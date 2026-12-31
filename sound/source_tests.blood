@@ -224,6 +224,24 @@ test "a file with a piece missing still seeks" {
     }
 }
 
+test "a FLAC that does not say its length can be sought" {
+    provide { Source } {
+        let straight = decode(data("whole.flac"))
+        let rate: u32 = 0
+        let frames: u64 = 0
+        let src = Source.open(std.bytes.of_str(data("unsaid.flac")), mut rate, mut frames)
+        assert src != 0 && frames == 264600
+        for at in [66150u64, 220500, 1000, 264000, 0] {
+            assert Source.seek(src, at) == 1
+            let want = if frames - at < 4410 { frames - at } else { 4410 }
+            assert biggest_difference(read_on(src, want), straight.samples[at * 2..(at + want) * 2]) == 0.0
+        }
+        assert Source.seek(src, 0) == 1
+        assert read_on(src, 100000000).len() == 264600 * 2
+        Source.close(src)
+    }
+}
+
 test "a file whose start is missing plays" {
     provide { Source } {
         let s = decode(data("late.flac"))

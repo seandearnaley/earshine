@@ -1,4 +1,5 @@
-// A small FLAC decoder. Windows only: after a seek, Media Foundation's reports made-up positions and skips blocks.
+// A small FLAC decoder. Windows plays with it: after a seek, Media Foundation's own reports made-up positions and skips
+// blocks. All systems use it to find how long a file is that does not say so.
 #pragma once
 #include <stdint.h>
 #include <stdio.h>

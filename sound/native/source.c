@@ -1,6 +1,7 @@
 // What all systems share about files: handles, reasons, folding to stereo, and the silence that MP3 and AAC
 // encoders add at both ends, which must go for tracks to join without a gap.
 #include "engine.h"
+#include "flac.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -194,6 +195,17 @@ static const char *look(const char *path, FILE **f) {
     return *f ? NULL : locked;
 }
 
+// How long a FLAC is that does not say it, or 0.
+static uint64_t flac_frames(const char *path, uint32_t rate) {
+    FILE *f = NULL;
+    FlacInfo info = {0};
+    if (look(path, &f)) return 0;
+    Flac *flac = flac_open(f, &info);
+    flac_close(flac);
+    fclose(f);
+    return flac && info.rate == rate ? info.frames : 0;
+}
+
 uint64_t es_src_open(const uint8_t *path, size_t len, uint32_t *rate, uint64_t *frames) {
     uint64_t id = 0;
     while (id < SLOTS && slots[id].dec) id++;
@@ -224,7 +236,7 @@ uint64_t es_src_open(const uint8_t *path, size_t len, uint32_t *rate, uint64_t *
             if (dec) dec_close(dec);
             dec = NULL;
             why = "This is not a sound file Earshine can read.";
-        }
+        } else if (!info.frames) info.frames = flac_frames(p, info.rate);
     }
     free(p);
     if (!dec) return 0;
