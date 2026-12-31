@@ -96,3 +96,57 @@ test "a path from the command line is made whole" {
         assert !std.text.contains(whole[0], if sep == "/" { "\\" } else { "/" })
     }
 }
+
+test "a second Earshine shows the list and leaves it alone" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = "${dir.path()}/not made yet/Earshine"
+        let (_, first) = Session.open(folder)
+        some_session().save(folder) ?? ()
+        let kept = text_of("${folder}/session.json")
+        let (s, second) = Session.open(folder)
+        let shown = s.tracks == some_session().tracks && s.at == 7.25
+        let (locked, note) = (s.locked, s.note.clone())
+        s.tracks.clear()
+        s.save(folder) ?? ()
+        let after = text_of("${folder}/session.json")
+        // What it cannot read is not put aside either: the first one still works with it.
+        write_text("${folder}/session.json", "{")
+        let (_, third) = Session.open(folder)
+        let broken = text_of("${folder}/session.json")
+        write_text("${folder}/session.json", kept)
+        // Once the first is closed, the next one is an ordinary one.
+        desk.let_go(first)
+        let (t, fourth) = Session.open(folder)
+        desk.let_go(fourth)
+        std.r#test.TempDir.close(move dir)?
+        assert first is .Ours { .. }
+        assert second == .Taken && third == .Taken
+        assert shown && locked && note == TAKEN
+        assert kept != "" && after == kept && broken == "{"
+        assert fourth is .Ours { .. }
+        assert t == some_session()
+    }
+}
+
+test "closing and opening again at once is not a second Earshine" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = dir.path().clone()
+        let (_, first) = Session.open(folder)
+        let next: desk.Hold = .Unknown
+        scope {
+            // The first one still writes its list.
+            let closing = fork {
+                std.tasks.sleep(std.time.millis(100)) ?? ()
+                desk.let_go(first)
+            }
+            let (_, h) = Session.open(folder)
+            next = h
+            let _ = closing.join_ok()
+        }
+        desk.let_go(next)
+        std.r#test.TempDir.close(move dir)?
+        assert next is .Ours { .. }
+    }
+}

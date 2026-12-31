@@ -1,21 +1,22 @@
-/// What Blood's window lacks: files dropped on it, dialogs that do not stop it, media keys, and on Linux a title bar.
+/// What Blood's window lacks: files dropped on it, dialogs that do not stop it, media keys, a file held for one
+/// program alone, and on Linux a title bar.
 Package {
     name: "desk"
     deps: [Dep { name: "core" }]
     ffi: Ffi {
         symbols: ["es_desk_*"]
         macos: Link {
-            c_sources: ["native/desk.c", "native/mac.m", "native/media_mac.m"]
+            c_sources: ["native/desk.c", "native/hold.c", "native/mac.m", "native/media_mac.m"]
             c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-fobjc-arc"]
             frameworks: ["AppKit", "MediaPlayer", "UniformTypeIdentifiers"]
         }
         linux: Link {
-            c_sources: ["native/desk.c", "native/linux.c", "native/media_linux.c"]
+            c_sources: ["native/desk.c", "native/hold.c", "native/linux.c", "native/media_linux.c"]
             c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_GNU_SOURCE"]
             libs: ["xcb", "dbus-1"]
         }
         windows: Link {
-            c_sources: ["native/desk.c", "native/win.c", "native/media_win.c"]
+            c_sources: ["native/desk.c", "native/hold.c", "native/win.c", "native/media_win.c"]
             c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_CRT_SECURE_NO_WARNINGS"]
             libs: ["ole32", "shell32", "user32", "uuid", "runtimeobject"]
         }

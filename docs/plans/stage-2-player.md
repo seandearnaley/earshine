@@ -257,6 +257,8 @@ pub enum Found {
 - Folders are read all the way down, in natural order: `2 b.mp3` before `10 a.mp3`. Hidden files are left out. A dropped playlist file brings its tracks.
 - The rows on screen are read first, then the rest.
 - `session.json` holds the list with its info, the playing track and second, volume, shuffle, repeat, window size, and a format number. It is in `~/Library/Application Support/Earshine`, `$XDG_STATE_HOME/earshine` (else `~/.local/state/earshine`) or `%APPDATA%\Earshine`. It is written with `std.sys.Fs.write_durable` (`write_atomic` does not survive a power cut), two seconds after a change, every 30 s while playing, and on closing.
+- Files dropped into an empty list play at once, when nothing is heard. Decided by the owner on 2026-12-31.
+- One Earshine at a time keeps the session: it holds `session.lock` beside it (`desk.hold`), which the system frees when the program ends, also after a crash. A second one is read-only and says so. Decided by the owner on 2026-12-31.
 - Without files on the command line, Earshine opens the last session, paused where it was. With files, it adds them at the end and plays the first of them. `--session DIR` uses another folder, `--session none` none. Volume then comes from the session unless `--volume` is given.
 - `Player` keeps its rounds. The feeder's ids become `round * 2^32 + track id`. After every change to list or order it sends `Then` or `ThenStop` if `follows` changed.
 

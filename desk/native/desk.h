@@ -15,6 +15,9 @@ void es_desk_playing(const uint8_t *title, size_t title_len, const uint8_t *arti
                      const uint8_t *album, size_t album_len, double seconds, double at, uint32_t runs);
 void es_desk_nothing(void);
 void es_desk_close(void);
+// Holds a file for this program alone, until it lets go or ends, however it ends. 0: another has it. -1: nobody can say.
+int64_t es_desk_hold(const uint8_t *path, size_t len);
+void es_desk_let_go(int64_t hold);
 void es_desk_fake_drop(const uint8_t *paths, size_t len);  // tests: through the system's own drag data
 void es_desk_fake_no_bus(void);                            // tests: as without a desktop. Nothing is shown to the system
 void es_desk_fake_bus(const uint8_t *address, size_t len); // tests: Linux, this bus instead of the person's

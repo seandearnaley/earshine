@@ -115,11 +115,14 @@ Wide from 700 pt of width and 480 of height, narrow below. The window opens at 8
 
 - **Empty list:** in its middle "Nothing to play yet" (18, semibold), "Drop music files or a folder here, or add them:" and the keys
   "Add files" and "Add folder". The bottom row is not there then. While files hover, a line of 3 in `position` goes around the list.
+  What is dropped there plays at once, unless something is still heard. What the keys add waits for Play.
 - **Finding music:** nothing for the first 0.3 s. Then a strip of 42 at the bottom of the list with the count and a key "Stop". The
   list is that much shorter meanwhile: no row is covered, none moves. In an empty list the words in the middle change instead.
 - **A track that cannot be played:** the row in `wrong`, with "File not found" or "Cannot be played" in place of the artist. Selected, it
   gives the whole reason, which gets the room it needs: the length goes, and then the title gets shorter.
 - **A drive that is not connected:** the track and its place stay. Several tracks that fail in a row make one message, not one each.
+- **Earshine is already open:** the second one shows the last saved list and plays, but keeps no changes. The glass says so at the start,
+  and the window's title ends in "(read-only)". Saving a playlist still works.
 - **Nothing in the list can be played:** the glass says so, and what to do, for as long as it is true. The position stays where it was.
 
 ## Keys

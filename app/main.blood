@@ -1,7 +1,7 @@
 namespace earshine
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, sound.Out, sound.Source, sound.Use, desk.Desk } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files } {
         let o = parse(std.os.args())
         if o.wrong != "" {
             std.sys.Stdio.eprintln(o.wrong)
@@ -47,7 +47,7 @@ fn Lines.release(move l: Lines) {
 fn run(o: Options) -> u8
     needs {
         std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks,
-        ui.WindowHost, sound.Out, sound.Source, sound.Use, desk.Desk
+        ui.WindowHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files
     }
 {
     let begun = sound.Out.now()
@@ -56,7 +56,8 @@ fn run(o: Options) -> u8
     let line = std.sync.Mutex.new(sound.Timeline.new(rate))
     let l = Lines.new()
     let folder = place_to_keep(o.session)
-    let last = if folder == "" { Session { locked: true } } else { Session.load(folder) }
+    // The hold ends with the program.
+    let (last, _) = if folder == "" { (Session { locked: true }, desk.Hold.Unknown) } else { Session.open(folder) }
     let a = App.new(move last, begun)
     if o.volume is .Some(v) { a.volume = v }
     a.output = found > 0
@@ -275,7 +276,7 @@ fn fonts() -> Vec<(u8, str, u8)> needs { std.sys.Fs, std.sys.Process } {
 fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     // The size only counts when the window opens.
     let size = ui.Size { w: std.num.max<f32>(a.w(), LEAST_W), h: std.num.max<f32>(a.h(), LEAST_H) }
-    sh.window_with(.Main, if a.name() == "Earshine" { "Earshine" } else { "${a.name()} – Earshine" }, ui.app.WindowSpec {
+    sh.window_with(.Main, a.title(), ui.app.WindowSpec {
         kind: .Standard { initial_size: size, min: .Some(ui.Size { w: LEAST_W, h: LEAST_H }) }, theme: .Light, capacity: 1024
     })
 }

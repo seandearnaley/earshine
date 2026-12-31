@@ -91,6 +91,8 @@ pub struct App {
     pub due: bool = false
     /// The session on disk must stay as it is.
     priv locked: bool = false
+    /// And the person did not ask for that.
+    priv read_only: bool = false
     priv save_left: u64 = 0
     priv place_left: u64 = PLACE_TICKS
     priv message_left: u64 = 0
@@ -137,7 +139,15 @@ struct Lookup {
     round: u64
     place: Place = .End
     added: u64 = 0
-    play: bool
+    begin: Begin
+}
+
+/// Whether the first of the files that are found is played.
+@derive(Copy, Eq)
+enum Begin {
+    No, Yes
+    /// When by then the list is still empty and nothing is heard.
+    IfNothing
 }
 
 @derive(Copy, Eq)
@@ -154,7 +164,7 @@ pub fn App.new(move s: Session, seed: u64) -> App {
     }
     let a = App {
         player: Player.new(core.Playlist.of(s.tracks), seed), volume: s.volume, at: s.at
-        width: s.width, height: s.height, locked: s.locked
+        width: s.width, height: s.height, locked: s.locked, read_only: s.locked && s.note != ""
     }
     if s.note != "" { a.say(s.note) }
     let ids = a.player.list.ids()
@@ -192,6 +202,12 @@ pub fn App.saved(mut a: App) {
 
 pub fn App.name(a: App) -> str { if a.player.now() is .Some(t) { title_of(t) } else { "Earshine" } }
 
+/// The window's.
+pub fn App.title(a: App) -> str {
+    let own = if a.read_only { "Earshine (read-only)" } else { "Earshine" }
+    if a.player.now() == .None { own } else { "${a.name()} – ${own}" }
+}
+
 priv fn App.say(mut a: App, text: str) {
     a.message = text.clone()
     a.message_left = MESSAGE_TICKS
@@ -220,7 +236,7 @@ pub fn App.seeks(a: App) -> bool { a.lookups.len() > 0 && a.finding >= FINDING_T
 priv fn App.enough(mut a: App) {
     if a.lookups.is_empty() { return }
     // What was to play has not come.
-    let waits = a.lookups.any(|l| l.play)
+    let waits = a.lookups.any(|l| l.begin == .Yes)
     a.lookups.clear()
     a.asks.push(.Stop)
     a.fit()
@@ -259,6 +275,7 @@ priv fn App.take(mut a: App, found: Found) {
             let .Some(k) = a.lookup(round) else { return }  // it was stopped
             let look = a.lookups[k].clone()
             let at = a.player.list.len()
+            let begins = look.begin == .Yes || look.begin == .IfNothing && at == 0 && !a.playing
             match look.place {
                 .After(id) => if a.player.list.index_of(id) is .Some(i) { at = i + 1 }
                 .Start => at = 0
@@ -267,11 +284,11 @@ priv fn App.take(mut a: App, found: Found) {
             let ids = if look.added == 0 { a.player.list.add(paths, at) } else { a.player.list.extend(paths, at) }
             a.lookups[k].added += ids.len()
             a.lookups[k].place = .After(ids[ids.len() - 1])
-            a.lookups[k].play = false
+            a.lookups[k].begin = .No
             let unread = std.num.min(a.unread, at)
             a.replan()
             a.unread = unread
-            if look.play {
+            if begins {
                 let _ = a.player.order.play(ids[0])
                 a.playing = true
                 a.open(0.0)
@@ -284,7 +301,7 @@ priv fn App.take(mut a: App, found: Found) {
             a.fit()
             if look.added == 0 {
                 a.say(if shut > 0 { "That folder could not be opened." } else { "There is no music in there that Earshine can play." })
-                if look.play && a.player.idle() { a.resume() }
+                if look.begin == .Yes && a.player.idle() { a.resume() }
             } else if shut > 0 {
                 a.say(if shut == 1 { "1 folder could not be opened. Its music is not in the list." } else { "${shut} folders could not be opened. Their music is not in the list." })
             }
@@ -605,7 +622,7 @@ fn take(mut a: App, m: Msg) {
             a.going = false
             a.at = seconds
         }
-        .Add { paths, play } => a.find(paths, play, .End)
+        .Add { paths, play } => a.find(paths, if play { .Yes } else { .No }, .End)
         .Found { found } => a.take(found)
         .Desk { event } => match event {
             .Hover { y, .. } => a.hover(y)
@@ -614,12 +631,12 @@ fn take(mut a: App, m: Msg) {
                 a.hover(y)
                 let at = a.list.landing ?? a.player.list.len()
                 let _ = a.list.on(.Away, a.player.list.ids())
-                a.find(in_order(paths), false, if at >= a.player.list.len() { .End } else if at == 0 { .Start } else { .After(a.player.list.track(at - 1).id) })
+                a.find(in_order(paths), .IfNothing, if at >= a.player.list.len() { .End } else if at == 0 { .Start } else { .After(a.player.list.track(at - 1).id) })
             }
             .Picked { paths } => {
                 let was = a.answering
                 a.answering = .None
-                if was == .Some(.Save) { if paths.len() > 0 { a.write_list(paths[0]) } } else { a.find(in_order(paths), false, .End) }
+                if was == .Some(.Save) { if paths.len() > 0 { a.write_list(paths[0]) } } else { a.find(in_order(paths), .No, .End) }
             }
             .NotPicked { why } => {
                 a.answering = .None
@@ -704,11 +721,11 @@ priv fn App.write_list(mut a: App, path: str) {
     a.lists.push(.List { path: to, fresh, text: core.m3u.write(rows, std.path.parent_in(own, to) ?? "") })
 }
 
-priv fn App.find(mut a: App, paths: [str], play: bool, place: Place) {
+priv fn App.find(mut a: App, paths: [str], begin: Begin, place: Place) {
     if paths.len() == 0 { return }
     a.rounds += 1
     if a.lookups.is_empty() { a.finding = 0 }
-    a.lookups.push(Lookup { round: a.rounds, place, play })
+    a.lookups.push(Lookup { round: a.rounds, place, begin })
     a.asks.push(.Find { round: a.rounds, paths: std.slice.to_vec(paths) })
 }
 

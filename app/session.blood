@@ -22,6 +22,11 @@ pub struct Session {
 priv const FORMAT: u32 = 1
 priv const FILE: str = "session.json"
 priv const BROKEN: str = "session.broken.json"
+priv const LOCK: str = "session.lock"
+/// An Earshine that was just closed may still be writing its list. So often it is asked again, 30 ms apart.
+priv const ASKS: u64 = 10
+
+pub const TAKEN: str = "Earshine is already open. Changes made here are only kept if you save them as a playlist."
 
 @derive(std.Json)
 struct Mark { format: u32 }
@@ -52,8 +57,29 @@ struct Row {
     @std.Json(omit_empty: true) why: str = ""
 }
 
+/// The last session, for this Earshine alone as long as it keeps the hold. While another one has it, the list is only shown:
+/// nothing in the folder changes.
+pub fn Session.open(folder: str) -> (Session, desk.Hold) needs { std.sys.Fs, std.tasks.Tasks, desk.Files } {
+    std.sys.Fs.make_dir_all(folder) ?? ()  // saving will tell if that is not possible
+    let path = std.path.join_in(std.path.host_flavor(), folder, LOCK)
+    let hold = desk.hold(path)
+    for _ in 0..ASKS {
+        if hold != .Taken { break }
+        std.tasks.sleep(std.time.millis(30)) ?? ()
+        hold = desk.hold(path)
+    }
+    if hold != .Taken { return (Session.load(folder), hold) }
+    let s = read_in(folder, false)
+    s.locked = true
+    s.note = TAKEN
+    (s, hold)
+}
+
 /// The last session, or an empty one. It never fails: `note` says what went wrong.
-pub fn Session.load(folder: str) -> Session needs { std.sys.Fs } {
+pub fn Session.load(folder: str) -> Session needs { std.sys.Fs } { read_in(folder, true) }
+
+/// A file that makes no sense is put aside, if it is `ours`.
+fn read_in(folder: str, ours: bool) -> Session needs { std.sys.Fs } {
     let path = std.path.join_in(std.path.host_flavor(), folder, FILE)
     let bytes = std.sys.Fs.read(path) catch { e => {
         if e.kind == .NotFound || e.kind == .NotDir { return Session {} }
@@ -65,6 +91,7 @@ pub fn Session.load(folder: str) -> Session needs { std.sys.Fs } {
         return Session { note: "The last list is from a newer Earshine. It was left as it is, and this one will not be saved.", locked: true }
     }
     let s = std.json.decode<Stored>(text) catch { _ => {
+        if !ours { return Session {} }
         std.sys.Fs.rename(path, std.path.join_in(std.path.host_flavor(), folder, BROKEN)) catch { _ => {
             return Session { note: "The last list could not be read, so this one will not be saved.", locked: true }
         } }

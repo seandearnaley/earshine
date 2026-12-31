@@ -262,19 +262,66 @@ test "nothing to play does nothing" {
 fn files(mut a: App, round: u64, paths: [str]) { on(mut a, .Found { found: .Files { round, paths: std.slice.to_vec(paths) } }) }
 fn done(mut a: App, round: u64) { on(mut a, .Found { found: .Done { round, skipped: 0, shut: 0 } }) }
 
-test "dropped files go to the end, and nothing starts by itself" {
+fn dropped(mut a: App, path: str) { on(mut a, .Desk { event: .Drop { paths: [path.clone()], x: 1.0, y: 1.0 } }) }
+
+test "files dropped into an empty list play at once" {
     let a = App.new(Session {}, 1)
-    on(mut a, .Desk { event: .Drop { paths: ["/m"], x: 1.0, y: 1.0 } })
+    dropped(mut a, "/m")
     assert a.asks == [.Find { round: 1, paths: ["/m"] }]
+    assert !a.playing
     files(mut a, 1, ["/m/1.mp3", "/m/2.mp3"])
+    assert a.playing && a.out == [.Open { id: now(a), path: "/m/1.mp3", at: 0.0 }]
+    a.out.clear()
     files(mut a, 1, ["/m/3.mp3"])
     done(mut a, 1)
-    assert a.player.list.len() == 3 && !a.playing && a.out.is_empty() && a.name() == "1" && a.note() == ""
+    assert a.player.list.len() == 3 && a.playing && a.out.is_empty() && a.name() == "1" && a.note() == ""
+    // All of one drop goes with one undo. What is heard goes on.
+    on(mut a, .Undo)
+    assert a.player.list.len() == 0 && a.playing && a.name() == "1"
+}
+
+test "a second drop does not cut off the first" {
+    // Both come before anything of the first was found.
+    let a = App.new(Session {}, 1)
+    dropped(mut a, "/m")
+    dropped(mut a, "/n")
+    files(mut a, 1, ["/m/1.mp3"])
+    files(mut a, 2, ["/n/2.mp3"])
+    assert a.playing && a.name() == "1" && a.player.list.len() == 2
+    // When there is no music in the first, the second plays.
+    let b = App.new(Session {}, 1)
+    dropped(mut b, "/m")
+    dropped(mut b, "/n")
+    done(mut b, 1)
+    assert !b.playing && b.out.is_empty()
+    files(mut b, 2, ["/n/2.mp3"])
+    assert b.playing && b.name() == "2"
+}
+
+test "dropped files start nothing when something is there" {
+    let a = App.new(some_session(), 1)
+    dropped(mut a, "/m")
+    files(mut a, 1, ["/m/1.mp3"])
+    assert !a.playing && a.name() == "two" && a.player.list.len() == 4 && a.out.is_empty()
+    // The list was emptied, but its last track is still being heard.
+    let b = playing(["a.mp3"])
+    let one = now(b)
+    started(mut b, one, 3.0)
+    on(mut b, .Remove { ids: [1] })
+    b.out.clear()
+    dropped(mut b, "/m")
+    files(mut b, 1, ["/m/1.mp3"])
+    assert b.playing && b.name() == "a" && now(b) == one
+}
+
+test "files picked in the dialog start nothing" {
+    let a = App.new(Session {}, 1)
+    on(mut a, .Ask { dialog: .Files })
+    on(mut a, .Desk { event: .Picked { paths: ["/m/1.mp3"] } })
+    files(mut a, 1, ["/m/1.mp3"])
+    assert a.player.list.len() == 1 && !a.playing && a.out.is_empty()
     on(mut a, .Toggle)
     assert a.playing && a.out == [.Open { id: now(a), path: "/m/1.mp3", at: 0.0 }]
-    // All of one drop goes with one undo.
-    on(mut a, .Undo)
-    assert a.player.list.len() == 0 && a.name() == "1"
 }
 
 test "files from the command line play at once, behind the last list" {
@@ -514,4 +561,13 @@ fn shell_line(line: str) -> bool needs { std.sys.Process } {
     std.sys.arg(mut cmd, line)
     let _ = std.sys.Process.run(cmd) catch { _ => return false }
     true
+}
+
+test "the title says when the list is not kept" {
+    assert App.new(some_session(), 1).title() == "two – Earshine"
+    assert App.new(Session {}, 1).title() == "Earshine"
+    assert App.new(Session { note: TAKEN, locked: true, ..some_session() }, 1).title() == "two – Earshine (read-only)"
+    assert App.new(Session { note: TAKEN, locked: true }, 1).title() == "Earshine (read-only)"
+    // With `--session none` the person wanted it so.
+    assert App.new(Session { locked: true }, 1).title() == "Earshine"
 }

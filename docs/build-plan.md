@@ -44,7 +44,7 @@ With A, each piece of C sits behind a small Blood interface. When Blood gains th
 | `ears` | Turns sound into one shared set of signals for every visual. | Blood |
 | `visual` | Loads visuals, builds their controls, runs their scripts, draws them. | Blood, with C in `visual/native/` |
 | `look` | Colours, type, motion and our own controls. | Blood |
-| `desk` | What Blood's windows lack: dropped files, file dialogs, the Linux title bar, media keys. | Blood, with C in `desk/native/` |
+| `desk` | What Blood's windows lack: dropped files, file dialogs, the Linux title bar, media keys, a file held for one program. | Blood, with C in `desk/native/` |
 | `app` | Windows, keyboard, wiring. | Blood |
 
 ### Rules that come from the test

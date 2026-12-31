@@ -1,0 +1,22 @@
+namespace desk
+
+test "a file is held by one at a time" {
+    provide { Files, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let path = std.path.join_in(std.path.host_flavor(), dir.path(), "Ærø 日本.lock")
+        let nowhere = std.path.join_in(std.path.host_flavor(), std.path.join_in(std.path.host_flavor(), dir.path(), "not there"), "a.lock")
+        let first = hold(path)
+        let second = hold(path)
+        let_go(second)  // does nothing
+        let third = hold(path)
+        let_go(first)
+        let fourth = hold(path)
+        let_go(fourth)
+        let lost = hold(nowhere)
+        std.r#test.TempDir.close(move dir)?
+        assert first is .Ours { .. }
+        assert second == .Taken && third == .Taken
+        assert fourth is .Ours { .. }
+        assert lost == .Unknown
+    }
+}

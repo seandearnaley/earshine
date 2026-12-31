@@ -16,6 +16,12 @@ pub extern service Desk {
     fn fake_seek(seconds: f64) = "es_desk_fake_seek"
 }
 
+/// These two work on any thread.
+pub shareable extern service Files {
+    fn hold(path: [u8]) -> i64 = "es_desk_hold"
+    fn let_go(hold: i64) = "es_desk_let_go"
+}
+
 /// Places are in window points from the top left.
 @derive(Eq, Show)
 pub enum Event {
@@ -58,6 +64,24 @@ pub fn playing(info: core.Info, playing: bool, at: f64) needs { Desk } {
 }
 /// There is nothing to play, so the media keys are for others.
 pub fn nothing() needs { Desk } { Desk.nothing() }
+/// A file that one program holds at a time.
+@derive(Copy, Eq, Show)
+pub enum Hold {
+    /// It is ours until `let_go`, or until this program ends, however it ends.
+    Ours { number: i64 }
+    /// Another program has it, or another part of this one.
+    Taken
+    /// The system does not say. Some network drives cannot do this.
+    Unknown
+}
+
+/// Holds this file, and makes it when it is not there. Its folder must be there. It stays behind, empty.
+pub fn hold(path: str) -> Hold needs { Files } {
+    let number = Files.hold(std.bytes.of_str(path))
+    if number > 0 { .Ours { number } } else if number == 0 { .Taken } else { .Unknown }
+}
+pub fn let_go(hold: Hold) needs { Files } { if hold is .Ours { number } { Files.let_go(number) } }
+
 /// The window has gone.
 pub fn close() needs { Desk } { Desk.close() }
 
