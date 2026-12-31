@@ -1,0 +1,12 @@
+/// Made songs for the tests of others: what sounds when is known exactly. Earshine itself does not contain it.
+Package {
+    name: "songs"
+    caps: []
+    test_deps: [Dep { name: "ears" }]
+    ffi: Ffi {
+        symbols: ["es_song_*"]
+        macos: Link { c_sources: ["native/songs.c"], c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra"] }
+        linux: Link { c_sources: ["native/songs.c"], c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra"] }
+        windows: Link { c_sources: ["native/songs.c"], c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_CRT_SECURE_NO_WARNINGS"] }
+    }
+}

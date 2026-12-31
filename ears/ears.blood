@@ -1,0 +1,176 @@
+namespace ears
+
+/// One look at the sound every so many samples, about 11 ms. At more than 50,000 Hz, frames are averaged in twos or fours first.
+pub const STEP: u64 = 512
+/// Pitches from 40 to 16,000 Hz, equally wide to the ear.
+pub const BANDS: u64 = 96
+/// Samples of the wave that is shown.
+pub const WAVE: u64 = 512
+
+/// What is heard at one moment. All from 0 to 1, but the waves, which go from -1 to 1.
+pub struct Signals {
+    pub loud: f32, pub bass: f32, pub mid: f32, pub treble: f32, pub drums: f32, pub melody: f32
+    pub bands: Vec<f32>, pub left: Vec<f32>, pub right: Vec<f32>
+}
+
+pub fn Signals.new() -> Signals {
+    Signals {
+        loud: 0.0, bass: 0.0, mid: 0.0, treble: 0.0, drums: 0.0, melody: 0.0
+        bands: Vec.filled(BANDS, 0.0), left: Vec.filled(WAVE, 0.0), right: Vec.filled(WAVE, 0.0)
+    }
+}
+
+// What is kept: enough to forget all that can be waiting to be heard, and to know what came before it.
+priv const KEEP: u64 = 131072     // samples
+priv const ROWS: u64 = 256        // looks, just as long
+priv const WINDOW: u64 = 2048
+priv const AROUND: u64 = 16       // looks before and after one that say whether a pitch is steady: longer than a drum
+priv const BESIDE: u64 = 8        // bands below and above one that say whether a sound is wide
+priv const CURVES: u64 = 6        // loud, bass, mid, treble, drums, melody
+priv const SCALES: u64 = 8        // the loudest lately: of each curve, of the bands, of the wave
+
+/// Feed it a song from `wants` on, as early as you can; then `read` what is heard at any moment. Look `i` lies around sample
+/// `i * STEP`. Everything about a look comes from the samples and from the look before it, so forgetting is counting back.
+pub struct Ears {
+    priv each: u64                // frames averaged into one sample
+    priv fall: f32                // how far a light falls from look to look
+    priv fade: f32                // and what the loudest is multiplied with
+    priv base: u64                // the position of sample 0
+    priv got: u64                 // samples
+    priv looked: u64              // looks with `power`
+    priv done: u64                // looks with everything, always AROUND behind
+    priv part: u64, priv part_l: f32, priv part_r: f32   // frames of a sample that is not full yet
+    priv left: Vec<f32>, priv right: Vec<f32>            // KEEP
+    priv power: Vec<f32>          // ROWS x BANDS: energy, a full sine is 1
+    priv peak: Vec<f32>           // ROWS: the highest sample
+    priv bands: Vec<f32>          // ROWS x BANDS: as shown
+    priv curves: Vec<f32>         // ROWS x CURVES: as shown
+    priv scales: Vec<f32>         // ROWS x SCALES
+    priv table: Table
+    priv re: Vec<f32>, priv im: Vec<f32>, priv near: Vec<f32>
+}
+
+pub fn Ears.new(rate: u32) -> Ears {
+    let each: u64 = 1
+    while rate.to_u64() / each > 50000 { each *= 2 }
+    let hz = std.num.max(rate, 8000).to_f64() / each.to_f64()
+    let looks = hz / STEP.to_f64()
+    Ears {
+        each, fall: (1.0 / (0.6 * looks)).to_f32(), fade: std.f64.pow(10.0, 0.0 - 2.0 / 20.0 / looks).to_f32()
+        base: 0, got: 0, looked: 0, done: 0, part: 0, part_l: 0.0, part_r: 0.0
+        left: Vec.filled(KEEP, 0.0), right: Vec.filled(KEEP, 0.0)
+        power: Vec.filled(ROWS * BANDS, 0.0), peak: Vec.filled(ROWS, 0.0)
+        bands: Vec.filled(ROWS * BANDS, 0.0), curves: Vec.filled(ROWS * CURVES, 0.0), scales: Vec.filled(ROWS * SCALES, 0.0)
+        table: Table.new(hz), re: Vec.filled(WINDOW, 0.0), im: Vec.filled(WINDOW, 0.0), near: Vec.filled(2 * BESIDE + 1, 0.0)
+    }
+}
+
+/// Forgets everything: a new song, or the same one after a jump, whose sound starts at position `at`.
+pub fn Ears.start(mut e: Ears, at: u64) {
+    e.base = at
+    e.got = 0
+    e.looked = 0
+    e.done = 0
+    e.part = 0
+}
+
+/// The next position to feed.
+pub fn Ears.wants(e: Ears) -> u64 { e.base + e.got * e.each + e.part }
+
+/// Up to here nothing changes any more, whatever is fed next.
+pub fn Ears.known(e: Ears) -> u64 { if e.done == 0 { e.base } else { e.base + (e.done - 1) * STEP * e.each } }
+
+/// Interleaved stereo that starts at `wants`.
+pub fn Ears.feed(mut e: Ears, stereo: [f32]) {
+    for i in 0..stereo.len() / 2 {
+        let l = clean(stereo[i * 2])
+        let r = clean(stereo[i * 2 + 1])
+        if e.each == 1 {
+            e.left[e.got % KEEP] = l
+            e.right[e.got % KEEP] = r
+        } else {
+            e.part_l = if e.part == 0 { l } else { e.part_l + l }
+            e.part_r = if e.part == 0 { r } else { e.part_r + r }
+            e.part += 1
+            if e.part < e.each { continue }
+            e.part = 0
+            e.left[e.got % KEEP] = e.part_l / e.each.to_f32()
+            e.right[e.got % KEEP] = e.part_r / e.each.to_f32()
+        }
+        e.got += 1
+        if e.got >= e.looked * STEP + WINDOW / 2 {
+            e.look()
+            if e.looked > AROUND { e.finish() }
+        }
+    }
+}
+
+/// What comes at position `at` and later is something else: ask `wants` and feed that.
+pub fn Ears.forget_after(mut e: Ears, at: u64) {
+    if at >= e.wants() { return }
+    let got = if at > e.base { (at - e.base) / e.each } else { 0 }
+    let looks = if got >= WINDOW / 2 { (got - WINDOW / 2) / STEP + 1 } else { 0 }
+    // More than is kept: from here on it is a new song.
+    if e.got - got > KEEP - 2 * WINDOW - 2 * AROUND * STEP { e.start(at); return }
+    e.got = got
+    e.part = 0
+    e.looked = std.num.min(e.looked, looks)
+    e.done = std.num.min(e.done, if looks > AROUND { looks - AROUND } else { 0 })
+}
+
+/// What is heard at position `at`. Later than `known` it is the last that is known, falling.
+pub fn Ears.read(e: Ears, at: u64, mut s: Signals) {
+    let x = if at > e.base { (at - e.base).to_f64() / e.each.to_f64() } else { 0.0 }
+    e.wave(x.to_u64(), mut s)
+    let place = x / STEP.to_f64()
+    if e.done == 0 {
+        for b in 0..BANDS { s.bands[b] = 0.0 }
+        s.set([0.0; 6])
+        return
+    }
+    let last = e.done - 1
+    let i = std.num.min(place.to_u64(), last)
+    // Not that far back: the oldest there is.
+    if last - i >= ROWS { i = last - ROWS + 1 }
+    let next = std.num.min(i + 1, last)
+    let part = std.f64.min(std.f64.max(place - i.to_f64(), 0.0), if next > i { 1.0 } else { 0.0 }).to_f32()
+    let down = std.f64.max(place - last.to_f64(), 0.0).to_f32() * e.fall
+    let (a, c) = (i % ROWS, next % ROWS)
+    for b in 0..BANDS { s.bands[b] = std.f32.max(mix(e.bands[a * BANDS + b], e.bands[c * BANDS + b], part) - down, 0.0) }
+    let now: [f32; 6] = [0.0; 6]
+    for k in 0..CURVES { now[k] = std.f32.max(mix(e.curves[a * CURVES + k], e.curves[c * CURVES + k], part) - down, 0.0) }
+    s.set(now)
+}
+
+fn Signals.set(mut s: Signals, v: [f32; 6]) {
+    s.loud = v[0]
+    s.bass = v[1]
+    s.mid = v[2]
+    s.treble = v[3]
+    s.drums = v[4]
+    s.melody = v[5]
+}
+
+fn mix(a: f32, b: f32, part: f32) -> f32 { a + (b - a) * part }
+
+/// A sample as it should be: a number, and not far beyond the loudest there is.
+fn clean(x: f32) -> f32 { if x >= 0.0 - 4.0 && x <= 4.0 { x } else if x > 4.0 { 4.0 } else if x < 0.0 - 4.0 { 0.0 - 4.0 } else { 0.0 } }
+
+/// The wave around sample `at`, at a level of its own. It starts where it rises through zero, so that a steady tone stands still.
+fn Ears.wave(e: Ears, at: u64, mut s: Signals) {
+    let from = if at > WAVE { at - WAVE } else { 0 }
+    for i in 0..WAVE / 2 {
+        let k = from + i
+        if k + 1 >= e.got || k + KEEP <= e.got { break }
+        let was = e.left[k % KEEP] + e.right[k % KEEP]
+        if was < 0.0 && e.left[(k + 1) % KEEP] + e.right[(k + 1) % KEEP] >= 0.0 { from = k + 1; break }
+    }
+    let row = std.num.min(at / STEP, if e.done > 0 { e.done - 1 } else { 0 })
+    let scale = if e.done > 0 && e.done - row <= ROWS { 1.0 / e.scales[row % ROWS * SCALES + CURVES + 1] } else { 0.0 }
+    for i in 0..WAVE {
+        let k = from + i
+        let there = k < e.got && k + KEEP > e.got
+        s.left[i] = if there { std.f32.min(std.f32.max(e.left[k % KEEP] * scale, 0.0 - 1.0), 1.0) } else { 0.0 }
+        s.right[i] = if there { std.f32.min(std.f32.max(e.right[k % KEEP] * scale, 0.0 - 1.0), 1.0) } else { 0.0 }
+    }
+}

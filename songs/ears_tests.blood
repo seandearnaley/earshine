@@ -1,0 +1,132 @@
+/// What the ears must hear in the made songs. Here and not in `ears`, because that package has no C in it.
+namespace songs
+
+/// Everything heard at every 1,024th frame.
+fn heard(s: [f32], rate: u32) -> Vec<ears.Signals> {
+    let e = ears.Ears.new(rate)
+    let out: Vec<ears.Signals> = []
+    let at: u64 = 0
+    while at * 2 < s.len() {
+        while e.known() < at + 2048 && e.wants() * 2 < s.len() {
+            let from = e.wants() * 2
+            e.feed(s[from..std.num.min(from + 8192, s.len())])
+        }
+        let now = ears.Signals.new()
+        e.read(at, mut now)
+        out.push(now)
+        at += 1024
+    }
+    out
+}
+
+/// How alike two curves move: 1 the same, 0 not at all.
+fn alike(a: [f32], b: [f32]) -> f64 {
+    let n = a.len().to_f64()
+    let (ma, mb): (f64, f64) = (0.0, 0.0)
+    for i in 0..a.len() { ma += a[i].to_f64() / n; mb += b[i].to_f64() / n }
+    let (ab, aa, bb): (f64, f64, f64) = (0.0, 0.0, 0.0)
+    for i in 0..a.len() {
+        let x = a[i].to_f64() - ma
+        let y = b[i].to_f64() - mb
+        ab += x * y; aa += x * x; bb += y * y
+    }
+    ab / std.f64.sqrt(aa * bb)
+}
+
+fn same(a: ears.Signals, b: ears.Signals) -> bool {
+    a.loud == b.loud && a.bass == b.bass && a.mid == b.mid && a.treble == b.treble && a.drums == b.drums && a.melody == b.melody
+        && a.bands == b.bands && a.left == b.left && a.right == b.right
+}
+
+/// What is heard near the end of what was fed.
+fn last(e: ears.Ears) -> Vec<ears.Signals> {
+    let out: Vec<ears.Signals> = []
+    for i in 0..40 {
+        let s = ears.Signals.new()
+        e.read(e.known() - i * 700, mut s)
+        out.push(s)
+    }
+    out
+}
+
+fn told(kind: u32, seeds: [u32]) needs { Songs } {
+    for seed in seeds {
+        let song = make(kind, seed, 48000, 24)
+        let all = heard(song.all, 48000)
+        let d = heard(song.drums, 48000)
+        let m = heard(song.melody, 48000)
+        // From second 8 on, when everything plays.
+        let from: u64 = 375
+        let drums = [all[i].drums for i in from..all.len()]
+        let melody = [all[i].melody for i in from..all.len()]
+        let real_d = [d[i].loud for i in from..all.len()]
+        let real_m = [m[i].loud for i in from..all.len()]
+        assert alike(melody, real_m) >= 0.6
+        assert alike(drums, real_d) >= 0.7
+        assert alike(melody, real_m) - alike(melody, real_d) >= 0.4
+        assert alike(drums, real_d) - alike(drums, real_m) >= 0.4
+    }
+}
+
+test "drums are told from melody" { provide { Songs } { told(FOUR, [1, 2]) } }
+test "drums are told from melody in a broken beat" { provide { Songs } { told(FAST, [1, 3]) } }
+
+test "a quiet song dances like a loud one" {
+    provide { Songs } {
+        let a = heard(make(FOUR, 1, 48000, 12).all, 48000)
+        let b = heard(make(QUIET, 1, 48000, 12).all, 48000)
+        let most: f32 = 0.0
+        // From where the beat begins: before that, one percent of the song is too quiet to count as sound.
+        for i in 180..a.len() {
+            most = most.max((a[i].loud - b[i].loud).abs()).max((a[i].bass - b[i].bass).abs()).max((a[i].drums - b[i].drums).abs())
+        }
+        assert most < 0.05
+    }
+}
+
+test "cut into any pieces" {
+    provide { Songs } {
+        for rate in [48000u32, 96000] {
+            let song = make(FAST, 1, rate, 3).all
+            let whole = ears.Ears.new(rate)
+            whole.feed(song)
+            let cut = ears.Ears.new(rate)
+            let at: u64 = 0
+            let size: u64 = 1
+            while at < song.len() {
+                let to = std.num.min(at + size * 2, song.len())
+                cut.feed(song[at..to])
+                at = to
+                size = size * 7 % 4999 + 1
+            }
+            assert cut.wants() == whole.wants() && cut.known() == whole.known()
+            let a = last(whole)
+            let b = last(cut)
+            for i in 0..a.len() { assert same(a[i], b[i]) }
+        }
+    }
+}
+
+test "forgetting leaves nothing behind" {
+    provide { Songs } {
+        let a = make(FOUR, 1, 48000, 12).all
+        let b = make(FAST, 2, 48000, 12).all
+        for x in [400001u64, 440000, 451234] {
+            let e = ears.Ears.new(48000)
+            e.start(1000)
+            e.feed(a[0..460000 * 2])
+            e.forget_after(1000 + x)
+            assert e.wants() == 1000 + x
+            e.feed(b[x * 2..b.len()])
+            let mixed = a[0..x * 2].to_vec()
+            for v in b[x * 2..b.len()] { mixed.push(v) }
+            let once = ears.Ears.new(48000)
+            once.start(1000)
+            once.feed(mixed)
+            let p = last(e)
+            let q = last(once)
+            for i in 0..p.len() { assert same(p[i], q[i]) }
+        }
+    }
+}
+

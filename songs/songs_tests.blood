@@ -1,0 +1,35 @@
+namespace songs
+
+fn peak(v: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for x in v { most = most.max(x.abs()) }
+    most
+}
+
+fn count(s: Song, what: u32) -> u64 {
+    let n: u64 = 0
+    for w in s.what { if w == what { n += 1 } }
+    n
+}
+
+test "a made song is what it says" {
+    provide { Songs } {
+        let s = make(FOUR, 1, 48000, 60)
+        assert count(s, KICK) >= 100 && count(s, SNARE) >= 50
+        assert peak(s.all) > 0.5 && peak(s.all) <= 1.0
+        // The first drum is a kick at the start of bar 3, and before it there is none.
+        assert s.what[0] == KICK && (s.at[0] - 3.75).abs() < 0.0001
+        assert peak(s.drums[0..359998]) == 0.0 && peak(s.drums[360000..361000]) > 0.3
+        assert peak(make(QUIET, 1, 48000, 10).all) < 0.011
+        for kind in [SLOW, FAST] { assert count(make(kind, 1, 44100, 20), KICK) > 5 }
+        let talk = make(SPEECH, 1, 48000, 20)
+        assert talk.at.is_empty() && peak(talk.drums) == 0.0 && peak(talk.all) > 0.1
+    }
+}
+
+test "a seed is a song of its own, and always the same one" {
+    provide { Songs } {
+        assert make(FOUR, 1, 48000, 6).all == make(FOUR, 1, 48000, 6).all
+        assert make(FOUR, 1, 48000, 6).all != make(FOUR, 2, 48000, 6).all
+    }
+}

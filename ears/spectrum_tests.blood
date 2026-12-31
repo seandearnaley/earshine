@@ -1,0 +1,97 @@
+namespace ears
+
+/// Everything heard at every 1,024th frame.
+fn heard(s: [f32], rate: u32) -> Vec<Signals> {
+    let e = Ears.new(rate)
+    let out: Vec<Signals> = []
+    let at: u64 = 0
+    while at * 2 < s.len() {
+        while e.known() < at + 2048 && e.wants() * 2 < s.len() {
+            let from = e.wants() * 2
+            e.feed(s[from..std.num.min(from + 8192, s.len())])
+        }
+        let now = Signals.new()
+        e.read(at, mut now)
+        out.push(now)
+        at += 1024
+    }
+    out
+}
+
+fn sine(hz: f64, rate: u32, seconds: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..seconds * rate.to_u64() {
+        let x = (0.5 * std.f64.sin(std.f64.TAU * hz * i.to_f64() / rate.to_f64())).to_f32()
+        out.push(x)
+        out.push(x)
+    }
+    out
+}
+
+test "a tone is in its band" {
+    for rate in [44100u32, 48000, 96000] {
+        for (hz, band) in [(60.0f64, 6.5f64), (440.0, 38.4), (9000.0, 86.8)] {
+            let s = heard(sine(hz, rate, 1), rate)
+            let now = s[20]
+            let top: u64 = 0
+            for b in 0..BANDS { if now.bands[b] > now.bands[top] { top = b } }
+            assert (top.to_f64() + 0.5 - band).abs() <= 1.1
+            assert now.bands[top] > 0.9 && now.loud > 0.9
+        }
+    }
+}
+
+fn sane(x: f32) -> bool { x >= 0.0 && x <= 1.0 }
+
+test "silence is dark and stays finite" {
+    let s: Vec<f32> = Vec.filled(2 * 48000 * 5, 0.0)
+    for i in 0..60000 {
+        let x: f32 = match i % 7 { 0 => 1.0, 1 => 0.0 - 1.0, 3 => std.f32.NAN, 4 => std.f32.INFINITY, _ => 0.0 }
+        s.push(x)
+        s.push(if i % 2 == 0 { x } else { 0.0 })
+    }
+    let all = heard(s, 48000)
+    for i in 0..all.len() {
+        let n = all[i]
+        for x in [n.loud, n.bass, n.mid, n.treble, n.drums, n.melody] {
+            assert sane(x)
+            if i < 200 { assert x == 0.0 }
+        }
+        for x in n.bands { assert sane(x) }
+        for x in n.left { assert x >= 0.0 - 1.0 && x <= 1.0 }
+        for x in n.right { assert x >= 0.0 - 1.0 && x <= 1.0 }
+    }
+}
+
+test "one channel" {
+    let s = sine(440.0, 48000, 1)
+    for i in 0..s.len() / 2 { s[i * 2 + 1] = 0.0 }
+    let now = heard(s, 48000)[20]
+    assert now.loud > 0.9
+    let most: f32 = 0.0
+    for x in now.left { most = most.max(x.abs()) }
+    assert most > 0.4
+    for x in now.right { assert x == 0.0 }
+}
+
+test "opposite channels are heard" {
+    let s = sine(440.0, 48000, 1)
+    for i in 0..s.len() / 2 { s[i * 2 + 1] = 0.0 - s[i * 2] }
+    assert heard(s, 48000)[20].loud > 0.9
+}
+
+test "past what is known the light falls" {
+    let e = Ears.new(48000)
+    e.feed(sine(440.0, 48000, 2))
+    let s = Signals.new()
+    e.read(e.known(), mut s)
+    assert s.loud > 0.9
+    e.read(e.known() + 14400, mut s)
+    assert s.loud > 0.4 && s.loud < 0.6
+    e.read(e.known() + 48000, mut s)
+    assert s.loud == 0.0 && s.bands[38] == 0.0
+    // Before anything was heard it is dark too.
+    e.start(5000)
+    e.read(5000, mut s)
+    assert s.loud == 0.0
+}

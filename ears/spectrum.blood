@@ -1,0 +1,153 @@
+namespace ears
+
+/// Where the bands lie, and how much each counts.
+struct Table {
+    window: Vec<f32>
+    edge: Vec<f32>        // BANDS + 1: in steps of the spectrum
+    narrow: u64           // the first bands are narrower than such a step
+    weight: Vec<f32>      // for loudness: the ear hears lows less and highs more
+    bass: u64, treble: u64
+    logs: Vec<f32>
+}
+
+fn Table.new(hz: f64) -> Table {
+    let edge: Vec<f32> = []
+    let weight: Vec<f32> = []
+    let narrow: u64 = 0
+    let (bass, treble): (u64, u64) = (0, 0)
+    for i in 0..BANDS + 1 {
+        let f = 40.0 * std.f64.pow(400.0, i.to_f64() / BANDS.to_f64())
+        edge.push(std.f64.min(f * WINDOW.to_f64() / hz, WINDOW.to_f64() / 2.0 - 1.0).to_f32())
+        if i > 0 && edge[i] - edge[i - 1] < 1.0 && narrow == i - 1 { narrow = i }
+        if i == BANDS { break }
+        weight.push((f * f / (f * f + 10000.0) * (1.0 + 1.5 * f * f / (f * f + 2250000.0))).to_f32())
+        if f < 150.0 { bass = i + 1 }
+        if f < 3000.0 { treble = i + 1 }
+    }
+    Table { window: audio.hann_window(WINDOW), edge, narrow, weight, bass, treble, logs: Vec.filled(64, 0.0) }
+}
+
+/// The next look at the pitches. Left is the real part and right the other, so one transform gives the energy of both, and
+/// what is opposite in the two does not vanish.
+fn Ears.look(mut e: Ears) {
+    let mid = e.looked * STEP
+    let top: f32 = 0.0
+    for i in 0..WINDOW {
+        let k = mid + i
+        if k < WINDOW / 2 { e.re[i] = 0.0; e.im[i] = 0.0; continue }
+        let at = (k - WINDOW / 2) % KEEP
+        let (l, r, w) = (e.left[at], e.right[at], e.table.window[i])
+        top = std.f32.max(top, std.f32.max(std.f32.abs(l), std.f32.abs(r)))
+        e.re[i] = l * w
+        e.im[i] = r * w
+    }
+    audio.fft_radix2_inplace(mut e.re, mut e.im, WINDOW)
+    let row = e.looked % ROWS
+    e.peak[row] = top
+    // Energies in the first half of `re` from here on.
+    let scale = 4.0 / (WINDOW * WINDOW).to_f32() * 2.0
+    let (a0, b0) = (e.re[0], e.im[0])
+    e.re[0] = (a0 * a0 + b0 * b0) * scale
+    for k in 1..WINDOW / 2 {
+        let (a, b, c, d) = (e.re[k], e.im[k], e.re[WINDOW - k], e.im[WINDOW - k])
+        e.re[k] = (a * a + b * b + c * c + d * d) * scale * 0.5
+    }
+    for k in 0..e.table.logs.len() { e.table.logs[k] = std.f64.ln(e.re[k].to_f64() + 1.0e-12).to_f32() }
+    for b in 0..BANDS {
+        let (from, to) = (e.table.edge[b], e.table.edge[b + 1])
+        e.power[row * BANDS + b] = if b < e.table.narrow { between(e.table.logs, (from + to) * 0.5) } else { sum(e.re, from, to) }
+    }
+    e.looked += 1
+}
+
+/// The energy at a place between two steps of the spectrum: a smooth line through their logarithms, which for a tone is right.
+fn between(logs: [f32], x: f32) -> f32 {
+    let k = std.num.max(x.to_u64(), 1)
+    if k + 2 >= logs.len() { return 0.0 }
+    let t = x - k.to_f32()
+    let (a, b, c, d) = (logs[k - 1], logs[k], logs[k + 1], logs[k + 2])
+    let y = b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+    if y < 0.0 - 26.0 { return 0.0 } // nothing: see where the logarithms are taken
+    std.f64.exp(y.to_f64()).to_f32()
+}
+
+/// The energy from one place to another, each step reaching half a step to both sides.
+fn sum(p: [f32], from: f32, to: f32) -> f32 {
+    let (a, b) = (from + 0.5, to + 0.5)
+    let (first, last) = (a.to_u64(), b.to_u64())
+    if first == last { return p[first] * (b - a) }
+    let s = p[first] * (1.0 - (a - first.to_f32())) + p[last] * (b - last.to_f32())
+    for k in first + 1..last { s += p[k] }
+    s
+}
+
+/// The middle one of up to 17 values.
+fn middle(mut v: [f32], n: u64) -> f32 {
+    for i in 1..n {
+        let x = v[i]
+        let j = i
+        while j > 0 && v[j - 1] > x { v[j] = v[j - 1]; j -= 1 }
+        v[j] = x
+    }
+    v[n / 2]
+}
+
+/// At least this loud counts as loud: 50 dB below a full sine.
+priv const FLOOR: f32 = 0.0031623
+
+/// Everything else about the oldest look that has none of it yet. A pitch that stays is melody; what is in many pitches at
+/// once, and soon gone, is drums.
+fn Ears.finish(mut e: Ears) {
+    let i = e.done
+    let row = i % ROWS
+    let old = (i + ROWS - 1) % ROWS
+    let now: [f32; 6] = [0.0; 6]
+    let most: f32 = 0.0
+    for b in 0..BANDS {
+        let p = e.power[row * BANDS + b]
+        most = std.f32.max(most, p)
+        let n: u64 = 0
+        for k in 0..2 * BESIDE + 1 {
+            // Every second look is enough.
+            if i + 2 * k >= AROUND { e.near[n] = e.power[(i + 2 * k - AROUND) % ROWS * BANDS + b]; n += 1 }
+        }
+        let steady = middle(mut e.near, n)
+        n = 0
+        for k in (if b > BESIDE { b - BESIDE } else { 0 })..std.num.min(b + BESIDE + 1, BANDS) { e.near[n] = e.power[row * BANDS + k]; n += 1 }
+        let wide = middle(mut e.near, n)
+        let w = p * e.table.weight[b]
+        let (w3, s3) = (wide * wide * wide, steady * steady * steady)
+        let share = w3 / (w3 + s3 + 1.0e-30)
+        now[0] += w
+        now[if b < e.table.bass { 1 } else if b < e.table.treble { 2 } else { 3 }] += p
+        // Under a drum a melody goes on about as it was: it is never much louder than what its pitch keeps up.
+        let kept = std.f32.min(p * (1.0 - share), steady * 4.0) * e.table.weight[b]
+        now[4] += w - kept
+        now[5] += kept
+    }
+    let s = row * SCALES
+    let was = old * SCALES
+    // The loudest lately: rises at once and falls 2 dB in a second.
+    let least = FLOOR
+    for k in 0..CURVES {
+        now[k] = std.f32.sqrt(now[k])
+        let before = if i == 0 { 0.0 } else { e.scales[was + k] * e.fade }
+        e.scales[s + k] = std.f32.max(std.f32.max(now[k], before), least)
+        // No part is held against less than a quarter of the whole, or a song without drums would have loud ones.
+        if k == 0 { least = std.f32.max(FLOOR, e.scales[s] * 0.25) }
+        let falling = if i == 0 { 0.0 } else { e.curves[old * CURVES + k] - e.fall }
+        e.curves[row * CURVES + k] = std.f32.max(std.f32.min(now[k] / e.scales[s + k], 1.0), std.f32.max(falling, 0.0))
+    }
+    let top = std.f32.sqrt(most)
+    e.scales[s + CURVES] = std.f32.max(std.f32.max(top, if i == 0 { 0.0 } else { e.scales[was + CURVES] * e.fade }), FLOOR)
+    e.scales[s + CURVES + 1] = std.f32.max(std.f32.max(e.peak[row], if i == 0 { 0.0 } else { e.scales[was + CURVES + 1] * e.fade }), FLOOR)
+    let scale = e.scales[s + CURVES]
+    for b in 0..BANDS {
+        // 50 dB from dark to full.
+        let ratio = e.power[row * BANDS + b] / (scale * scale)
+        let v = if ratio > 0.00001 { 1.0 + std.f64.ln(ratio.to_f64()).to_f32() * 0.0868589 } else { 0.0 }
+        let falling = if i == 0 { 0.0 } else { e.bands[old * BANDS + b] - e.fall }
+        e.bands[row * BANDS + b] = std.f32.max(std.f32.min(v, 1.0), std.f32.max(falling, 0.0))
+    }
+    e.done += 1
+}

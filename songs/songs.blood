@@ -1,0 +1,32 @@
+namespace songs
+
+/// 128 to the minute, a kick on every beat from the third bar on (with a pause in bars 14 and 15 of 16), snares, hats, bass, chords, tune.
+pub const FOUR: u32 = 0
+/// 76, a piano with brushes, a soft kick and a light snare.
+pub const SLOW: u32 = 1
+/// 174, a broken beat.
+pub const FAST: u32 = 2
+/// Syllables without a beat, and no hits.
+pub const SPEECH: u32 = 3
+/// `FOUR` at 1% of its level.
+pub const QUIET: u32 = 4
+
+pub const KICK: u32 = 1
+pub const SNARE: u32 = 2
+pub const HAT: u32 = 3
+
+pub extern service Songs {
+    fn make(kind: u32, seed: u32, rate: u32, mut all: [f32], mut drums: [f32], mut melody: [f32], mut at: [f64], mut what: [u32]) -> u64 = "es_song_make"
+}
+
+/// Interleaved stereo; the hits' times are seconds, in order.
+pub struct Song { pub all: Vec<f32>, pub drums: Vec<f32>, pub melody: Vec<f32>, pub at: Vec<f64>, pub what: Vec<u32> }
+
+pub fn make(kind: u32, seed: u32, rate: u32, seconds: u64) -> Song needs { Songs } {
+    let n = seconds * rate.to_u64() * 2
+    let s = Song { all: Vec.filled(n, 0.0), drums: Vec.filled(n, 0.0), melody: Vec.filled(n, 0.0), at: Vec.filled(seconds * 40, 0.0), what: Vec.filled(seconds * 40, 0) }
+    let hits = Songs.make(kind, seed, rate, mut s.all, mut s.drums, mut s.melody, mut s.at, mut s.what)
+    s.at.truncate(hits)
+    s.what.truncate(hits)
+    s
+}

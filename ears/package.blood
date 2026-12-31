@@ -1,0 +1,8 @@
+/// Hears what a song does: how loud each pitch is, its drums and its melody, its hits and its beat. Sound goes in, numbers
+/// from 0 to 1 come out.
+Package {
+    name: "ears"
+    caps: []
+    test_caps: [.Clock]
+    deps: [Dep { name: "audio", source: .Blood }]
+}
