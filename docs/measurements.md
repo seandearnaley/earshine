@@ -43,3 +43,41 @@ pulling out headphones mid-song, and playing again after a long pause.
 The first-sound test froze within a second there until it asked for "mailbox" frames, and Earshine does the same. A recording
 of a virtual screen (GNOME's Mutter) over 5 minutes shows 6,053 new pictures, about 20 a second. After the window had opened,
 the longest wait between two was 0.07 s. The sound had no gaps. That was just before the fixes from the review. The real screen still has to be watched.
+
+## Stage 2, 2026-12-31
+
+The full window (880x600), 10,000 tracks in the saved session, playing a 3-minute MP3 with a cover, volume zero, release build.
+The same three computers as in stage 1.
+
+| | macOS | Linux | Windows | Limit |
+|---|---|---|---|---|
+| Gaps in 60 s | 0 | 0 | not measured | 0 |
+| Launch to first sound, middle of 5 | 0.24 s | 0.07 s | not measured | 1 s |
+| Slowest of the 5 | 0.33 s | 0.08 s | not measured | |
+| Memory after 60 s of playing | 73 MB | 72 MB | 66 MB, silent | 100 MB without a visual |
+| Memory, paused | 74 MB | 61 MB | 65 MB | |
+| Processor while playing, share of one core | 15% | 20% | not measured | |
+| Processor while paused | 1.7% | 2.2% | 2.1% | |
+| Program | 3.6 MB | 3.6 MB | 3.8 MB | 25 MB download |
+| Scrolling 10,000 tracks, 99 of 100 pictures within | 11.9 ms | 4.3 ms | 2.8 ms, silent | 16.7 ms |
+
+- **Windows had nothing to play sound through** that day: its only sound device is a TV that was off. The program ran as if playing,
+  but no sound was made, so the numbers that depend on it are open.
+- **Processor while playing** is higher than in stage 1. The level display and the position are drawn about 30 times a second.
+  While paused, the share still holds the start of the program: it is counted from there, over 40 s.
+- **Scrolling:** the Mac number is the time between real pictures. Linux and Windows do not wait for the screen here, so there it
+  is the time one picture takes to make.
+- The three fonts add 0.3 MB beside the program.
+- **After the review's fixes**, measured again for 30 s on macOS and Linux: first sound after 0.19 and 0.06 s, 77 and 70 MB, no gaps.
+- **10,000 missing tracks before a good one:** on the Mac the good one plays within a second. Before the fix it took over 8 minutes (calculated from 100).
+
+### Media keys
+
+Real key presses on the Mac (play, next, previous) reached Earshine. On Windows its own media session showed title, artist, album and
+place, and play, next, seek, pause and stop worked through it. On Linux the same was done over D-Bus. Headphone buttons are untested.
+
+### What these numbers do not say yet
+
+- Linux again ran on a virtual screen. Nobody has yet used stage 2 at the Linux and Windows machines' own screens.
+- The Windows rows above, with a sound device.
+- A real drag from Finder, Explorer or Files by hand, and how the file dialogs look on macOS and Windows.

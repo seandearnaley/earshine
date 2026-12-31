@@ -52,7 +52,7 @@ core/order.blood         what plays next: shuffle, repeat. Replaces core/queue.b
 core/m3u.blood           playlist files as text
 tags/                    new package: names, lengths and covers from MP3, M4A, FLAC and WAV
 sound/feeder.blood       changed: what follows can be replaced
-desk/                    new package: dropped files, Linux dialogs and title bar, media keys
+desk/                    new package: dropped files, dialogs, the Linux title bar, media keys
 desk/native/desk.h       the C interface below; mac.m, linux.c, win.c implement it
 look/                    new package: colours, type, motion, icons, and our controls
 app/scan.blood           the background task that finds and reads files
@@ -102,7 +102,7 @@ track ends), `advance(mut o) -> Option<u64>` (it ended), `skip(mut o) -> Option<
 
 `m3u.read(bytes: [u8], folder: str) -> Vec<Entry>` with `Entry { path: str, title: str, seconds: f64 }`, and `m3u.write(entries: [Entry], folder: str) -> str`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```blood
 test "what follows is always what comes" {
@@ -140,10 +140,10 @@ test "repeat one repeats, but Next still moves on" {
 | `"playlist files from others open"` | UTF-8 with and without a mark, Windows-1252 in `.m3u`, CRLF, `\` in relative paths, `file://` with `%20`, `#EXTINF` with commas in the title; web addresses are left out |
 | `"what is written reads back"` | same paths, titles and seconds, also for `Żółć – 日本 🎵.wav`; songs below the playlist's folder are written relative to it |
 
-- [ ] **Step 2:** Run `blood test core`. Expected: refused, names not defined.
-- [ ] **Step 3:** Implement. With shuffle and repeat all, the next round is drawn as soon as the last track of this one plays, or `follows` could not know it.
-- [ ] **Step 4:** Run `blood test core`. Expected: all pass.
-- [ ] **Step 5:** Commit `feat(core): add the playlist, shuffle and repeat`
+- [x] **Step 2:** Run `blood test core`. Expected: refused, names not defined.
+- [x] **Step 3:** Implement. With shuffle and repeat all, the next round is drawn as soon as the last track of this one plays, or `follows` could not know it.
+- [x] **Step 4:** Run `blood test core`. Expected: all pass.
+- [x] **Step 5:** Commit `feat(core): add the playlist, shuffle and repeat`
 
 ### Task 3: Names, lengths and covers
 
@@ -216,8 +216,8 @@ pub enum Event { Hover { x: f32, y: f32 }, Leave, Drop { paths: Vec<str>, x: f32
 `desk.next() -> Option<Event>`, `desk.pick_files()`, `desk.pick_folder()`, `desk.pick_save(name: str)`. Positions are in window points from the top left.
 The picks give an event on every system, so that the window has one way to handle them.
 
-- **macOS:** `NSDraggingDestination` methods added at run time to Blood's own view. If Blood has them itself one day, `attach` returns 0 and ours go. Dialogs from `ui.desktop`.
-- **Windows:** `RegisterDragDrop` on Blood's window, long paths included. Dialogs from `ui.desktop`.
+- **macOS:** `NSDraggingDestination` methods added at run time to Blood's own view. If Blood has them itself one day, `attach` returns 0 and ours go. Dialogs from `desk` too, in the end, as on the other systems.
+- **Windows:** `RegisterDragDrop` on Blood's window, long paths included. Dialogs from `desk` too, in the end.
 - **Linux, title bar:** when `DISPLAY` is set, `prepare` takes `WAYLAND_DISPLAY` out of our environment, so that Blood opens an X11 window and the desktop frames it. `EARSHINE_WAYLAND=1` keeps Wayland. It keeps stage 1's "mailbox" setting.
 - **Linux, drops:** the XDND messages go to Blood's connection. Define `xcb_poll_for_event` and `xcb_wait_for_event` in our program, pass everything on to the real ones, and keep the drag messages.
 - **Linux, dialogs:** the desktop portal's `FileChooser` over D-Bus, on its own connection.
@@ -244,7 +244,7 @@ The picks give an event on every system, so that the window has one way to handl
 **Produces:**
 
 ```blood
-pub enum Ask { Find { round: u64, paths: Vec<str> }, Read { id: u64, path: str }, Cover { id: u64, path: str }, Stop, Quit }
+pub enum Ask { Find { round: u64, paths: Vec<str> }, Read { id: u64, path: str }, Cover { id: u64, path: str }, Stop }  // it ends when the channel is closed
 pub enum Found {
     Files { round: u64, paths: Vec<str> }      // up to 100 at a time
     Done { round: u64, skipped: u64 }          // skipped: not music, or a name that cannot be read
@@ -260,7 +260,7 @@ pub enum Found {
 - Without files on the command line, Earshine opens the last session, paused where it was. With files, it adds them at the end and plays the first of them. `--session DIR` uses another folder, `--session none` none. Volume then comes from the session unless `--volume` is given.
 - `Player` keeps its rounds. The feeder's ids become `round * 2^32 + track id`. After every change to list or order it sends `Then` or `ThenStop` if `follows` changed.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -275,10 +275,10 @@ pub enum Found {
 | `"nothing plays: it says why"` | every file broken: playback stops after one pass, also with repeat all, and each row keeps its reason |
 | `"changing the order changes what follows"` | through the real feeder: shuffle, move and remove while playing; the tape carries the track `follows` named |
 
-- [ ] **Step 2:** Run `blood test app`. Expected: refused, names not defined.
-- [ ] **Step 3:** Implement. On closing, wait at most 1 s for the two tasks, then end the program: a dead network drive must not keep it alive.
-- [ ] **Step 4:** Run `tools/check.sh` on all three systems. Expected: all pass.
-- [ ] **Step 5:** Commit `feat: find music and remember the session`
+- [x] **Step 2:** Run `blood test app`. Expected: refused, names not defined.
+- [x] **Step 3:** Implement. On closing, wait at most 1 s for the two tasks, then end the program: a dead network drive must not keep it alive.
+- [x] **Step 4:** Run `tools/check.sh` on all three systems. Expected: all pass.
+- [x] **Step 5:** Commit `feat: find music and remember the session`
 
 ### Task 7: The window, in the chosen look
 
@@ -356,8 +356,8 @@ macOS: `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`. Windows: `SystemMed
 
 **Files:** modify `docs/measurements.md`, `docs/build-plan.md`
 
-- [ ] **Step 1:** On each system, with 10,000 tracks in the session: launch to first sound (`--report`, middle of 5), memory after 60 s of playing, processor share while playing and while paused, program size. Expected: within the limits.
-- [ ] **Step 2:** One independent review of the whole stage, then one pass of fixes, as in stage 1.
+- [x] **Step 1:** On each system, with 10,000 tracks in the session: launch to first sound (`--report`, middle of 5), memory after 60 s of playing, processor share while playing and while paused, program size. Expected: within the limits.
+- [x] **Step 2:** One independent review of the whole stage, then one pass of fixes, as in stage 1.
 - [ ] **Step 3:** The owner, at the Linux and Windows machines' own screens: listen, drag files in from the file manager, unplug headphones mid-song, and watch that the picture never freezes. This also closes what stage 1 left open there.
 - [ ] **Step 4:** The owner uses Earshine for a week in place of their usual player and writes down what annoys them. Fix those, each with a test.
 - [ ] **Step 5:** Done when that list is empty. Commit `docs: record stage 2 measurements`, then write the stage 3 plan.

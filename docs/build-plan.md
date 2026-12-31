@@ -44,7 +44,7 @@ With A, each piece of C sits behind a small Blood interface. When Blood gains th
 | `ears` | Turns sound into one shared set of signals for every visual. | Blood |
 | `visual` | Loads visuals, builds their controls, runs their scripts, draws them. | Blood, with C in `visual/native/` |
 | `look` | Colours, type, motion and our own controls. | Blood |
-| `desk` | What Blood's windows lack: dropped files, Linux file dialogs and title bar, media keys. | Blood, with C in `desk/native/` |
+| `desk` | What Blood's windows lack: dropped files, file dialogs, the Linux title bar, media keys. | Blood, with C in `desk/native/` |
 | `app` | Windows, keyboard, wiring. | Blood |
 
 ### Rules that come from the test
@@ -82,12 +82,13 @@ headphones mid-song recovers, and size, memory and start-up are measured.
 
 ### Stage 2: The player
 
-Detailed in [stage-2-player.md](plans/stage-2-player.md).
+Detailed in [stage-2-player.md](plans/stage-2-player.md). Built and reviewed on 2026-12-31. What is left is the owner's: trying it at the
+Linux and Windows screens, and the week of daily use.
 
 1. **Pick the look first.** Three directions as pictures, chosen by the owner before any styling code.
 2. Playlist: add files and folders, drag to reorder, remove, save, reload where you left off. M3U8 files, so playlists open in other players.
 3. Shuffle, repeat, and track names and cover art from the files' tags.
-4. Drop files on the window, and file dialogs on Linux. Blood has neither ([#166](https://github.com/anomalyco/blood/issues/166), [#12700](https://github.com/anomalyco/blood/issues/12700)); re-check first, then write our own in `desk`.
+4. Drop files on the window, and file dialogs. Blood has no drops, and no dialogs on Linux ([#166](https://github.com/anomalyco/blood/issues/166), [#12700](https://github.com/anomalyco/blood/issues/12700)); re-check first, then write our own in `desk`.
 5. Keyboard for everything. Keyboard and headset media keys if time allows ([#1854](https://github.com/anomalyco/blood/issues/1854)).
 6. Designed empty, loading and error states.
 
@@ -163,5 +164,5 @@ be measured. The last column is from the first test; [measurements.md](measureme
 | Is this the right approach and order? | Stage 1 | Yes, approach A |
 | License | The code is made public | MIT, as in PRODUCT.md |
 | Where the code lives, and when it becomes public | Automatic checks on GitHub, which need it | A private repository now, public at stage 3 when there is something to see |
-| Which look | Stage 2 | Choose from three pictures |
+| Which look | Stage 2 | Chosen on 2026-12-31: Hi-fi, see [look.md](look.md) |
 | Saving edits as WAV and FLAC only | Stage 5 | Yes. MP3 and AAC would need encoders and lose quality on every save |
