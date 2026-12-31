@@ -2,7 +2,7 @@
 namespace look
 
 @derive(Copy, Eq, Show)
-pub enum Icon { Previous, Play, Pause, Stop, Next, Shuffle, Repeat, RepeatOne, Volume, VolumeOff }
+pub enum Icon { Previous, Play, Pause, Stop, Next, Shuffle, Repeat, RepeatOne, Volume, VolumeOff, Another, Outside, Inside, Full, Small }
 
 pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, ink: ui.Color, style: ui.StyleId) {
     v.canvas_static_styled(key, ui.Size { w: size, h: size }, style) { mut c => paint(mut c, which, size / 24.0, ink) }
@@ -38,6 +38,28 @@ fn paint(mut c: ui.canvas.Ctx, which: Icon, k: f32, ink: ui.Color) {
             path(mut c, k, ink, [(20.0, 13.0), (20.0, 17.0), (5.0, 17.0)])
             path(mut c, k, ink, [(7.6, 14.2), (4.6, 17.0), (7.6, 19.8)])
             if which == .RepeatOne { path(mut c, k, ink, [(10.9, 10.9), (12.4, 9.9), (12.4, 14.2)]) }
+        }
+        .Another => {
+            path(mut c, k, ink, [(8.0, 4.0), (20.0, 4.0), (20.0, 16.0)])
+            path(mut c, k, ink, [(4.0, 8.0), (16.0, 8.0), (16.0, 20.0), (4.0, 20.0), (4.0, 8.0)])
+            path(mut c, k, ink, [(8.8, 11.2), (11.6, 14.0), (8.8, 16.8)])
+        }
+        .Outside | .Inside => {
+            path(mut c, k, ink, [(10.0, 5.0), (4.0, 5.0), (4.0, 20.0), (19.0, 20.0), (19.0, 14.0)])
+            path(mut c, k, ink, [(11.6, 12.4), (20.0, 4.0)])
+            if which == .Outside { path(mut c, k, ink, [(14.4, 4.0), (20.0, 4.0), (20.0, 9.6)]) } else { path(mut c, k, ink, [(11.6, 6.8), (11.6, 12.4), (17.2, 12.4)]) }
+        }
+        .Full => {
+            path(mut c, k, ink, [(4.0, 9.0), (4.0, 4.0), (9.0, 4.0)])
+            path(mut c, k, ink, [(15.0, 4.0), (20.0, 4.0), (20.0, 9.0)])
+            path(mut c, k, ink, [(20.0, 15.0), (20.0, 20.0), (15.0, 20.0)])
+            path(mut c, k, ink, [(9.0, 20.0), (4.0, 20.0), (4.0, 15.0)])
+        }
+        .Small => {
+            path(mut c, k, ink, [(9.0, 4.0), (9.0, 9.0), (4.0, 9.0)])
+            path(mut c, k, ink, [(20.0, 9.0), (15.0, 9.0), (15.0, 4.0)])
+            path(mut c, k, ink, [(15.0, 20.0), (15.0, 15.0), (20.0, 15.0)])
+            path(mut c, k, ink, [(4.0, 15.0), (9.0, 15.0), (9.0, 20.0)])
         }
         .Volume | .VolumeOff => {
             solid(mut c, k, ink, [(4.0, 9.5), (7.6, 9.5), (7.6, 14.5), (4.0, 14.5)])
@@ -125,7 +147,7 @@ test "a shape shrinks on every side, whichever way round it goes" {
 }
 
 test "every icon draws something, all of it inside its square" {
-    for which in [Icon.Previous, .Play, .Pause, .Stop, .Next, .Shuffle, .Repeat, .RepeatOne, .Volume, .VolumeOff] {
+    for which in [Icon.Previous, .Play, .Pause, .Stop, .Next, .Shuffle, .Repeat, .RepeatOne, .Volume, .VolumeOff, .Another, .Outside, .Inside, .Full, .Small] {
         let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 24.0, 24.0), 0)
         paint(mut c, which, 1.0, ink())
         assert c.len() > 0 && c.dropped() == 0

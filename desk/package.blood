@@ -11,14 +11,14 @@ Package {
             frameworks: ["AppKit", "MediaPlayer", "UniformTypeIdentifiers"]
         }
         linux: Link {
-            c_sources: ["native/desk.c", "native/hold.c", "native/linux.c", "native/media_linux.c"]
+            c_sources: ["native/desk.c", "native/hold.c", "native/linux.c", "native/screen_linux.c", "native/media_linux.c"]
             c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_GNU_SOURCE"]
             libs: ["xcb", "dbus-1"]
         }
         windows: Link {
             c_sources: ["native/desk.c", "native/hold.c", "native/win.c", "native/media_win.c"]
             c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_CRT_SECURE_NO_WARNINGS"]
-            libs: ["ole32", "shell32", "user32", "uuid", "runtimeobject"]
+            libs: ["ole32", "shell32", "user32", "dwmapi", "uuid", "runtimeobject"]
         }
     }
 }

@@ -15,6 +15,11 @@ void es_desk_playing(const uint8_t *title, size_t title_len, const uint8_t *arti
                      const uint8_t *album, size_t album_len, double seconds, double at, uint32_t runs);
 void es_desk_nothing(void);
 void es_desk_close(void);
+// Bits: 1 it is there, 2 it is full, 4 nobody can see it. `own` is the visual's window, the other one the player's.
+uint32_t es_desk_window(uint32_t own);
+void es_desk_pointer(uint32_t show);  // over the visual's window
+void es_desk_awake(uint32_t on);      // the display
+uint32_t es_desk_still(void);         // 1 when the system wants little motion
 // Holds a file for this program alone, until it lets go or ends, however it ends. 0: another has it. -1: nobody can say.
 int64_t es_desk_hold(const uint8_t *path, size_t len);
 void es_desk_let_go(int64_t hold);
@@ -37,3 +42,4 @@ void desk_seek(double seconds);
 typedef struct { const char *title, *artist, *album; double seconds, at; int runs; } Music;
 void desk_show(const Music *m);  // NULL: nothing is there to play
 void desk_end(void);
+void desk_awake(int on);  // only when it changes

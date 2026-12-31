@@ -1,0 +1,219 @@
+/// The loop from the sound to the picture: what is still to come is heard, a picture of the right moment is drawn, and the
+/// window gets the newest one. Nothing here waits, and nothing is shared with the sound but the calls that never wait.
+namespace earshine
+
+/// From one picture to the next.
+priv const EACH_NS: u64 = 16666667
+/// So much is heard in one turn of the window's loop: about 170 ms, so that it never takes long.
+priv const LOOKS: u64 = 16
+/// The one place in a window that a picture of the graphics chip goes to, on the Mac.
+priv const SLOT: ui.ExternalSlot = ui.ExternalSlot { raw: 1u32 }
+
+@derive(Copy, Eq)
+priv enum Engine { Off, Opens, On }
+
+pub struct Paint {
+    priv folder: str                  // where the visuals are
+    priv mac: bool
+    priv engine: Engine = .Off
+    // The visual.
+    priv asked: str = ""              // the last one that the engine was given
+    priv coming: Option<visual.Visual> = .None
+    priv params: Vec<u8> = []         // the settings of the one that is drawn
+    priv ready: bool = false
+    // The sound.
+    priv ears: ears.Ears
+    priv rate: u32 = 0
+    priv dropped: u64 = 0
+    priv some: Vec<f32> = []
+    priv heard: ears.Signals
+    priv given: visual.Given
+    // The picture.
+    priv last: u64 = 0                // when the last one was due
+    priv before: u64 = 0              // and the last turn of the loop
+    priv time: f64 = 0.0              // seconds that the visual has run
+    priv count: u64 = 0
+    priv work: u64 = 0                // pictures that are on their way
+    priv win: Option<Win> = .None     // the window that has it
+    priv held: ui.ImageId = ui.ImageId.none()
+    priv rgba: Vec<u8> = []
+    /// For the report: pictures shown, and the graphics chip's time for them.
+    pub shown: u64 = 0
+    pub took: u64 = 0
+}
+
+pub fn Paint.new(folder: str) -> Paint {
+    Paint { folder: folder.clone(), mac: std.os.target() is .MacOs, ears: ears.Ears.new(48000), heard: ears.Signals.new(), given: visual.Given.new() }
+}
+
+/// One turn. Call it often.
+pub fn Paint.turn(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, now: u64)
+    needs { std.sys.Fs, ui.WindowHost, ui.MacUnsafeHost, sound.Out, visual.Gpu }
+{
+    let to = if a.picture() == .Some(.Glass) { Win.Main } else { Win.Visual }
+    if p.win is .Some(w) { if w != to || a.picture() == .None { p.let_go(mut a, mut r) } }
+    if !a.eyes.opens() {
+        p.close(mut a, mut r)
+        return
+    }
+    if p.engine != .On {
+        let got = visual.Gpu.open(if p.mac { 0 } else { 1 })
+        p.engine = if got == visual.DONE { .On } else { .Opens }
+        if got == visual.FAILED {
+            p.close(mut a, mut r)
+            on(mut a, .Chip { news: .None })
+        }
+        return
+    }
+    if visual.Gpu.lost() == 1 {
+        p.close(mut a, mut r)
+        on(mut a, .Chip { news: .Lost })
+        return
+    }
+    p.prepare(mut a)
+    let paints = a.paints()
+    let since = std.f64.min((now - p.before).to_f64() / 1.0e9, 0.1)
+    p.before = now
+    if paints { p.listen(a, now, since) }
+    p.show(mut a, mut r, to)
+    if paints && p.ready { p.draw(a, r, to, now, since) }
+}
+
+/// How long the window's loop may sleep, in milliseconds.
+pub fn Paint.rest(p: Paint, a: App, now: u64) -> u64 {
+    if p.engine != .On || !a.paints() { return 1000 / TICKS_PER_SECOND }
+    if p.work > 0 { return 2 }
+    let due = p.last + EACH_NS
+    if now >= due { 1 } else { std.num.min((due - now) / 1000000 + 1, 16) }
+}
+
+/// Gives everything back.
+pub fn Paint.close(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, visual.Gpu } {
+    if p.engine == .Off { return }
+    p.let_go(mut a, mut r)
+    visual.Gpu.close()
+    p.engine = .Off
+    p.asked = ""
+    p.coming = .None
+    p.ready = false
+    p.work = 0
+    p.rgba = []
+}
+
+fn Paint.let_go(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
+    let .Some(w) = p.win else { return }
+    let (mac, held) = (p.mac, p.held)
+    let _ = r.with_window(w) { mut it => if mac { it.clear_external(SLOT) } else { it.release_image(held) } }
+    p.win = .None
+    p.held = ui.ImageId.none()
+    a.eyes.image = ui.ImageId.none()
+    a.changes += 1
+}
+
+/// Has the visual made ready that is wanted now. Until then the one before goes on.
+fn Paint.prepare(mut p: Paint, mut a: App) needs { std.sys.Fs, visual.Gpu } {
+    if p.coming is .Some(v) {
+        let how = visual.Gpu.loaded()
+        if how == visual.WORKING { return }
+        let news = Chip.Ready { name: v.name.clone() }
+        if how == visual.DONE {
+            p.params = visual.pack_params(v)
+            p.ready = true
+        } else {
+            let said: Vec<u8> = Vec.filled(4096, 0)
+            let n = std.num.min(visual.Gpu.error(mut said), said.len())
+            news = .Refused { why: v.complaint(std.text.from_utf8_lossy(said[0..n])) }
+        }
+        let current = v.id == a.eyes.id
+        p.coming = .None
+        // Meanwhile another one may be wanted.
+        if current { on(mut a, .Chip { news }) }
+    }
+    if a.eyes.id == p.asked || !a.eyes.opens() { return }
+    let id = a.eyes.id.clone()
+    let text = std.sys.Fs.read_text("${p.folder}/${id}.wgsl") catch { _ => {
+        on(mut a, .Chip { news: .Refused { why: "Its file cannot be read." } })
+        return
+    } }
+    let v = visual.load(id, text) catch { e => {
+        on(mut a, .Chip { news: .Refused { why: e.text() } })
+        return
+    } }
+    if visual.Gpu.load(std.bytes.of_str(v.wgsl)) == 1 {
+        p.asked = id
+        p.coming = .Some(move v)
+    }
+}
+
+/// Hears what is still to come, and says what is heard now.
+fn Paint.listen(mut p: Paint, a: App, now: u64, since: f64) needs { sound.Out } {
+    let rate = sound.Out.rate()
+    let heard = sound.Out.heard(now)
+    let from = if heard > 0 { heard.to_u64() } else { 0 }
+    // Asked first, so that nothing old is kept.
+    let redone = sound.Out.redone()
+    let dropped = sound.Out.dropped()
+    if rate != p.rate && rate > 0 {
+        p.ears = ears.Ears.new(rate)
+        p.ears.start(from)
+        p.rate = rate
+        p.some = Vec.filled(ears.STEP * 2 * std.num.max<u64>((rate / 48000).to_u64(), 1), 0.0)
+    }
+    if dropped != p.dropped {
+        p.dropped = dropped
+        p.ears.start(dropped)
+    } else if redone != std.u64.MAX { p.ears.forget_after(redone) }
+    // Nobody looked for a while. A second is enough to know how loud the song is.
+    let late = std.num.min<u64>(rate.to_u64() / 2, 32768)
+    if from > p.ears.wants() + late { p.ears.start(std.num.max(from - std.num.min(from, late * 3 / 2), dropped)) }
+    for _ in 0..LOOKS {
+        let n = if p.some.is_empty() { 0 } else { sound.Out.ahead(p.ears.wants(), mut p.some) }
+        if n > 0 { p.ears.feed(p.some[0..n * 2]) }
+        if n * 2 < p.some.len() { break }
+    }
+    if a.playing && heard >= 0 { p.ears.read(from, mut p.heard) } else { p.heard.rest(since.to_f32()) }
+}
+
+/// Gives the window the newest picture.
+fn Paint.show(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, to: Win) needs { ui.WindowHost, ui.MacUnsafeHost, visual.Gpu } {
+    if !r.is_open(to) { return }
+    let (tag, w, h, took) = (0u64, 0u32, 0u32, 0u64)
+    let got = visual.Gpu.newest(mut tag, mut w, mut h, mut took)
+    if got == 0 { return }
+    p.work = p.count - tag
+    let first = p.held.is_none()
+    let (mac, held) = (p.mac, p.held)
+    if !mac {
+        let need = w.to_u64() * h.to_u64() * 4
+        if p.rgba.len() != need { p.rgba = Vec.filled(need, 0) }
+        if visual.Gpu.pixels(mut p.rgba) == 0 { return }
+    }
+    let _ = r.with_window(to) { mut it =>
+        if !mac { held = it.replace_image(held, p.rgba, w.to_u64(), h.to_u64()) } else if it.bind_external(SLOT, .MetalTexture, got, true) { held = ui.ImageId.external(SLOT) }
+    }
+    if held.is_none() { return }
+    p.held = held
+    p.win = .Some(to)
+    p.shown += 1
+    p.took += took
+    a.eyes.image = held
+    if first { a.changes += 1 }
+    r.invalidate(to)
+}
+
+/// Starts the next picture when it is time for it.
+fn Paint.draw(mut p: Paint, a: App, r: ui.app.Runner<Win, Msg>, to: Win, now: u64, since: f64) needs { ui.WindowHost, visual.Gpu } {
+    p.time += since
+    if now < p.last + EACH_NS { return }
+    let .Some(it) = r.window(to) else { return }
+    let (w, h) = if to == .Main { a.glass() } else { (it.w, it.h) }
+    let (pw, ph) = (std.f32.round(w * it.scale).to_u32(), std.f32.round(h * it.scale).to_u32())
+    if pw == 0 || ph == 0 { return }
+    p.given.next(p.heard, p.time, a.eyes.calm())
+    visual.Gpu.sound(p.given.heard, p.given.past)
+    if visual.Gpu.draw(pw, ph, visual.pack_frame(pw, ph, p.time, it.scale), p.given.sound, p.params, p.count + 1) != 1 { return }
+    p.given.taken()
+    p.count += 1
+    p.work += 1
+    p.last = if now - p.last > 2 * EACH_NS { now } else { p.last + EACH_NS }
+}

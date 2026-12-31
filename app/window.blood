@@ -2,7 +2,11 @@
 namespace earshine
 
 @derive(Copy, Eq, Show)
-pub enum Win { Main }
+pub enum Win {
+    Main
+    /// The visual's own, there only while the visual is in it.
+    Visual
+}
 
 pub enum Msg {
     /// Comes TICKS_PER_SECOND times a second.
@@ -38,11 +42,28 @@ pub enum Msg {
     Ask { dialog: Dialog }
     Press { button: Button, by: look.By }
     Turn { bar: Bar, turn: look.Turn }
+    Chip { news: Chip }
+    /// The visual's window is to be closed.
+    Shut
+    /// And the player's.
+    Quit
+    /// The size and place of the visual's window.
+    Place { x: f64, y: f64, w: f64, h: f64 }
+    /// The player's window became full, or it no longer is.
+    Big { on: bool }
+    /// A window that nobody can see now.
+    Hidden { win: Win, on: bool }
+    /// The system wants little motion.
+    Still { on: bool }
+    /// The pointer moved over the picture, or went away from it.
+    Near { on: bool }
+    /// Someone came to its small keys with Tab, or went on.
+    Tabbed { on: bool }
 }
 
-/// `Enough` stops the finding of music.
+/// `Enough` stops the finding of music. The last seven are for the visual: `Small` leaves full screen.
 @derive(Copy, Eq, Show)
-pub enum Button { Previous, Play, Stop, Next, Shuffle, Repeat, Files, Folder, Save, Enough }
+pub enum Button { Previous, Play, Stop, Next, Shuffle, Repeat, Files, Folder, Save, Enough, Full, Own, Small, Another, Earlier, Visuals, Calm }
 
 @derive(Copy, Eq, Show)
 pub enum Bar { Place, Volume }
@@ -82,11 +103,15 @@ pub struct App {
     pub output: bool = true
     pub list: List = List {}
     pub art: Art = Art {}
+    pub eyes: Eyes = Eyes {}
     /// A file dialog to open.
     pub dialog: Option<Dialog> = .None
     /// The window's size, or 0 for the usual one.
     pub width: f64 = 0.0
     pub height: f64 = 0.0
+    priv big: bool = false            // it is full, and that size is not for the next time
+    priv keep_w: f64 = 0.0
+    priv keep_h: f64 = 0.0
     /// There is something to save now. `saved` answers it.
     pub due: bool = false
     /// The session on disk must stay as it is.
@@ -115,6 +140,7 @@ pub struct App {
     pub aloud: str = ""
     priv cover_of: u64 = 0            // the track whose cover was asked for
     priv cover_left: u64 = 0          // so long the last cover may still stay
+    priv over: bool = false           // the player's window is to close
     priv changes: u64 = 0
     priv seen: Seen = Seen {}
 }
@@ -164,7 +190,8 @@ pub fn App.new(move s: Session, seed: u64) -> App {
     }
     let a = App {
         player: Player.new(core.Playlist.of(s.tracks), seed), volume: s.volume, at: s.at
-        width: s.width, height: s.height, locked: s.locked, read_only: s.locked && s.note != ""
+        width: s.width, height: s.height, locked: s.locked, read_only: s.locked && s.note != "", keep_w: s.width, keep_h: s.height
+        eyes: Eyes { on: s.visuals, spot: if s.own { .Own } else { .Glass }, id: s.visual.clone(), calmed: s.calm, w: s.own_w, h: s.own_h, at: s.own_at }
     }
     if s.note != "" { a.say(s.note) }
     let ids = a.player.list.ids()
@@ -187,7 +214,9 @@ pub fn App.resume(mut a: App) {
 pub fn App.session(a: App) -> Session {
     let s = Session {
         at: a.at, volume: a.volume, shuffle: a.player.order.shuffles(), repeat: a.player.order.repeats()
-        width: a.width, height: a.height, locked: a.locked
+        width: a.keep_w, height: a.keep_h, locked: a.locked
+        visuals: a.eyes.on, visual: a.eyes.id.clone(), calm: a.eyes.calmed, own_w: a.eyes.w, own_h: a.eyes.h, own_at: a.eyes.at
+        own: (if a.eyes.spot == .Full { a.eyes.back } else { a.eyes.spot }) == .Own
     }
     if a.player.now() is .Some(t) { s.playing = a.player.list.index_of(t.id) }
     if s.playing == .None { s.at = 0.0 }
@@ -213,7 +242,7 @@ priv fn App.say(mut a: App, text: str) {
     a.message_left = MESSAGE_TICKS
 }
 
-priv fn App.changed(mut a: App) { if a.save_left == 0 { a.save_left = SAVE_TICKS } }
+fn App.changed(mut a: App) { if a.save_left == 0 { a.save_left = SAVE_TICKS } }
 
 priv fn App.open(mut a: App, at: f64) {
     a.at = at
@@ -470,6 +499,7 @@ pub fn update(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>) {
         a.loose = false
         c.focus(ui.Id.none())
     }
+    if a.over { c.quit() }
 }
 
 pub fn on(mut a: App, m: Msg) {
@@ -477,6 +507,7 @@ pub fn on(mut a: App, m: Msg) {
     let asked = m is .Next || m is .Previous
     take(mut a, m)
     // The list goes along with the music, unless the person looks at another part of it.
+    if a.player.order.current() != was { a.eyes.name_left = NAME_TICKS }
     if a.player.order.current() != was && !a.list.held() { a.show_playing(asked, was) }
 }
 
@@ -490,9 +521,12 @@ priv fn App.show_playing(mut a: App, asked: bool, was: Option<u64>) {
 
 fn take(mut a: App, m: Msg) {
     // These come all the time, and seldom change anything.
-    if !(m is .Tick || m is .Heard { .. } || m is .Size { .. }) { a.changes += 1 }
+    if !(m is .Tick || m is .Heard { .. } || m is .Size { .. } || m is .Near { .. } || m is .Place { .. } || m is .Hidden { .. }) { a.changes += 1 }
+    let shown = (a.eyes.keys_show(), a.strip(), a.eyes.said())
+    defer { if (a.eyes.keys_show(), a.strip(), a.eyes.said()) != shown { a.changes += 1 } }
     match m {
         .Tick => {
+            a.eyes.tick(a.playing)
             if a.message_left > 0 {
                 a.message_left -= 1
                 if a.message_left == 0 {
@@ -539,6 +573,7 @@ fn take(mut a: App, m: Msg) {
                 .Files => on(mut a, .Ask { dialog: .Files })
                 .Folder => on(mut a, .Ask { dialog: .Folder })
                 .Save => on(mut a, .Ask { dialog: .Save })
+                _ => a.look_at(button)
             }
         }
         .Turn { bar, turn } => {
@@ -592,6 +627,8 @@ fn take(mut a: App, m: Msg) {
             let _ = a.list.on(.Scroll { to }, a.player.list.ids())
         }
         .Ask { dialog } => if a.answering == .None {
+            // It opens at the player's window, which full screen would hide.
+            a.eyes.leave()
             a.answering = .Some(dialog)
             a.dialog = .Some(dialog)
         }
@@ -687,10 +724,41 @@ fn take(mut a: App, m: Msg) {
             if w == a.width && h == a.height { return }
             a.width = w
             a.height = h
+            if !a.big {
+                a.keep_w = w
+                a.keep_h = h
+            }
             a.changes += 1
             a.changed()
             a.fit()
         }
+        .Big { on } => a.big = on
+        .Chip { news } => {
+            if news is .Ready { name } { if a.eyes.turned { a.aloud = name.clone() } }
+            a.eyes.hear(news)
+            let why = a.eyes.why.clone()
+            if why != "" { a.say(why) }
+        }
+        .Shut => {
+            a.eyes.go(.Glass)
+            a.changed()
+        }
+        .Quit => a.over = true
+        .Place { x, y, w, h } => {
+            if a.eyes.spot != .Own || a.eyes.at == .Some((x, y)) && a.eyes.w == w && a.eyes.h == h { return }
+            a.eyes.at = .Some((x, y))
+            a.eyes.w = w
+            a.eyes.h = h
+            a.eyes.settle = SETTLE_TICKS
+            a.changed()
+        }
+        .Hidden { win, on } => a.eyes.unseen[if win == .Main { 0u64 } else { 1 }] = on
+        .Still { on } => a.eyes.still = on
+        .Near { on } => {
+            a.eyes.near = on
+            a.eyes.rest = 0
+        }
+        .Tabbed { on } => a.eyes.tabbed = on
     }
 }
 
@@ -770,9 +838,15 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     v.col("root", ui.Box { h: .Fill, pad: ui.Insets { left: s.edge, right: s.edge, top: s.edge }, style: v.style(ui.Style { gradient: .Some(body) }) }) { mut v =>
         v.stack("glass", ui.Box { h: .Fixed { pt: s.glass }, style: v.style(ui.Style { radius: 8.0 }) }) { mut v =>
             look.glass(mut v, place.w, s.glass)
-            on_glass(a, mut v, s, place.w)
-            look.sheen(mut v, place.w, s.glass)
+            let seen = a.picture() == .Some(.Glass) && !a.eyes.image.is_none()
+            if seen {
+                look.behind(mut v, "visual", a.eyes.image, place.w, s.glass)
+            }
+            on_glass(a, mut v, s, place.w, !seen)
+            look.sheen(mut v, place.w, s.glass, if seen { 0.35 } else { 1.0 })
+            if seen { small_keys(a, mut v, place.w, s.glass) }
         }
+        near(a, mut v)
         gap(mut v, "a", s.after_glass)
         let seconds = a.player.seconds
         let told = if seconds > 0.0 { "${clock(a.at)} of ${clock(seconds)}" } else { "" }
@@ -826,6 +900,8 @@ fn keys(a: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 'o' - up }, cmd, .Ask { dialog: .Files })
         v.key(.Char { ch: 'o' - up }, ui.Mods { cmd: true, shift: true }, .Ask { dialog: .Folder })
         v.key(.Char { ch: 's' - up }, cmd, .Ask { dialog: .Save })
+        for (ch, button) in LETTERS { v.key(.Char { ch: ch - up }, plain, .Press { button, by: .Key }) }
+        v.key(.Char { ch: 'x' - up }, shift, .Press { button: .Earlier, by: .Key })
     }
     // Where + needs Shift, its key alone is often =.
     for mods in [plain, shift] {
@@ -833,12 +909,13 @@ fn keys(a: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: '-' }, mods, .Louder { by: 0.0 - LOUDER })
     }
     v.key(.Char { ch: '=' }, plain, .Louder { by: LOUDER })
-    if a.list.held() { v.key(.Escape, plain, .List { event: .Cancel }) } else if a.lookups.len() > 0 { v.key(.Escape, plain, .Press { button: .Enough, by: .Key }) }
+    if a.picture() == .Some(.Full) { v.key(.Escape, plain, .Press { button: .Small, by: .Key }) } else if a.list.held() { v.key(.Escape, plain, .List { event: .Cancel }) } else if a.lookups.len() > 0 { v.key(.Escape, plain, .Press { button: .Enough, by: .Key }) }
 }
 
+const LETTERS: [(u32, Button); 5] = [('f', .Full), ('w', .Own), ('x', .Another), ('l', .Visuals), ('c', .Calm)]
 priv const GOES: [(ui.KeyIn, Go); 6] = [(.Up, .Up), (.Down, .Down), (.PageUp, .PageUp), (.PageDown, .PageDown), (.Home, .Home), (.End, .End)]
 
-fn on_glass(a: App, mut v: ui.View<Msg>, s: look.Sizes, w: f32) {
+fn on_glass(a: App, mut v: ui.View<Msg>, s: look.Sizes, w: f32, levels: bool) {
     let big = look.font(look.DOTS, s.title)
     let small = look.font(look.PLAIN, s.second)
     let total = a.player.seconds
@@ -852,6 +929,18 @@ fn on_glass(a: App, mut v: ui.View<Msg>, s: look.Sizes, w: f32) {
     let soft = Option.Some(look.glow_soft())
     let told = a.note()
     let deep = (s.glass - s.cover) / 2.0
+    let title = look.fit(mut v, a.name(), big, text_w - time_w - 16.0)
+    let from = look.fit(mut v, a.from(s.wide), small, text_w - of_w - 16.0)
+    // Two lines, where the other text has one. Nothing else moves for it.
+    let f = look.font(look.PLAIN, 15.0)
+    let note = if told == "" { "" } else { look.fit(mut v, told, f, text_w * 2.0 - 60.0) }
+    if !levels {
+        let long = std.f32.max(v.measure_text(title, big), if note == "" { v.measure_text(from, small) } else { std.f32.min(v.measure_text(note, f), text_w) })
+        let low = deep + s.title_h + (if note == "" { s.second_h } else { NOTE_H }) + 2.0
+        look.dim(mut v, "words", ui.Rect.new(s.cover + look.COVER_GAP * 2.0 - 8.0, 0.0, long + 16.0, low), w, s.glass)
+        let short = std.f32.max(time_w, of_w)
+        look.dim(mut v, "times", ui.Rect.new(w - look.COVER_GAP - short - 8.0, 0.0, short + 16.0, deep + s.title_h + s.second_h + 2.0), w, s.glass)
+    }
     v.row("on", ui.Box { h: .Fill, gap: look.COVER_GAP, pad: ui.Insets { left: look.COVER_GAP, right: look.COVER_GAP, top: deep } }) { mut v =>
         let round = v.style(ui.Style { radius: 4.0, clip_children: true })
         v.stack("cover", ui.Box { w: .Fixed { pt: s.cover }, h: .Fixed { pt: s.cover }, style: round }) { mut v =>
@@ -864,28 +953,78 @@ fn on_glass(a: App, mut v: ui.View<Msg>, s: look.Sizes, w: f32) {
         }
         v.col("text", ui.Box { w: .Fixed { pt: text_w }, h: .Fixed { pt: s.cover } }) { mut v =>
             v.row("top", ui.Box { h: .Fixed { pt: s.title_h }, gap: 16.0 }) { mut v =>
-                let title = look.fit(mut v, a.name(), big, text_w - time_w - 16.0)
                 v.text_box("title", title, .Fill, .Fixed { pt: s.title_h }, v.style(ui.Style { font: big, color: glow }))
                 v.text_box("time", if a.player.now() == .None { "" } else { clock(a.at) }, .Fixed { pt: time_w }, .Fixed { pt: s.title_h }, v.style(ui.Style { font: big, color: glow, text_align: .Some(.Right) }))
             }
-            if told != "" {
-                // Two lines, where the other text has one. Nothing else moves for it.
-                let f = look.font(look.PLAIN, 15.0)
-                let text = look.fit(mut v, told, f, text_w * 2.0 - 60.0)
-                v.text_box("note", text, .Fill, .Fixed { pt: 40.0 }, v.style(ui.Style { font: f, color: soft }))
+            if note != "" {
+                v.text_box("note", note, .Fill, .Fixed { pt: NOTE_H }, v.style(ui.Style { font: f, color: soft }))
                 v.describe_live_polite()
             } else {
                 v.row("under", ui.Box { h: .Fixed { pt: s.second_h }, gap: 16.0 }) { mut v =>
-                    let from = look.fit(mut v, a.from(s.wide), small, text_w - of_w - 16.0)
                     v.text_box("from", from, .Fill, .Fixed { pt: s.second_h }, v.style(ui.Style { font: small, color: soft }))
                     v.text_box("of", of, .Fixed { pt: of_w }, .Fixed { pt: s.second_h }, v.style(ui.Style { font: small, color: soft, text_align: .Some(.Right) }))
                 }
             }
-            if s.wide {
+            if s.wide && levels {
                 v.space()
                 look.level_display(mut v, "levels", text_w, [lit(b) for b in a.bars])
             }
         }
+    }
+}
+
+priv const NOTE_H: f32 = 40.0
+
+/// The picture's window, from edge to edge.
+pub fn draw_visual(a: App, mut v: ui.View<Msg>) {
+    keys(a, mut v)
+    let (w, h) = (v.width(), v.height())
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(look.glass_low()) }) }) { mut v =>
+        let there = a.picture() != .None && a.picture() != .Some(.Glass)
+        if there && !a.eyes.image.is_none() { v.image("visual", ui.Size { w, h }, a.eyes.image) }
+        let (first, second) = a.strip()
+        if first != "" {
+            look.caption(mut v, "strip", first, second, w, h)
+            v.describe_live_polite()
+        }
+        if there { small_keys(a, mut v, w, h) }
+    }
+    near(a, mut v)
+}
+
+/// Makes the last node the picture's control: Enter or two clicks make it full, and the small keys come with the pointer.
+/// In full screen every move counts, because the pointer hides when it rests.
+fn near(a: App, mut v: ui.View<Msg>) {
+    if a.picture() == .None || a.eyes.image.is_none() { return }
+    let (is, all) = (a.eyes.near, a.picture() == .Some(.Full))
+    v.describe_label("Visual ${a.eyes.name}")
+    v.on_key(.Enter, ui.Mods {}, .Press { button: .Full, by: .Key })
+    v.on_input_masked(ui.InputMask.pointer()) { move e =>
+        match e.kind {
+            .Move => if all || !is { .Send(.Near { on: true }) } else { .Pass }
+            .Leave => if is { .Send(.Near { on: false }) } else { .Pass }
+            .Down { clicks, .. } => if clicks == 2 { .Send(.Press { button: .Full, by: .Pointer }) } else { .Pass }
+            _ => .Pass
+        }
+    }
+}
+
+/// In the lower right corner of the picture.
+fn small_keys(a: App, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let spot = a.picture() ?? .Glass
+    let show = a.eyes.keys_show()
+    if a.eyes.said() != "" { look.tag(mut v, "said", a.eyes.said(), w, h, 3) }
+    look.corner(mut v, "keys", w, h, 3) { mut v =>
+        small_key(mut v, show, "next", "Next visual", .Another, .Another)
+        if spot == .Own { small_key(mut v, show, "own", "Back into the player", .Inside, .Own) } else { small_key(mut v, show, "own", "Window of its own", .Outside, .Own) }
+        if spot == .Full { small_key(mut v, show, "full", "Leave full screen", .Small, .Small) } else { small_key(mut v, show, "full", "Full screen", .Full, .Full) }
+    }
+}
+
+fn small_key(mut v: ui.View<Msg>, show: bool, key: str, label: str, icon: look.Icon, button: Button) {
+    look.glass_key(mut v, key, label, icon, show) { by => .Press { button, by } }
+    v.on_input_masked(ui.InputMask.focus_change()) { move e =>
+        match e.kind { .Focus => .Send(.Tabbed { on: true }), .Blur => .Send(.Tabbed { on: false }), _ => .Pass }
     }
 }
 

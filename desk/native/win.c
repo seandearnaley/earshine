@@ -7,10 +7,11 @@
 #include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <dwmapi.h>
 #include <stdlib.h>
 #include <string.h>
 
-static HWND window;
+static HWND window;  // the player's
 static double points = 1;  // pixels in a point
 
 static char *utf8(const wchar_t *w, size_t *len) {  // with its zero
@@ -106,7 +107,7 @@ static IDropTarget target = {&calls};
 
 static BOOL CALLBACK look(HWND h, LPARAM out) {
     wchar_t name[32];
-    if (!GetClassNameW(h, name, 32) || wcscmp(name, L"BloodUiWindowClass")) return TRUE;
+    if (h == window || !GetClassNameW(h, name, 32) || wcscmp(name, L"BloodUiWindowClass")) return TRUE;
     *(HWND *)out = h;
     return FALSE;
 }
@@ -115,10 +116,10 @@ void *desk_window(void) { return window; }
 
 uint32_t es_desk_attach(double scale) {
     if (scale > 0) points = scale;
+    if (window && IsWindow(window)) return 1;
     HWND h = NULL;
     EnumThreadWindows(GetCurrentThreadId(), look, (LPARAM)&h);
     if (!h) return 0;
-    if (h == window) return 1;
     if (FAILED(OleInitialize(NULL))) return 0;
     window = h;
     return SUCCEEDED(RegisterDragDrop(h, &target));
@@ -208,6 +209,61 @@ uint32_t es_desk_pick(uint32_t kind, const uint8_t *name, size_t len) {
     static const char why[] = "There is not enough memory for a file dialog.";
     desk_picked('N', why, sizeof why);
     return 1;
+}
+
+// ------------------------------------------------------------------ the windows and the display
+
+static int cloaked(HWND h) {  // on another desktop, say
+    DWORD c = 0;
+    return SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &c, sizeof c)) && c;
+}
+
+// One window that hides ours whole. Several that do it together are not looked for.
+static int covered(HWND h) {
+    RECT ours, theirs, both;
+    if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &ours, sizeof ours))) return 0;
+    for (HWND o = GetWindow(h, GW_HWNDPREV); o; o = GetWindow(o, GW_HWNDPREV)) {
+        if (!IsWindowVisible(o) || IsIconic(o) || cloaked(o)) continue;
+        // Something may shine through these. Not through ours, though they have such a style too.
+        DWORD whose = 0;
+        GetWindowThreadProcessId(o, &whose);
+        if (whose != GetCurrentProcessId() && GetWindowLongPtrW(o, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP)) continue;
+        if (FAILED(DwmGetWindowAttribute(o, DWMWA_EXTENDED_FRAME_BOUNDS, &theirs, sizeof theirs))) continue;
+        if (IntersectRect(&both, &ours, &theirs) && EqualRect(&both, &ours)) return 1;
+    }
+    return 0;
+}
+
+static HWND own_window(void) {
+    HWND h = NULL;
+    if (window) EnumThreadWindows(GetCurrentThreadId(), look, (LPARAM)&h);
+    return h;
+}
+
+uint32_t es_desk_window(uint32_t own) {
+    HWND h = own ? own_window() : window;
+    if (!h || !IsWindow(h)) return 0;
+    // Full is a window without a frame, as large as its screen.
+    RECT r;
+    MONITORINFO m = {.cbSize = sizeof m};
+    int full = !(GetWindowLongPtrW(h, GWL_STYLE) & WS_THICKFRAME) && GetWindowRect(h, &r) &&
+        GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &m) && EqualRect(&r, &m.rcMonitor);
+    return 1 | (full ? 2 : 0) | (IsIconic(h) || cloaked(h) || covered(h) ? 4 : 0);
+}
+
+// The system counts, so each time only once.
+void es_desk_pointer(uint32_t show) {
+    static int gone;
+    if (gone == !show) return;
+    gone = !show;
+    ShowCursor(show != 0);
+}
+
+void desk_awake(int on) { SetThreadExecutionState(on ? ES_CONTINUOUS | ES_DISPLAY_REQUIRED : ES_CONTINUOUS); }
+
+uint32_t es_desk_still(void) {
+    BOOL moves = TRUE;
+    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &moves, 0) && !moves;
 }
 
 // ------------------------------------------------------------------ tests

@@ -28,7 +28,8 @@ static const char *const names[ATOMS] = {
     "XdndAware", "XdndEnter", "XdndPosition", "XdndStatus", "XdndLeave", "XdndDrop", "XdndFinished", "XdndSelection",
     "XdndTypeList", "XdndActionCopy", "text/uri-list", "INCR", "EARSHINE_DROP"};
 
-static xcb_window_t window;  // Blood's
+static xcb_window_t window;  // the player's, made by Blood
+static xcb_window_t own;     // the visual's, the last one there was
 static xcb_connection_t *mine;
 static xcb_window_t inbox, root;
 static xcb_atom_t atoms[ATOMS];
@@ -162,8 +163,10 @@ xcb_generic_event_t *xcb_poll_for_event(xcb_connection_t *c) {
         xcb_generic_event_t *e = real(c);
         if (!e) return NULL;
         int type = e->response_type & 0x7f;
-        if (!window && type == XCB_CONFIGURE_NOTIFY) window = ((xcb_configure_notify_event_t *)e)->window;
-        if (!window && type == XCB_EXPOSE) window = ((xcb_expose_event_t *)e)->window;
+        xcb_window_t w = type == XCB_CONFIGURE_NOTIFY ? ((xcb_configure_notify_event_t *)e)->window
+                       : type == XCB_EXPOSE ? ((xcb_expose_event_t *)e)->window : 0;
+        if (!window) window = w;
+        else if (w && w != window) own = w;
         if (!mine || type != XCB_CLIENT_MESSAGE || !dragged((const xcb_client_message_event_t *)e)) return e;
         free(e);
     }
@@ -211,6 +214,12 @@ uint32_t es_desk_attach(double scale) {
     xcb_flush(c);
     return 1;
 }
+
+xcb_connection_t *desk_x(xcb_window_t *root_window) {
+    *root_window = root;
+    return mine;
+}
+xcb_window_t desk_x_window(int of_visual) { return of_visual ? own : window; }
 
 // ------------------------------------------------------------------ dialogs
 

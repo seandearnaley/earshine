@@ -4,7 +4,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 
-static NSWindow *__weak window;
+static NSWindow *__weak window;  // the player's
 
 static NSDictionary *files_only(void) { return @{NSPasteboardURLReadingFileURLsOnlyKey: @YES}; }
 
@@ -59,6 +59,7 @@ uint32_t es_desk_attach(double scale) {
     (void)scale;
     Class c = NSClassFromString(@"UiMetalView");
     if (!c || !NSApp) return 0;
+    if (window) return 1;
     for (NSWindow *w in NSApp.windows) {
         NSView *v = w.contentView ? find(w.contentView, c) : nil;
         if (!v) continue;
@@ -111,6 +112,33 @@ uint32_t es_desk_pick(uint32_t kind, const uint8_t *name, size_t len) {
     }];
     return 1;
 }
+
+// ------------------------------------------------------------------ the windows and the display
+
+static NSWindow *own_window(void) {
+    Class c = NSClassFromString(@"UiMetalView");
+    for (NSWindow *w in c ? NSApp.windows : @[])
+        if (w != window && (w.isVisible || w.isMiniaturized) && w.contentView && find(w.contentView, c)) return w;
+    return nil;
+}
+
+uint32_t es_desk_window(uint32_t own) {
+    NSWindow *w = own ? own_window() : window;
+    if (!w) return 0;
+    return 1 | (w.styleMask & NSWindowStyleMaskFullScreen ? 2 : 0) | (w.occlusionState & NSWindowOcclusionStateVisible ? 0 : 4);
+}
+
+// The system shows it again by itself as soon as it moves.
+void es_desk_pointer(uint32_t show) { [NSCursor setHiddenUntilMouseMoves:!show]; }
+
+void desk_awake(int on) {
+    static id<NSObject> held;
+    if (held) [NSProcessInfo.processInfo endActivity:held];
+    held = on ? [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityIdleDisplaySleepDisabled | NSActivityUserInitiatedAllowingIdleSystemSleep
+                                                             reason:@"Showing a visual in full screen"] : nil;
+}
+
+uint32_t es_desk_still(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
 
 void es_desk_fake_drop(const uint8_t *paths, size_t len) {
     @autoreleasepool {

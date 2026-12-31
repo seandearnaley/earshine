@@ -1,4 +1,4 @@
-/// Dropped files, file dialogs and media keys. All of it comes back as events, so that nothing here holds up the window.
+/// Dropped files, file dialogs, media keys and what else the system knows of the windows. All that happens comes back as events, so that nothing here holds up the window.
 namespace desk
 
 pub extern service Desk {
@@ -9,6 +9,10 @@ pub extern service Desk {
     fn playing(title: [u8], artist: [u8], album: [u8], seconds: f64, at: f64, runs: u32) = "es_desk_playing"
     fn nothing() = "es_desk_nothing"
     fn close() = "es_desk_close"
+    fn window(own: u32) -> u32 = "es_desk_window"
+    fn pointer(show: u32) = "es_desk_pointer"
+    fn awake(on: u32) = "es_desk_awake"
+    fn still() -> u32 = "es_desk_still"
     fn fake_drop(paths: [u8]) = "es_desk_fake_drop"
     fn fake_no_bus() = "es_desk_fake_no_bus"
     fn fake_bus(address: [u8]) = "es_desk_fake_bus"
@@ -81,6 +85,30 @@ pub fn hold(path: str) -> Hold needs { Files } {
     if number > 0 { .Ours { number } } else if number == 0 { .Taken } else { .Unknown }
 }
 pub fn let_go(hold: Hold) needs { Files } { if hold is .Ours { number } { Files.let_go(number) } }
+
+/// What the system knows of a window.
+@derive(Copy, Eq, Show)
+pub struct Window {
+    there: bool
+    full: bool
+    /// Nobody can see it: it is minimised, on another desktop, or behind other windows. In doubt it is seen.
+    hidden: bool
+}
+
+/// The player's window, or the visual's `own` one. On the window's thread.
+pub fn window(own: bool) -> Window needs { Desk } {
+    let bits = Desk.window(if own { 1 } else { 0 })
+    Window { there: bits & 1 != 0, full: bits & 2 != 0, hidden: bits & 4 != 0 }
+}
+
+/// Hides the pointer over the visual's window, and shows it again.
+pub fn pointer(show: bool) needs { Desk } { Desk.pointer(if show { 1 } else { 0 }) }
+
+/// Keeps the display from going dark, until it is told otherwise or the program ends.
+pub fn keep_awake(on: bool) needs { Desk } { Desk.awake(if on { 1 } else { 0 }) }
+
+/// Whether the system is set to little motion. The first answer may come a moment later, and is false until then.
+pub fn still() -> bool needs { Desk } { Desk.still() == 1 }
 
 /// The window has gone.
 pub fn close() needs { Desk } { Desk.close() }

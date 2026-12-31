@@ -1,0 +1,302 @@
+/// The visualizer as the windows see it: where it is, which visual it shows, and when a picture is wanted. The graphics chip
+/// itself is asked in paint.blood.
+namespace earshine
+
+@derive(Copy, Eq, Show)
+pub enum Spot { Glass, Own, Full }
+
+/// What is heard of the graphics chip.
+pub enum Chip {
+    /// The visual with this name can be shown.
+    Ready { name: str }
+    /// There is none, or it does not come back.
+    None
+    Lost
+    /// It does not take the visual.
+    Refused { why: str }
+}
+
+pub const NO_CHIP: str = "Visuals need a graphics card that Earshine can use. The music plays on."
+
+/// So long the system has to make a window full, or to take it back.
+pub const FULL_TICKS: u64 = 3 * TICKS_PER_SECOND
+/// So long after Pause the picture comes to rest, a new track's name stays, and a pointer that rests is seen.
+priv const SETTLE_TICKS: u64 = 2 * TICKS_PER_SECOND
+priv const SAID_TICKS: u64 = 2 * TICKS_PER_SECOND
+priv const NAME_TICKS: u64 = 4 * TICKS_PER_SECOND
+priv const REST_TICKS: u64 = 2 * TICKS_PER_SECOND
+/// A lost chip is asked for again after so many seconds, one after the other.
+priv const WAITS: [u64; 3] = [1, 2, 4]
+/// When it has worked this long, it starts from the beginning.
+priv const WELL_TICKS: u64 = 10 * TICKS_PER_SECOND
+
+pub struct Eyes {
+    pub on: bool = true
+    pub spot: Spot = .Glass
+    /// The visual. Empty when there is none.
+    pub id: str = ""
+    /// What it is called.
+    pub name: str = ""
+    /// What the person chose. Without that the system says it, see `calm`.
+    pub calmed: Option<bool> = .None
+    /// Why there is no picture, or empty. It is cleared by asking for one.
+    pub why: str = ""
+    /// The last picture, in the window it is shown in.
+    pub image: ui.ImageId = ui.ImageId.none()
+    /// Its own window's size, 0 for the usual one, and its place.
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    pub at: Option<(f64, f64)> = .None
+    /// The player's window is known to the system, so that a second one is not taken for it.
+    pub apart: bool = false
+    priv ids: Vec<str> = []
+    priv turned: bool = false         // its name is to be said when it is there
+    priv telling: str = ""
+    priv telling_left: u64 = 0
+    priv back: Spot = .Glass          // where Escape leads
+    priv still: bool = false          // the system wants little motion
+    priv ready: bool = false
+    priv tries: u64 = 0               // since the chip was lost
+    priv wait: u64 = 0                // ticks until it is asked for again
+    priv well: u64 = 0                // ticks since it works
+    priv settle: u64 = SETTLE_TICKS
+    priv was_full: bool = false       // what the system said last
+    priv asked: Option<bool> = .None  // what we want it to say
+    priv patience: u64 = 0            // ticks it still has for that
+    priv near: bool = false           // the pointer is over the picture
+    priv rest: u64 = 0                // ticks since it moved
+    priv tabbed: bool = false         // the keyboard is at the small keys
+    priv name_left: u64 = 0
+    priv unseen: [bool; 2] = [false, false]  // the player's window, and its own
+}
+
+/// The visuals there are. The one from the last session may be gone.
+pub fn Eyes.offer(mut e: Eyes, ids: [str]) {
+    e.ids = std.slice.to_vec(ids)
+    if !e.ids.contains(e.id) { e.id = if e.ids.is_empty() { "" } else { e.ids[0].clone() } }
+}
+
+/// Where the picture is, or would be as soon as there is one.
+pub fn Eyes.place(e: Eyes) -> Option<Spot> { if e.on && e.why == "" && e.id != "" { .Some(e.spot) } else { .None } }
+
+/// The graphics chip is needed now. When it is not, its memory is given back.
+pub fn Eyes.opens(e: Eyes) -> bool { e.place() is .Some(_) && e.wait == 0 }
+
+pub fn Eyes.calm(e: Eyes) -> bool { e.calmed ?? e.still }
+
+/// Whether the pointer is to be seen.
+pub fn Eyes.pointer(e: Eyes) -> bool { e.place() != .Some(.Full) || e.rest < REST_TICKS }
+pub fn Eyes.keys_show(e: Eyes) -> bool { e.tabbed || e.near && e.pointer() }
+
+/// What was just changed, for a moment: the visual's name, or calm.
+pub fn Eyes.said(e: Eyes) -> str { if e.telling_left > 0 { e.telling.clone() } else { "" } }
+fn Eyes.tell(mut e: Eyes, what: str) {
+    e.telling = what.clone()
+    e.telling_left = SAID_TICKS
+}
+
+/// The picture is wanted here from now on.
+fn Eyes.go(mut e: Eyes, to: Spot) {
+    if to == .Full && e.spot != .Full { e.back = e.spot }
+    if to != e.spot {
+        e.near = false
+        e.tabbed = false
+        e.rest = 0
+    }
+    // The other window does not have it.
+    if (to == .Glass) != (e.spot == .Glass) { e.image = ui.ImageId.none() }
+    e.spot = to
+    e.name_left = 0
+    e.want()
+}
+
+/// Someone asked for it, so it is tried again, and shown even while the music rests.
+fn Eyes.want(mut e: Eyes) {
+    if e.why != "" {
+        e.why = ""
+        e.tries = 0
+        e.wait = 0
+    }
+    e.on = true
+    e.settle = SETTLE_TICKS
+}
+
+/// Out of full screen, to where it was before.
+fn Eyes.leave(mut e: Eyes) {
+    let back = e.back
+    if e.spot == .Full { e.go(back) }
+}
+
+fn Eyes.turn(mut e: Eyes, by: u64) {
+    let n = e.ids.len()
+    if n == 0 { return }
+    let old = e.id.clone()
+    if e.on { for i in 0..n { if e.ids[i] == e.id { e.id = e.ids[(i + by) % n].clone(); break } } }
+    e.turned = true
+    e.telling_left = 0
+    // Nothing new is made ready then, which would say it.
+    if e.id == old && e.ready {
+        let name = e.name.clone()
+        e.tell(name)
+    }
+    e.want()
+}
+
+/// Gives up, until someone asks for it.
+fn Eyes.fail(mut e: Eyes, why: str) {
+    if e.spot == .Full { e.spot = e.back }
+    e.why = why.clone()
+    e.gone()
+}
+
+/// There is no picture any more.
+fn Eyes.gone(mut e: Eyes) {
+    e.ready = false
+    e.image = ui.ImageId.none()
+    e.near = false
+    e.tabbed = false
+}
+
+fn Eyes.hear(mut e: Eyes, news: Chip) {
+    match news {
+        .Ready { name } => {
+            e.ready = true
+            e.well = 0
+            e.name = name.clone()
+            if e.turned { e.tell(name) }
+            e.turned = false
+        }
+        .Refused { why } => e.fail("${e.id} cannot be shown. ${why}")
+        .None | .Lost => {
+            e.gone()
+            if news is .None && e.tries == 0 || e.tries == WAITS.len() { return e.fail(NO_CHIP) }
+            e.wait = WAITS[e.tries] * TICKS_PER_SECOND
+            e.tries += 1
+        }
+    }
+}
+
+fn Eyes.tick(mut e: Eyes, playing: bool) {
+    if e.wait > 0 { e.wait -= 1 }
+    if e.ready && e.tries > 0 {
+        e.well += 1
+        if e.well >= WELL_TICKS { e.tries = 0 }
+    }
+    // It rests from its first picture on: opening takes a while.
+    if playing { e.settle = SETTLE_TICKS } else if e.settle > 0 && !e.image.is_none() { e.settle -= 1 }
+    if e.rest < REST_TICKS { e.rest += 1 }
+    if e.name_left > 0 { e.name_left -= 1 }
+    if e.telling_left > 0 { e.telling_left -= 1 }
+    if e.asked is .Some(full) {
+        e.patience -= 1
+        if e.patience == 0 {
+            e.asked = .None
+            // It does not want to. Then the window is good enough.
+            if full && e.spot == .Full { e.spot = .Own }
+        }
+    }
+}
+
+/// The system is about to make its window full, or to take it back.
+pub fn Eyes.waits(e: Eyes) -> bool { e.asked is .Some(_) || (e.spot == .Full) != e.was_full }
+
+/// As the command line asks for it.
+pub fn Eyes.begin(mut e: Eyes, place: str, id: str) {
+    e.on = place != "off"
+    e.spot = if place == "own" { .Own } else if place == "full" { .Full } else { .Glass }
+    if e.ids.contains(id) { e.id = id.clone() }
+}
+
+/// Its window was just opened.
+pub fn Eyes.opened_window(mut e: Eyes) {
+    e.was_full = false
+    e.asked = .None
+    e.unseen[1] = false
+}
+
+/// The system says whether its window is full. True when it is to be asked to change that.
+pub fn Eyes.seen(mut e: Eyes, full: bool) -> bool {
+    if e.asked is .Some(want) {
+        // It may take a second, and the person may want something else by then.
+        if full != want { return false }
+        e.asked = .None
+        e.was_full = full
+    }
+    if full == (e.spot == .Full) {
+        e.was_full = full
+        return false
+    }
+    if full != e.was_full {
+        // Not by us: there are buttons for it on every system.
+        e.was_full = full
+        let to = if full { Spot.Full } else { e.back }
+        e.go(to)
+        return false
+    }
+    e.asked = .Some(!full)
+    e.patience = FULL_TICKS
+    true
+}
+
+// ------------------------------------------------------------------ in the player
+
+/// Where the picture is. Both windows go by this, so there is never a second one.
+pub fn App.picture(a: App) -> Option<Spot> { a.eyes.place() }
+
+/// How large the glass is, in points.
+pub fn App.glass(a: App) -> (f32, f32) {
+    let (w, h) = (a.w(), a.h())
+    (list_place(w, h).w, look.sizes(w, h).glass)
+}
+
+/// Whether the lights of the level display are to be seen.
+pub fn App.shows_levels(a: App) -> bool { look.sizes(a.w(), a.h()).wide && (a.picture() != .Some(.Glass) || a.eyes.image.is_none()) && !a.eyes.unseen[0] }
+
+/// Whether the next picture is wanted.
+pub fn App.paints(a: App) -> bool {
+    let .Some(spot) = a.picture() else { return false }
+    a.eyes.wait == 0 && !a.eyes.unseen[if spot == .Glass { 0u64 } else { 1 }] && (a.playing || a.eyes.settle > 0)
+}
+
+/// The display is not to go dark: there is music to look at, all over the screen.
+pub fn App.awake(a: App) -> bool { a.playing && a.picture() == .Some(.Full) }
+
+/// What is said over the picture in the visual's window: two lines, or none.
+pub fn App.strip(a: App) -> (str, str) {
+    if a.picture() != .Some(.Full) { return ("", "") }
+    let note = a.note()
+    if note != "" { return (note, "") }
+    if a.eyes.name_left > 0 { (a.name(), a.from(false)) } else { ("", "") }
+}
+
+/// What the keys do that are for the visual.
+fn App.look_at(mut a: App, button: Button) {
+    match button {
+        .Full => if a.picture() == .Some(.Full) { a.eyes.leave() } else { a.eyes.go(.Full) }
+        .Own => if a.picture() == .Some(.Own) { a.eyes.go(.Glass) } else { a.eyes.go(.Own) }
+        .Small => a.eyes.leave()
+        .Another => a.eyes.turn(1)
+        .Earlier => {
+            let last = std.num.max<u64>(a.eyes.ids.len(), 1) - 1
+            a.eyes.turn(last)
+        }
+        .Visuals => if a.picture() == .None { a.eyes.want() } else {
+            a.eyes.leave()
+            a.eyes.on = false
+            a.eyes.gone()
+        }
+        .Calm => {
+            a.eyes.calmed = .Some(!a.eyes.calm())
+            a.eyes.settle = SETTLE_TICKS
+            a.eyes.tell(if a.eyes.calm() { "Calm on" } else { "Calm off" })
+        }
+        _ => ()
+    }
+    // Eyes see it. For ears it has to be said.
+    a.aloud = match button {
+        .Visuals => if a.eyes.on { "Visual on" } else { "Visual off" }
+        .Calm => if a.eyes.calm() { "Calm on" } else { "Calm off" }
+        _ => ""
+    }
+    a.changed()
+}

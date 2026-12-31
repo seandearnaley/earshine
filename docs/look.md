@@ -96,7 +96,7 @@ Wide from 700 pt of width and 480 of height, narrow below. The window opens at 8
 - A row: number (right-aligned at 38, further right from 1,000 tracks on), title (42% of the width), artist, length. The list's own edge is 14.
 - The scrollbar lies in the list's right edge: 6 wide, 4 from the edge, `slot` coloured, at least 28 long.
   It is there when the list is longer than its place.
-- Later, stage 3's visual fills the glass, and stage 5's editor takes the place of the list. The keys stay where they are.
+- A visual fills the glass (see The visualizer). Later, stage 5's editor takes the place of the list. The keys stay where they are.
 
 ## Shapes
 
@@ -110,6 +110,38 @@ Wide from 700 pt of width and 480 of height, narrow below. The window opens at 8
 - **Focus ring:** Blood's own, 1.5 wide in the colour of the text, 3.5 outside the key, the knob or the list. Only for who came with
   Tab: a click gives the keyboard back to the window. Blood draws it only around a box that names the control (`focus_for`).
 - **Landing line** while dragging: 2 high, `position` coloured, with a dot of 6 at its left end.
+
+## The visualizer
+
+One picture, in one of three places. It is on at the first start.
+
+| Place | |
+|---|---|
+| On the glass | behind the cover, the title and the time, in place of the level display |
+| In a window of its own | 480x270 at first, at least 240x135. Its size and place are remembered. If its screen is gone, it opens in the usual place |
+| Full screen | that window made full. The display stays awake while music plays. A file dialog leaves it first |
+
+- **Text on it:** black at 95% under the text, and only there, as wide as the text and 40 further, where it fades out. So amber stays
+  readable (at least 4.5 to 1) on a white picture. The sheen on the glass is a third as strong.
+- **A new track in full screen:** title and artist in the lower left for 4 s, in the glass's face, larger on a larger screen.
+  Messages stand there too, since the player is hidden then. What does not fit beside the small keys goes above them.
+- **Small keys** in the picture's lower right, 36x28 each: next visual, window of its own (or back into the player), full screen (or leave
+  it). They come with the pointer or with Tab. In full screen the pointer and the keys go after 2 s of rest.
+- **The picture itself** is a control: two clicks or Enter make it full.
+- **What was changed** is said for 2 s: the visual's name after X, "Calm on" or "Calm off" after C.
+- **Paused**, the picture comes to rest in 2 s and then costs nothing. A covered or minimised window is not drawn for.
+- **Turned off**, the level display is back and the graphics memory is given back.
+- **Without a usable graphics card** the glass says "Visuals need a graphics card that Earshine can use. The music plays on." once, and
+  the level display is there. A card that goes away is asked for again after 1, 2 and 4 s. A visual that cannot be shown says why.
+
+| Keys | |
+|---|---|
+| F, or two clicks on the picture | full screen, and back |
+| W | window of its own, and back into the player |
+| X, Shift+X | next visual, the one before |
+| L | visuals on or off |
+| C | calm: slow and without flashes. The system's "reduce motion" turns it on, until C is pressed |
+| Escape | leave full screen |
 
 ## When there is nothing, or something is wrong
 
@@ -137,7 +169,8 @@ Wide from 700 pt of width and 480 of height, narrow below. The window opens at 8
 | S, R | shuffle, repeat |
 | Delete or Backspace, Alt+Up, Alt+Down | remove, move the selection |
 | Cmd or Ctrl with A, Z, O, Shift+O, S | select all, undo, add files, add a folder, save the playlist |
-| Escape | give up a drag, stop finding |
+| F, W, X, Shift+X, L, C | the visualizer, see there |
+| Escape | leave full screen, give up a drag, stop finding |
 | Tab, Shift+Tab | to the next control or the one before. There Space and Enter press it |
 | on a bar: arrows, Page Up, Page Down, Home, End | 5 s or 5%, 30 s or 20%, the start, the end |
 
@@ -148,7 +181,8 @@ Every control has a name and a state for screen readers. What is only drawn is h
 
 ## Icons
 
-Ours, drawn on a grid of 24 with lines of 2: previous, play, pause, stop, next, shuffle, repeat, repeat one, volume, volume off.
+Ours, drawn on a grid of 24 with lines of 2: previous, play, pause, stop, next, shuffle, repeat, repeat one, volume, volume off,
+next visual, window of its own, back into the player, full screen, leave full screen.
 They are in `look/icons.blood`. The same shapes on every system.
 
 ## Motion
@@ -160,7 +194,7 @@ They are in `look/icons.blood`. The same shapes on every system.
 | level display, falling | from full to nothing in 600 ms. It rises at once |
 | everything else | no motion |
 
-"Reduce motion" changes nothing here: nothing travels across the window, and a fade is no movement.
+"Reduce motion" changes nothing in the player: nothing travels across the window, and a fade is no movement. A visual turns calm.
 
 The list goes along with the music: when the playing row was in view, the next one comes into view too, in the middle if it was outside.
 Whoever has scrolled elsewhere stays there. Previous and Next always bring the row into view.

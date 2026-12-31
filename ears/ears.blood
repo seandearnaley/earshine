@@ -165,6 +165,23 @@ pub fn Ears.read(e: Ears, at: u64, mut s: Signals) {
     s.set(now)
 }
 
+/// `seconds` without any sound: everything falls, and is still after 0.6 s.
+pub fn Signals.rest(mut s: Signals, seconds: f32) {
+    let by = seconds / 0.6
+    s.set([down(s.loud, by), down(s.bass, by), down(s.mid, by), down(s.treble, by), down(s.drums, by), down(s.melody, by)])
+    s.kick = s.kick.rest(seconds)
+    s.snare = s.snare.rest(seconds)
+    s.hat = s.hat.rest(seconds)
+    s.sure = down(s.sure, by)
+    if s.sure == 0.0 { s.beat = 0.0; s.bpm = 0.0 }
+    for x in mut s.bands { x = down(x, by) }
+    let smaller = std.f32.pow(0.0005, by)
+    for x in mut s.left { x *= smaller }
+    for x in mut s.right { x *= smaller }
+}
+fn Hit.rest(h: Hit, seconds: f32) -> Hit { Hit { level: down(h.level, seconds / 0.3), since: h.since + seconds, count: h.count } }
+fn down(x: f32, by: f32) -> f32 { if x - by > 0.0001 { x - by } else { 0.0 } }
+
 fn Signals.set(mut s: Signals, v: [f32; 6]) {
     s.loud = v[0]
     s.bass = v[1]

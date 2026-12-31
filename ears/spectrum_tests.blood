@@ -95,3 +95,27 @@ test "past what is known the light falls" {
     e.read(5000, mut s)
     assert s.loud == 0.0
 }
+
+test "what is heard comes to rest" {
+    let s = Signals.new()
+    s.loud = 1.0
+    s.bass = 0.5
+    s.kick = Hit { level: 0.8, since: 0.1, count: 7 }
+    s.beat = 0.3
+    s.bpm = 120.0
+    s.sure = 1.0
+    for x in mut s.bands { x = 0.9 }
+    for x in mut s.left { x = -0.8 }
+    let last = s.loud
+    for i in 1..61u64 {
+        s.rest(0.01)
+        assert s.loud <= last && s.loud >= 0.0
+        last = s.loud
+        // Half way it is not dark yet: it falls, it does not jump.
+        if i == 30 { assert s.loud > 0.3 && s.bands[4] > 0.2 }
+    }
+    assert s.loud == 0.0 && s.bass == 0.0 && s.kick.level == 0.0 && s.sure == 0.0 && s.bpm == 0.0 && s.beat == 0.0
+    assert s.bands[4] == 0.0 && std.f32.abs(s.left[9]) < 0.001
+    // It is still the same song.
+    assert s.kick.count == 7 && std.f32.abs(s.kick.since - 0.7) < 0.001
+}

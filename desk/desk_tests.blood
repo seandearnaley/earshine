@@ -105,3 +105,23 @@ test "no desktop says so" {
         assert got == .Some(.NotPicked { why: "This desktop offers no file dialog." })
     }
 }
+
+test "without a window there is nothing to say about one" {
+    provide { Desk } {
+        for own in [false, true] { assert window(own) == Window { there: false, full: false, hidden: false } }
+    }
+}
+
+test "the pointer and the display can be switched as often as one likes" {
+    provide { Desk } {
+        Desk.fake_no_bus()
+        for on in [false, false, true, true, false, true] {
+            pointer(on)
+            keep_awake(on)
+        }
+        keep_awake(false)
+        // Whatever the person has set, it is the same a moment later.
+        assert still() == still()
+        close()
+    }
+}

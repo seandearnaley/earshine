@@ -1,0 +1,623 @@
+namespace earshine
+
+/// Three tracks, the first one playing, and three visuals of which the first one shows on the glass.
+fn seeing() -> App {
+    let a = full(3)
+    a.eyes.offer(["aurora", "corona", "ink"])
+    on(mut a, .Chip { news: .Ready { name: "Aurora" } })
+    a.eyes.image = ui.ImageId.external(ui.ExternalSlot { raw: 1u32 })
+    a
+}
+
+/// The same with one track of this name.
+fn seeing_song(name: str) -> App {
+    let a = App.new(Session { tracks: [core.Track { id: 0, path: "/m/a.mp3", state: .Ready, info: core.Info { title: name.clone(), artist: "Band", album: "Record", seconds: 200.0 } }] }, 1)
+    on(mut a, .Play { id: 1 })
+    started(mut a, now(a), 200.0)
+    a.eyes.offer(["aurora"])
+    on(mut a, .Chip { news: .Ready { name: "Aurora" } })
+    a.eyes.image = ui.ImageId.external(ui.ExternalSlot { raw: 1u32 })
+    a
+}
+
+/// The visual's window.
+fn own_window(mut a: App) -> ui.Scene<Msg> {
+    let s = ui.Scene.open<Msg>(1024, 480.0, 270.0)
+    let sh = ui.FakeShell {}
+    let _ = s.step_with(a, mut sh, ui.OutlineText {}, draw_visual)
+    s
+}
+
+/// Presses a letter in the player's window, long enough after the last one to be a new press.
+fn tap(mut a: App, ch: u32) {
+    let w = shown(mut a, 880.0, 600.0)
+    letter(mut a, mut w, ch)
+    hold(mut a, 4)
+}
+/// The same in the visual's window.
+fn tap_there(mut a: App, key: ui.KeyIn, mods: ui.Mods) {
+    let w = own_window(mut a)
+    w.input_with(mut a, .Key { key, mods }, draw_visual, { mut a, move m, move c =>
+        update(mut a, m, mut c)
+        move c
+    })
+    hold(mut a, 4)
+}
+
+const PLAIN_KEYS: ui.Mods = ui.Mods {}
+
+test "visual: F is full screen and back" {
+    let a = seeing()
+    assert a.picture() == .Some(.Glass)
+    tap(mut a, 'f')
+    assert a.picture() == .Some(.Full)
+    tap_there(mut a, .Char { ch: 'f' }, PLAIN_KEYS)
+    assert a.picture() == .Some(.Glass)
+}
+
+test "visual: W is a window of its own and back" {
+    let a = seeing()
+    tap(mut a, 'w')
+    assert a.picture() == .Some(.Own)
+    tap_there(mut a, .Char { ch: 'W' }, PLAIN_KEYS)
+    assert a.picture() == .Some(.Glass)
+    // From full screen it is the window that stays.
+    tap(mut a, 'f')
+    tap_there(mut a, .Char { ch: 'w' }, PLAIN_KEYS)
+    assert a.picture() == .Some(.Own)
+}
+
+test "visual: X goes round, and Shift+X the other way" {
+    let a = seeing()
+    assert a.eyes.id == "aurora"
+    tap(mut a, 'x')
+    assert a.eyes.id == "corona"
+    tap(mut a, 'x')
+    tap(mut a, 'x')
+    assert a.eyes.id == "aurora"
+    let w = shown(mut a, 880.0, 600.0)
+    strike(mut a, mut w, .Char { ch: 'X' }, SHIFT)
+    assert a.eyes.id == "ink"
+    // With Caps Lock on, X alone still goes on.
+    hold(mut a, 4)
+    strike(mut a, mut w, .Char { ch: 'X' }, NONE)
+    assert a.eyes.id == "aurora"
+}
+
+test "visual: L is off and on" {
+    let a = seeing()
+    tap(mut a, 'l')
+    assert a.picture() == .None && !a.eyes.opens()
+    let w = shown(mut a, 880.0, 600.0)
+    assert w.rect_of(at_way("glass on text levels")) is .Some(_)
+    tap(mut a, 'l')
+    assert a.picture() == .Some(.Glass) && a.eyes.opens()
+    // Off in its own window closes that, and on opens it again.
+    tap(mut a, 'w')
+    tap_there(mut a, .Char { ch: 'l' }, PLAIN_KEYS)
+    assert a.picture() == .None
+    tap(mut a, 'l')
+    assert a.picture() == .Some(.Own)
+    // Who wants to see it somewhere wants to see it.
+    tap(mut a, 'l')
+    tap(mut a, 'f')
+    assert a.picture() == .Some(.Full)
+}
+
+test "visual: C is calm" {
+    let a = seeing()
+    assert !a.eyes.calm()
+    tap(mut a, 'c')
+    assert a.eyes.calm()
+    tap(mut a, 'c')
+    assert !a.eyes.calm()
+}
+
+test "visual: Escape goes back to where it was" {
+    let a = seeing()
+    tap(mut a, 'f')
+    tap_there(mut a, .Escape, PLAIN_KEYS)
+    assert a.picture() == .Some(.Glass)
+    tap(mut a, 'w')
+    tap_there(mut a, .Char { ch: 'f' }, PLAIN_KEYS)
+    assert a.picture() == .Some(.Full)
+    tap_there(mut a, .Escape, PLAIN_KEYS)
+    assert a.picture() == .Some(.Own)
+    // In its window Escape means nothing.
+    tap_there(mut a, .Escape, PLAIN_KEYS)
+    assert a.picture() == .Some(.Own)
+}
+
+test "visual: a key that is held does it once" {
+    let a = seeing()
+    let w = shown(mut a, 880.0, 600.0)
+    for _ in 0..10 {
+        letter(mut a, mut w, 'f')
+        on(mut a, .Tick)
+    }
+    assert a.picture() == .Some(.Full)
+}
+
+test "visual: the player's keys work there too" {
+    let a = seeing()
+    tap(mut a, 'w')
+    tap_there(mut a, .Space, PLAIN_KEYS)
+    assert !a.playing
+    tap_there(mut a, .Char { ch: 'n' }, PLAIN_KEYS)
+    assert a.name() == "Song 1"
+    tap_there(mut a, .Char { ch: '-' }, PLAIN_KEYS)
+    assert a.volume < 1.0
+}
+
+test "visual: one picture at a time" {
+    let a = seeing()
+    let levels = at_way("glass on text levels")
+    let on_glass = at_way("glass visual")
+    for spot in [Spot.Glass, .Own, .Full] {
+        a.eyes.spot = spot
+        let main = shown(mut a, 880.0, 600.0)
+        let own = own_window(mut a)
+        assert (main.rect_of(on_glass) is .Some(_)) == (spot == .Glass)
+        assert (main.rect_of(levels) is .Some(_)) == (spot != .Glass)
+        assert (own.rect_of(at_way("visual")) is .Some(_)) == (spot != .Glass)
+    }
+    // Until the first picture is there the glass is as it was.
+    a.eyes.spot = .Glass
+    a.eyes.image = ui.ImageId.none()
+    let main = shown(mut a, 880.0, 600.0)
+    assert main.rect_of(levels) is .Some(_) && main.rect_of(on_glass) == .None
+}
+
+test "visual: closing its window puts the visual back on the glass" {
+    let a = seeing()
+    tap(mut a, 'w')
+    on(mut a, .Shut)
+    assert a.picture() == .Some(.Glass)
+    tap(mut a, 'f')
+    on(mut a, .Shut)
+    assert a.picture() == .Some(.Glass)
+}
+
+test "visual: no graphics device" {
+    let a = full(3)
+    a.eyes.offer(["corona"])
+    on(mut a, .Chip { news: .None })
+    assert a.eyes.why == "Visuals need a graphics card that Earshine can use. The music plays on."
+    assert a.note() == a.eyes.why && a.picture() == .None && !a.eyes.opens() && a.playing
+    let w = shown(mut a, 880.0, 600.0)
+    assert w.rect_of(at_way("glass on text levels")) is .Some(_)
+    // Whoever asks for it once more gets another try, and the same answer.
+    hold(mut a, MESSAGE_TICKS)
+    assert a.note() == ""
+    tap(mut a, 'w')
+    assert a.eyes.opens()
+    on(mut a, .Chip { news: .None })
+    assert a.note() == a.eyes.why && a.picture() == .None
+}
+
+test "visual: a lost device comes back by itself" {
+    let a = seeing()
+    on(mut a, .Chip { news: .Lost })
+    for seconds in [1u64, 2, 4] {
+        assert a.note() == "" && a.eyes.why == ""
+        hold(mut a, seconds * TICKS_PER_SECOND - 1)
+        assert !a.eyes.opens()
+        hold(mut a, 1)
+        assert a.eyes.opens()
+        on(mut a, .Chip { news: .None })
+    }
+    assert a.note() == NO_CHIP && !a.eyes.opens()
+}
+
+test "visual: a device that works again may be lost again" {
+    let a = seeing()
+    for _ in 0..6 {
+        on(mut a, .Chip { news: .Lost })
+        hold(mut a, TICKS_PER_SECOND)
+        assert a.eyes.opens()
+        on(mut a, .Chip { news: .Ready { name: "Aurora" } })
+        hold(mut a, 10 * TICKS_PER_SECOND)
+    }
+    assert a.eyes.why == ""
+}
+
+test "visual: one that cannot be shown says why, and the next one is tried" {
+    let a = seeing()
+    on(mut a, .Chip { news: .Refused { why: "Line 7: this ( is never closed" } })
+    assert a.note() == "aurora cannot be shown. Line 7: this ( is never closed" && a.picture() == .None
+    tap(mut a, 'x')
+    assert a.eyes.id == "corona" && a.picture() == .Some(.Glass)
+}
+
+test "visual: an unknown visual in the session" {
+    let a = App.new(Session { visual: "gone", ..some_session() }, 1)
+    a.eyes.offer(["aurora", "corona"])
+    assert a.eyes.id == "aurora"
+    let b = App.new(Session { visual: "corona", ..some_session() }, 1)
+    b.eyes.offer(["aurora", "corona"])
+    assert b.eyes.id == "corona"
+    // Without any the player is as it was.
+    let c = App.new(some_session(), 1)
+    c.eyes.offer([])
+    assert c.picture() == .None && !c.eyes.opens()
+}
+
+test "visual: the session remembers it, but not full screen" {
+    let a = seeing()
+    tap(mut a, 'x')
+    tap(mut a, 'c')
+    tap(mut a, 'w')
+    on(mut a, .Place { x: 40.0, y: 50.0, w: 640.0, h: 360.0 })
+    let s = a.session()
+    assert s.visuals && s.visual == "corona" && s.own && s.calm == .Some(true)
+    assert s.own_at == .Some((40.0, 50.0)) && s.own_w == 640.0 && s.own_h == 360.0
+    let b = App.new(move s, 1)
+    b.eyes.offer(["aurora", "corona", "ink"])
+    assert b.picture() == .Some(.Own) && b.eyes.id == "corona" && b.eyes.calm()
+    tap(mut a, 'w')
+    tap(mut a, 'f')
+    assert !a.session().own
+    tap_there(mut a, .Escape, PLAIN_KEYS)
+    tap(mut a, 'l')
+    assert !a.session().visuals
+}
+
+test "visual: an old session file opens as before" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = dir.path().clone()
+        write_text("${folder}/session.json", "{\"format\":1,\"volume\":0.5,\"tracks\":[{\"path\":\"/m/a.mp3\"}]}")
+        let old = Session.load(folder)
+        let s = Session { visuals: false, visual: "ink", own: true, calm: .Some(false), own_at: .Some((-900.0, 12.0)), own_w: 300.0, own_h: 200.0, ..some_session() }
+        s.save(folder) ?? ()
+        let back = Session.load(folder)
+        std.r#test.TempDir.close(move dir)?
+        assert old.volume == 0.5 && old.tracks.len() == 1 && old.note == ""
+        assert old.visuals && old.visual == "" && !old.own && old.calm == .None && old.own_at == .None
+        assert back == s
+    }
+}
+
+test "visual: quiet when paused" {
+    let a = seeing()
+    hold(mut a, 100)
+    assert a.paints()
+    on(mut a, .Toggle)
+    hold(mut a, 2 * TICKS_PER_SECOND - 1)
+    assert a.paints()
+    hold(mut a, 1)
+    assert !a.paints()
+    // What the person changes meanwhile is seen.
+    tap(mut a, 'x')
+    assert a.paints()
+    hold(mut a, 2 * TICKS_PER_SECOND)
+    assert !a.paints()
+    on(mut a, .Toggle)
+    assert a.paints()
+}
+
+test "visual: nothing is drawn for a window nobody sees" {
+    let a = seeing()
+    on(mut a, .Hidden { win: .Main, on: true })
+    assert !a.paints()
+    tap(mut a, 'w')
+    assert a.paints()
+    on(mut a, .Hidden { win: .Visual, on: true })
+    assert !a.paints()
+    on(mut a, .Hidden { win: .Visual, on: false })
+    assert a.paints()
+}
+
+test "visual: the text stays readable" {
+    // Over white, the brightest there is. What lets light through is the shade; the sheen above adds a little.
+    let ground = 1.0 - look.SHADE + 0.01
+    for ink in [0xffc861u32, 0xe3b25b] {
+        let l = light(ink)
+        assert (l + 0.05) / (ground + 0.05) >= 4.5
+    }
+    // And all the text is where the shade is full.
+    for (w, h) in SIZES {
+        for (name, note) in [("Song", ""), ("A name that is so long that it cannot stand there whole, not even in a window as wide as this one", ""), ("Song", "A message that is long enough to need both of the lines there are for it, and that is really quite long by now")] {
+            let a = seeing_song(name)
+            a.message = note.clone()
+            let s = shown(mut a, w, h)
+            let words = s.rect_of(at_way("glass words place full")) ?? ui.Rect.zero()
+            let times = s.rect_of(at_way("glass times place full")) ?? ui.Rect.zero()
+            let title = s.rect_of(at_way("glass on text top title")) ?? ui.Rect.zero()
+            assert within(s.rect_of(at_way("glass on text top time")), times)
+            assert words.x < title.x && words.y < title.y && words.x + words.w > title.x + (if name.len() > 9 { title.w * 0.9 } else { 60.0 })
+            // Only as wide as it has to be.
+            if name.len() < 9 && note == "" { assert words.w < title.w * 0.75 }
+            let low = if note == "" { s.rect_of(at_way("glass on text under of")) ?? ui.Rect.zero() } else { s.rect_of(at_way("glass on text note")) ?? ui.Rect.zero() }
+            assert low.h > 0.0 && words.y + words.h >= low.y + low.h
+            if note == "" { assert within(.Some(low), times) }
+        }
+    }
+}
+
+/// How bright a colour is, as the rules for contrast count it.
+fn light(rgb: u32) -> f32 {
+    0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb)
+}
+fn linear(x: u32) -> f32 {
+    let c = (x & 255).to_f32() / 255.0
+    if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+fn within(inner: Option<ui.Rect>, outer: ui.Rect) -> bool {
+    let .Some(r) = inner else { return false }
+    r.x >= outer.x && r.y >= outer.y && r.x + r.w <= outer.x + outer.w + 0.01 && r.y + r.h <= outer.y + outer.h + 0.01
+}
+
+test "visual: nothing on the glass moves for it" {
+    for (w, h) in SIZES {
+        let a = seeing()
+        let with_it = places_of(shown(mut a, w, h))
+        a.eyes.on = false
+        assert places_of(shown(mut a, w, h)) == with_it
+    }
+}
+
+test "visual: the display stays on only for full screen music" {
+    let a = seeing()
+    assert !a.awake()
+    tap(mut a, 'w')
+    assert !a.awake()
+    tap_there(mut a, .Char { ch: 'f' }, PLAIN_KEYS)
+    assert a.awake()
+    on(mut a, .Toggle)
+    assert !a.awake()
+    on(mut a, .Toggle)
+    assert a.awake()
+    tap_there(mut a, .Escape, PLAIN_KEYS)
+    assert !a.awake()
+    tap_there(mut a, .Char { ch: 'f' }, PLAIN_KEYS)
+    on(mut a, .Shut)
+    assert !a.awake()
+}
+
+test "visual: reduced motion starts calm" {
+    let a = seeing()
+    on(mut a, .Still { on: true })
+    assert a.eyes.calm() && a.session().calm == .None
+    // Until the person switches it off, and that stays so.
+    tap(mut a, 'c')
+    assert !a.eyes.calm() && a.session().calm == .Some(false)
+    on(mut a, .Still { on: true })
+    assert !a.eyes.calm()
+}
+
+test "visual: the system's own way in and out of full screen" {
+    let a = seeing()
+    tap(mut a, 'f')
+    // We ask for it once and wait.
+    assert a.eyes.seen(false) && !a.eyes.seen(false) && !a.eyes.seen(true)
+    assert a.picture() == .Some(.Full)
+    // The person leaves by the system's button.
+    assert !a.eyes.seen(false) && a.picture() == .Some(.Glass)
+    tap(mut a, 'w')
+    a.eyes.opened_window()
+    assert !a.eyes.seen(false) && !a.eyes.seen(true)
+    assert a.picture() == .Some(.Full)
+    tap_there(mut a, .Escape, PLAIN_KEYS)
+    assert a.picture() == .Some(.Own) && a.eyes.seen(true) && !a.eyes.seen(false)
+    assert a.picture() == .Some(.Own)
+}
+
+test "visual: a system that refuses full screen leaves the window" {
+    let a = seeing()
+    tap(mut a, 'f')
+    assert a.eyes.seen(false)
+    hold(mut a, FULL_TICKS)
+    assert !a.eyes.seen(false) && a.picture() == .Some(.Own)
+}
+
+test "visual: a big player window is not remembered" {
+    let a = seeing()
+    on(mut a, .Size { w: 900.0, h: 620.0 })
+    on(mut a, .Big { on: true })
+    on(mut a, .Size { w: 2560.0, h: 1440.0 })
+    assert a.w() == 2560.0 && a.session().width == 900.0 && a.session().height == 620.0
+    on(mut a, .Big { on: false })
+    on(mut a, .Size { w: 900.0, h: 620.0 })
+    assert a.session().width == 900.0
+}
+
+test "visual: in full screen a new track says its name for four seconds" {
+    let a = seeing()
+    tap(mut a, 'f')
+    hold(mut a, 200)
+    assert a.strip() == ("", "")
+    on(mut a, .Next)
+    assert a.strip() == ("Song 1", "Band")
+    hold(mut a, 4 * TICKS_PER_SECOND - 1)
+    assert a.strip() == ("Song 1", "Band")
+    hold(mut a, 1)
+    assert a.strip() == ("", "")
+    // What went wrong is said there too, and in its own window.
+    a.message = "It broke."
+    assert a.strip() == ("It broke.", "")
+    tap_there(mut a, .Escape, PLAIN_KEYS)
+    a.message = ""
+    tap(mut a, 'w')
+    on(mut a, .Next)
+    assert a.strip() == ("", "")
+}
+
+test "visual: the pointer rests in full screen" {
+    let a = seeing()
+    tap(mut a, 'f')
+    on(mut a, .Near { on: true })
+    hold(mut a, 2 * TICKS_PER_SECOND - 1)
+    assert a.eyes.pointer() && a.eyes.keys_show()
+    hold(mut a, 1)
+    assert !a.eyes.pointer() && !a.eyes.keys_show()
+    on(mut a, .Near { on: true })
+    assert a.eyes.pointer() && a.eyes.keys_show()
+    // Elsewhere it stays.
+    tap_there(mut a, .Escape, PLAIN_KEYS)
+    hold(mut a, 100)
+    assert a.eyes.pointer()
+}
+
+test "visual: its small keys come with the pointer, and with Tab" {
+    let a = seeing()
+    let w = shown(mut a, 880.0, 600.0)
+    assert !a.eyes.keys_show()
+    let glass = w.rect_of(at_way("glass")) ?? ui.Rect.zero()
+    send_input(mut a, mut w, .Move { x: glass.x + 300.0, y: glass.y + 150.0 })
+    assert a.eyes.keys_show()
+    send_input(mut a, mut w, .Move { x: glass.x + 300.0, y: glass.y + glass.h + 200.0 })
+    assert !a.eyes.keys_show()
+    assert tab_to(mut a, mut w, "glass keys next")
+    assert a.eyes.keys_show() && says(w, "glass keys next").contains("Next visual")
+    strike(mut a, mut w, .Enter, NONE)
+    assert a.eyes.id == "corona"
+    assert tab_to(mut a, mut w, "glass keys own")
+    strike(mut a, mut w, .Space, NONE)
+    assert a.picture() == .Some(.Own)
+}
+
+test "visual: without it there are no small keys on the glass" {
+    let a = seeing()
+    a.eyes.on = false
+    let w = shown(mut a, 880.0, 600.0)
+    assert w.rect_of(at_way("glass keys next")) == .None
+}
+
+test "visual: a file dialog is not hidden behind full screen" {
+    let a = seeing()
+    tap(mut a, 'f')
+    on(mut a, .Ask { dialog: .Files })
+    assert a.picture() == .Some(.Glass) && a.dialog == .Some(.Files)
+}
+
+test "visual: two quick presses of F end where they should" {
+    let a = seeing()
+    tap(mut a, 'w')
+    tap(mut a, 'f')
+    assert a.eyes.seen(false)
+    // The window is still growing.
+    tap(mut a, 'f')
+    assert a.picture() == .Some(.Own) && !a.eyes.seen(false)
+    // Now it is full, so it is to go back.
+    assert a.eyes.seen(true) && a.picture() == .Some(.Own)
+    assert !a.eyes.seen(false) && a.picture() == .Some(.Own)
+}
+
+test "visual: the name of the next one is shown for two seconds" {
+    let a = seeing()
+    // Not when the program starts.
+    assert a.eyes.said() == ""
+    tap(mut a, 'x')
+    assert a.eyes.said() == ""
+    on(mut a, .Chip { news: .Ready { name: "Corona" } })
+    assert a.eyes.said() == "Corona" && a.aloud == "Corona"
+    let w = shown(mut a, 880.0, 600.0)
+    assert w.rect_of(at_way("glass said it")) is .Some(_)
+    hold(mut a, 2 * TICKS_PER_SECOND)
+    assert a.eyes.said() == ""
+    tap(mut a, 'c')
+    assert a.eyes.said() == "Calm on"
+    tap(mut a, 'w')
+    assert own_window(mut a).rect_of(at_way("said it")) is .Some(_)
+}
+
+test "visual: a picture is only shown in the window that has it" {
+    let a = seeing()
+    tap(mut a, 'w')
+    assert a.eyes.image.is_none()
+    a.eyes.image = ui.ImageId.external(ui.ExternalSlot { raw: 1u32 })
+    // Growing, the window keeps it.
+    tap_there(mut a, .Char { ch: 'f' }, PLAIN_KEYS)
+    assert !a.eyes.image.is_none()
+    tap_there(mut a, .Escape, PLAIN_KEYS)
+    on(mut a, .Shut)
+    assert a.eyes.image.is_none()
+}
+
+test "visual: the picture is as large as the glass" {
+    for (w, h) in SIZES {
+        let a = seeing()
+        let s = shown(mut a, w, h)
+        let r = s.rect_of(at_way("glass visual picture")) ?? ui.Rect.zero()
+        assert r.w > 0.0 && a.glass() == (r.w, r.h)
+    }
+}
+
+test "visual: the picture itself is a control" {
+    let a = seeing()
+    let w = shown(mut a, 880.0, 600.0)
+    assert tab_to(mut a, mut w, "glass") && says(w, "glass").contains("Visual Aurora")
+    strike(mut a, mut w, .Enter, NONE)
+    assert a.picture() == .Some(.Full)
+    // Without a picture the glass is no place to stop at.
+    tap_there(mut a, .Escape, PLAIN_KEYS)
+    a.eyes.on = false
+    w = shown(mut a, 880.0, 600.0)
+    assert !tab_to(mut a, mut w, "glass")
+}
+
+test "visual: two clicks on the picture make it full, one does nothing" {
+    let a = seeing()
+    let w = shown(mut a, 880.0, 600.0)
+    let glass = w.rect_of(at_way("glass")) ?? ui.Rect.zero()
+    let (x, y) = (glass.x + 400.0, glass.y + 150.0)
+    for _ in 0..2 {
+        assert a.picture() == .Some(.Glass)
+        send_input(mut a, mut w, .Down { x, y })
+        send_input(mut a, mut w, .Up { x, y })
+    }
+    assert a.picture() == .Some(.Full)
+}
+
+test "visual: the name in full screen grows with the screen, and stays in it" {
+    let a = seeing_song("A name that is so long that it cannot stand there whole, not even on a screen as wide as this one, with room for so much else")
+    a.eyes.spot = .Full
+    a.eyes.name_left = 80
+    let last: f32 = 0.0
+    for (w, h) in [(480.0f32, 270.0f32), (1280.0, 720.0), (3440.0, 1440.0)] {
+        let s = ui.Scene.open<Msg>(1024, w, h)
+        let sh = ui.FakeShell {}
+        let _ = s.step_with(a, mut sh, ui.OutlineText {}, draw_visual)
+        let shade = s.rect_of(at_way("strip place full")) ?? ui.Rect.zero()
+        let first = s.rect_of(at_way("strip text first"))
+        assert within(first, shade) && within(s.rect_of(at_way("strip text second")), shade)
+        assert within(first, ui.Rect.new(0.0, 0.0, w, h))
+        let high = (first ?? ui.Rect.zero()).h
+        assert high > last
+        last = high
+    }
+}
+
+test "visual: the only one there is says its name when another one is asked for" {
+    let a = seeing_song("Song")
+    assert a.eyes.said() == ""
+    on(mut a, .Press { button: .Another, by: .Key })
+    assert a.eyes.said() == "Aurora"
+}
+
+test "visual: a message is said in full screen only, where the player is hidden, and never runs under the small keys" {
+    for (spot, said) in [(Spot.Own, false), (Spot.Full, true)] {
+        let a = seeing_song("Song")
+        a.eyes.spot = spot
+        a.message = "There is nothing to play sound through. Waiting for a device."
+        a.message_left = 100
+        assert (a.strip().0 != "") == said
+    }
+    let long = "A name that is so long that it cannot stand beside the keys, and not even whole in the picture, however wide the screen may be, since it goes on"
+    for (name, w, h) in [(long.clone(), 1280.0f32, 720.0f32), (long.clone(), 480.0, 270.0), ("Song".clone(), 1280.0, 720.0)] {
+        let a = seeing_song(name)
+        a.eyes.spot = .Full
+        a.eyes.name_left = 80
+        let s = ui.Scene.open<Msg>(1024, w, h)
+        let sh = ui.FakeShell {}
+        let _ = s.step_with(a, mut sh, ui.OutlineText {}, draw_visual)
+        let key = s.rect_of(at_way("keys next")) ?? ui.Rect.zero()
+        let low = s.rect_of(at_way("strip text second")) ?? ui.Rect.zero()
+        let first = s.rect_of(at_way("strip text first")) ?? ui.Rect.zero()
+        assert key.w > 0.0 && first.w > 0.0
+        // Room for a word left of the keys too.
+        assert first.x + first.w < key.x - 100.0 || low.y + low.h <= key.y
+    }
+}

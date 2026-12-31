@@ -9,7 +9,7 @@ typedef struct Event { struct Event *next; size_t len; uint8_t data[]; } Event;
 
 static Event *first, *last;
 static atomic_flag busy = ATOMIC_FLAG_INIT;
-static atomic_int dialog, listens, alone;
+static atomic_int dialog, listens, alone, awake;
 
 static void lock(void) { while (atomic_flag_test_and_set_explicit(&busy, memory_order_acquire)) {} }
 static void unlock(void) { atomic_flag_clear_explicit(&busy, memory_order_release); }
@@ -104,7 +104,12 @@ void es_desk_nothing(void) {
     if (atomic_exchange(&listens, 0) && !atomic_load(&alone)) desk_show(NULL);
 }
 
+void es_desk_awake(uint32_t on) {
+    if (atomic_exchange(&awake, on != 0) != (on != 0) && !atomic_load(&alone)) desk_awake(on != 0);
+}
+
 void es_desk_close(void) {
+    es_desk_awake(0);
     atomic_store(&listens, 0);
     if (!atomic_load(&alone)) desk_end();
 }

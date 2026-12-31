@@ -13,6 +13,15 @@ pub struct Session {
     /// The window's size, or 0.
     pub width: f64 = 0.0
     pub height: f64 = 0.0
+    /// The visualizer: on or off, which visual, in a window of its own, and that window's size and place.
+    pub visuals: bool = true
+    pub visual: str = ""
+    pub own: bool = false
+    pub own_w: f64 = 0.0
+    pub own_h: f64 = 0.0
+    pub own_at: Option<(f64, f64)> = .None
+    /// Whether visuals are calm. None: as the system wants it.
+    pub calm: Option<bool> = .None
     /// Why the last session did not come back, or empty.
     pub note: str = ""
     /// The file on disk must stay as it is.
@@ -42,6 +51,14 @@ struct Stored {
     repeat: str = "Off"
     width: f64 = 0.0
     height: f64 = 0.0
+    visuals: bool = true
+    @std.Json(omit_empty: true) visual: str = ""
+    own: bool = false
+    own_w: f64 = 0.0
+    own_h: f64 = 0.0
+    @std.Json(omit_empty: true) own_x: Option<f64>
+    @std.Json(omit_empty: true) own_y: Option<f64>
+    @std.Json(omit_empty: true) calm: Option<bool>
     tracks: Vec<Row> = []
 }
 
@@ -101,7 +118,11 @@ fn read_in(folder: str, ours: bool) -> Session needs { std.sys.Fs } {
         playing: s.playing, at: between(s.at, 0.0, 1.0e9, 0.0), volume: between(s.volume, 0.0, 1.0, 1.0), shuffle: s.shuffle
         repeat: match s.repeat { "All" => .All, "One" => .One, _ => .Off }
         width: between(s.width, 0.0, 100000.0, 0.0), height: between(s.height, 0.0, 100000.0, 0.0)
+        visuals: s.visuals, visual: s.visual.clone(), own: s.own, calm: s.calm
+        own_w: between(s.own_w, 0.0, 100000.0, 0.0), own_h: between(s.own_h, 0.0, 100000.0, 0.0)
     }
+    // A second screen may lie left of the first one, or above it.
+    if s.own_x is .Some(x) { if s.own_y is .Some(y) { if x == between(x, -100000.0, 100000.0, 1.0e9) && y == between(y, -100000.0, 100000.0, 1.0e9) { out.own_at = .Some((x, y)) } } }
     for r in s.tracks {
         out.tracks.push(core.Track {
             id: out.tracks.len() + 1, path: r.path.clone()
@@ -132,6 +153,8 @@ pub fn Session.save(s: Session, folder: str) needs { std.sys.Fs } fails { std.sy
         format: FORMAT, playing: s.playing, at: s.at, volume: s.volume, shuffle: s.shuffle
         repeat: match s.repeat { .Off => "Off", .All => "All", .One => "One" }
         width: s.width, height: s.height, tracks: rows
+        visuals: s.visuals, visual: s.visual.clone(), own: s.own, own_w: s.own_w, own_h: s.own_h, calm: s.calm
+        own_x: match s.own_at { .Some(p) => .Some(p.0), .None => .None }, own_y: match s.own_at { .Some(p) => .Some(p.1), .None => .None }
     })
     std.sys.Fs.make_dir_all(folder)?
     std.sys.Fs.write_durable(std.path.join_in(std.path.host_flavor(), folder, FILE), std.bytes.of_str(text), .Stable)?

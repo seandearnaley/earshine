@@ -27,11 +27,11 @@ pub fn glass<Msg>(mut v: ui.View<Msg>, w: f32, h: f32) {
 }
 
 /// One slanted light across the glass. It lies above everything on it.
-pub fn sheen<Msg>(mut v: ui.View<Msg>, w: f32, h: f32) {
+pub fn sheen<Msg>(mut v: ui.View<Msg>, w: f32, h: f32, strength: f32) {
     v.canvas_static("sheen", ui.Size { w, h }) { mut c =>
         let (a, b, s) = (w * 0.62, w * 0.8, h * 0.7)
         // Looks like white at 3.5% in a drawing program: see `black`. White itself would look brown on the glass.
-        let light = ui.Color.from_rgb(0xbafff8, 0.008)
+        let light = ui.Color.from_rgb(0xbafff8, 0.008 * strength)
         let (top, low) = (pt(a, 0.0, 1.0), pt(b - s, h, 1.0))
         c.tri_solid(top, pt(b, 0.0, 1.0), low, light, 0)
         c.tri_solid(top, low, pt(a - s, h, 1.0), light, 0)
@@ -330,3 +330,137 @@ pub fn fit<Msg>(mut v: ui.View<Msg>, text: str, f: ui.Font, w: f32) -> str {
 
 /// It belongs to the letter before it.
 fn joins(ch: u32) -> bool { (ch >= 0x300 && ch <= 0x36f) || ch == 0x200d || (ch >= 0xfe00 && ch <= 0xfe0f) || (ch >= 0x1f3fb && ch <= 0x1f3ff) }
+
+// ------------------------------------------------------------------ over a picture
+
+/// How much light the shade under a text takes away. Over white, the glass's two text colours are still at 4.5:1 or better.
+pub const SHADE: f32 = 0.95
+/// So far it fades out beyond the text.
+priv const FADE: f32 = 40.0
+
+fn shade(part: f32) -> ui.Color { ui.Color.from_rgb(0, SHADE * part) }
+
+/// A picture that fills the glass, under the shadow of the glass's upper edge.
+pub fn behind<Msg>(mut v: ui.View<Msg>, key: str, image: ui.ImageId, w: f32, h: f32) {
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { radius: 8.0, clip_children: true }) }) { mut v =>
+        v.decorative()
+        v.image("picture", ui.Size { w, h }, image)
+        inner_shade(mut v, "shade", w, h, 8.0, 7.0, 0.5)
+    }
+}
+
+/// The shade under a text at `r`, soft at its edges. It stays inside the glass, `w` by `h`.
+pub fn dim<Msg>(mut v: ui.View<Msg>, key: str, r: ui.Rect, w: f32, h: f32) {
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { radius: 8.0, clip_children: true }) }) { mut v =>
+        v.decorative()
+        dim_parts(mut v, r, w, h, FADE)
+    }
+}
+
+/// `fade` is how far it reaches beyond the text.
+fn dim_parts<Msg>(mut v: ui.View<Msg>, r: ui.Rect, w: f32, h: f32, fade: f32) {
+    // Only says where it is: the canvases paint it.
+    v.col("place", ui.Box { w: .Hug, pad: ui.Insets { left: r.x, top: r.y } }) { mut v => v.spacer("full", .Fixed { pt: r.w }, .Fixed { pt: r.h }) }
+    v.canvas_static("middle", ui.Size { w, h }) { mut c =>
+        let (a, b, d, e) = (pt(r.x, r.y, 1.0), pt(r.x + r.w, r.y, 1.0), pt(r.x + r.w, r.y + r.h, 1.0), pt(r.x, r.y + r.h, 1.0))
+        c.tri_solid(a, b, d, shade(1.0), SHARP)
+        c.tri_solid(a, d, e, shade(1.0), SHARP)
+    }
+    // Each a canvas of its own, which holds no more than 128 triangles.
+    for k in 0..RINGS {
+        v.canvas_static("ring ${k}", ui.Size { w, h }) { mut c =>
+            let (near, far) = (ring(k, fade), ring(k + 1, fade))
+            for i in 0..ROUND * 4 {
+                let (p, q) = (around(r, i, near.0), around(r, i + 1, near.0))
+                let (s, t) = (around(r, i, far.0), around(r, i + 1, far.0))
+                c.tri(p, q, s, shade(near.1), shade(near.1), shade(far.1), SHARP)
+                c.tri(q, t, s, shade(near.1), shade(far.1), shade(far.1), SHARP)
+            }
+        }
+    }
+}
+
+priv const RINGS: u64 = 8
+/// What the shade lets through, as the eye sees it: 1 - SHADE, to the power of 1 / 2.2.
+priv const LEAST: f32 = 0.2563
+/// No soft edges between the triangles, or there would be lines.
+priv const SHARP: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+priv const ROUND: u64 = 7  // points at each corner
+
+/// How far ring `k` is from the text, and how dark it is there.
+fn ring(k: u64, fade: f32) -> (f32, f32) {
+    let x = k.to_f32() / RINGS.to_f32()
+    // Even steps for the eye, which sees half the light as much more than half.
+    let through = LEAST + (1.0 - LEAST) * x * x * (3.0 - 2.0 * x)
+    (x * fade, (1.0 - std.f32.pow(through, 2.2)) / SHADE)
+}
+
+/// Point `i` on the way around `r`, `far` outside of it.
+fn around(r: ui.Rect, i: u64, far: f32) -> ui.canvas.Pt {
+    let corner = i / ROUND % 4
+    let turn = (corner.to_f32() + (i % ROUND).to_f32() / (ROUND - 1).to_f32()) * 1.5707964
+    let x = if corner == 0 || corner == 3 { r.x + r.w } else { r.x }
+    let y = if corner < 2 { r.y + r.h } else { r.y }
+    pt(x + far * std.f32.cos(turn), y + far * std.f32.sin(turn), 1.0)
+}
+
+/// One or two lines in the lower left corner of a picture. They grow with it: a full screen is seen from further away.
+pub fn caption<Msg>(mut v: ui.View<Msg>, key: str, first: str, second: str, w: f32, h: f32) {
+    let k = std.f32.min(std.f32.max(h / 720.0, 0.75), 2.0)
+    let big = font(if second == "" { PLAIN } else { DOTS }, if second == "" { 18.0 } else { WIDE.title * k })
+    let low = font(PLAIN, WIDE.second * k)
+    let (first_h, second_h) = if second == "" { (24.0f32, 0.0f32) } else { (WIDE.title_h * k, WIDE.second_h * k) }
+    let edge = 28.0 * k
+    let one = fit(mut v, first, big, w - edge * 2.0)
+    let two = fit(mut v, second, low, w - edge * 2.0)
+    let wide = std.f32.ceil(std.f32.max(v.measure_text(one, big), v.measure_text(two, low))) + 2.0
+    // What does not fit beside three small keys and a word goes above them.
+    let taken = (SMALL_W + KEY_GAP) * 3.0 + 110.0
+    let top = h - first_h - second_h - (if edge + wide + taken > w { SMALL_H + 20.0 } else { edge * 0.8 })
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { fade_enter: true, fade_exit: true }) }) { mut v =>
+        dim_parts(mut v, ui.Rect.new(edge - 8.0, top - 4.0, wide + 16.0, first_h + second_h + 8.0), w, h, FADE * 1.5 * k)
+        v.col("text", ui.Box { w: .Hug, pad: ui.Insets { left: edge, top } }) { mut v =>
+            v.text_box("first", one, .Fixed { pt: wide }, .Fixed { pt: first_h }, v.style(ui.Style { font: big, color: .Some(glow()) }))
+            if second != "" { v.text_box("second", two, .Fixed { pt: wide }, .Fixed { pt: second_h }, v.style(ui.Style { font: low, color: .Some(glow_soft()) })) }
+        }
+    }
+}
+
+priv const SMALL_W: f32 = 36.0
+priv const SMALL_H: f32 = 28.0
+
+/// Room for `count` small keys in the lower right corner.
+pub fn corner<Msg>(mut v: ui.View<Msg>, key: str, w: f32, h: f32, count: u64, body: |mut ui.View<Msg>| -> ()) {
+    let n = count.to_f32()
+    let wide = SMALL_W * n + KEY_GAP * (n - 1.0)
+    v.row(key, ui.Box { w: .Hug, gap: KEY_GAP, pad: ui.Insets { left: w - wide - 8.0, top: h - SMALL_H - 8.0 } }) { mut v => body(mut v) }
+}
+
+/// A word for a moment, left of `count` small keys.
+pub fn tag<Msg>(mut v: ui.View<Msg>, key: str, text: str, w: f32, h: f32, count: u64) {
+    let face = font(PLAIN, 15.0)
+    let wide = std.f32.ceil(v.measure_text(text, face)) + 2.0 + 24.0
+    let left = w - 8.0 - (SMALL_W + KEY_GAP) * count.to_f32() - wide
+    v.col(key, ui.Box { w: .Hug, pad: ui.Insets { left, top: h - SMALL_H - 8.0 } }) { mut v =>
+        v.row("it", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: SMALL_H }, pad: ui.Insets { left: 12.0, right: 12.0 }, style: v.style(ui.Style { bg: .Some(shade(1.0)), radius: 5.0, fade_enter: true, fade_exit: true }) }) { mut v =>
+            v.text_box("text", text, .Fill, .Fixed { pt: SMALL_H }, v.style(ui.Style { font: face, color: .Some(glow()) }))
+        }
+    }
+}
+
+/// A small dark key that lies over a picture. While it does not `show` it can still be reached with Tab.
+pub fn glass_key<Msg>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, show: bool, send: |By| -> Msg) {
+    let me = v.scope_id().child(key)
+    v.stack(key, ui.Box { w: .Fixed { pt: SMALL_W }, h: .Fixed { pt: SMALL_H }, style: v.style(ui.Style { radius: 5.0, focus_for: me }) }) { mut v =>
+        pressed(mut v, send)
+        v.describe_label(label)
+        v.stack("seen", ui.Box { h: .Fill, style: v.style(ui.Style { opacity: if show { 1.0 } else { 0.0 }, animate: true }) }) { mut v =>
+            at(mut v, "face", 0.0, 0.0, SMALL_W, SMALL_H, ui.Style { bg: .Some(shade(1.0)), radius: 5.0 })
+            at(mut v, "lit", 0.0, 0.0, SMALL_W, SMALL_H, part(.Hover, ui.Style { bg: .Some(level_off()), radius: 5.0 }))
+            v.col("icon", ui.Box { w: .Hug, pad: ui.Insets { left: (SMALL_W - 18.0) / 2.0, top: (SMALL_H - 18.0) / 2.0 } }) { mut v =>
+                v.decorative()
+                icon(mut v, "it", which, 18.0, glow(), ui.StyleId.none())
+            }
+        }
+    }
+}

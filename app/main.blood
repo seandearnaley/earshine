@@ -1,7 +1,7 @@
 namespace earshine
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files, visual.Gpu, ui.MacUnsafeHost } {
         let o = parse(std.os.args())
         if o.wrong != "" {
             std.sys.Stdio.eprintln(o.wrong)
@@ -47,7 +47,7 @@ fn Lines.release(move l: Lines) {
 fn run(o: Options) -> u8
     needs {
         std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks,
-        ui.WindowHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files
+        ui.WindowHost, ui.MacUnsafeHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files, visual.Gpu
     }
 {
     let begun = sound.Out.now()
@@ -153,7 +153,7 @@ fn whole_paths(paths: [str]) -> Vec<str> needs { std.sys.Fs } {
 }
 
 fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, ui.WindowHost, sound.Out, desk.Desk }
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, sound.Out, desk.Desk, visual.Gpu }
 {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
@@ -169,7 +169,15 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
     let frames: Vec<u64> = []
     let down = true
     let picture: u64 = 0  // the number of the cover the window has
-    while r.next(mut a, shell, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut c =>
+    let folder = near_program(["visuals", "../Resources/visuals", "../visuals"], "") ?? ""
+    let paint = Paint.new(folder)
+    a.eyes.offer(visual.find(folder))
+    if o.visual is .Some(v) { a.eyes.begin(v.0, v.1) }
+    let around = Around {}
+    let pressed: u64 = 0
+    let state = ""
+    let failed: u64 = 0  // when the picture of the window could not be saved at first
+    while r.next(mut a, shell, { win, a, mut v => if win == .Main { draw(a, mut v) } else { draw_visual(a, mut v) } }, { mut a, move m, mut c =>
         update(mut a, move m, mut c)
         pass_on(mut a, l)
     }) {
@@ -182,7 +190,21 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
                 if o.report && scale == 0.0 { say("drops yes") }
                 scale = w.scale
             }
+            // Without X11 it is never known. Then the second window has to do without.
+            if scale > 0.0 || sound.Out.now() - begun > 1000000000 { a.eyes.apart = true }
             if w.w > 0.0 && w.h > 0.0 { on(mut a, .Size { w: w.w.to_f64(), h: w.h.to_f64() }) }
+        }
+        around.look(mut a, mut r, sound.Out.now())
+        let ran = (sound.Out.now() - begun).to_f64() / 1.0e9
+        if pressed < o.presses.len() && ran >= o.presses[pressed].0 {
+            let key = o.presses[pressed].1.clone()
+            if key == "k" { on(mut a, .Near { on: true }) } else { on(mut a, .Press { button: button_of(key), by: .Key }) }
+            pressed += 1
+        }
+        if o.report {
+            let new = where_all_is(a, r)
+            if new != state { say("${std.f64.floor(ran * 100.0) / 100.0} s: ${new}") }
+            state = new
         }
         while desk.next() is .Some(e) {
             if o.report { say("desk ${brief(e)}") }
@@ -194,7 +216,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             if telling.some { desk.playing(telling.info, telling.playing, telling.at) } else { desk.nothing() }
         }
         // Thirty times a second is enough for the eye, and it rests when all is quiet.
-        let lively = look.sizes(a.w(), a.h()).wide && (a.playing || a.lively())
+        let lively = a.shows_levels() && (a.playing || a.lively())
         if lively && now - looked >= LOOK_NS {
             let there = a.playing && sound.Out.peek(mut heard) == 1
             let bars: Vec<f32> = if there { sound.levels(heard, sound.Out.rate()) } else { Vec.filled(sound.COLUMNS, 0.0) }
@@ -215,7 +237,8 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             match d { .Files => desk.pick_files(), .Folder => desk.pick_folder(), .Save => desk.pick_save("Playlist") }
         }
         if a.aloud != "" {
-            let _ = r.with_window(.Main) { mut w => let _ = w.a11y_announce(a.aloud, false) }
+            let own = r.window(.Visual) is .Some(w) && w.focused
+            let _ = r.with_window(if own { .Visual } else { .Main }) { mut w => let _ = w.a11y_announce(a.aloud, false) }
             a.aloud = ""
         }
         if a.art.number != picture {
@@ -224,20 +247,50 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         }
         pass_on(mut a, l)
         // Nothing is drawn while nothing shown has changed. What is dragged scrolls as smoothly as the screen can.
-        if a.stale() { r.invalidate(.Main) }
-        r.set_idle_wait_ms(if o.scroll || a.player.tries() { 1 } else if a.list.landing != .None { 8 } else if lively { 16 } else { 1000 / TICKS_PER_SECOND })
+        paint.turn(mut a, mut r, sound.Out.now())
+        if a.stale() {
+            r.invalidate(.Main)
+            if r.is_open(.Visual) { r.invalidate(.Visual) }
+        }
+        let rest = paint.rest(a, sound.Out.now())
+        r.set_idle_wait_ms(if o.scroll || a.player.tries() { 1 } else if a.list.landing != .None { 8 } else if lively { std.num.min<u64>(rest, 16) } else { rest })
         if o.seconds > 0.0 && (now - begun).to_f64() / 1.0e9 >= o.seconds {
-            if o.scroll { say(evenly(frames)) }
             if o.picture != "" {
-                let _ = r.with_window(.Main) { mut w =>
-                    if !w.screenshot(o.picture) { std.sys.Stdio.eprintln("The picture could not be saved.") }
+                let saved = false
+                let _ = r.with_window(if r.is_open(.Visual) { .Visual } else { .Main }) { mut w => saved = w.screenshot(o.picture) }
+                // It fails while a picture is on its way to the screen.
+                if !saved {
+                    if failed == 0 { failed = now }
+                    if now - failed < 1000000000 { continue }
+                    std.sys.Stdio.eprintln("The picture could not be saved.")
                 }
             }
+            if o.scroll { say(evenly(frames)) }
+            if o.report { say("visual ${a.eyes.id}: ${paint.shown} pictures, ${(paint.took / std.num.max<u64>(paint.shown, 1)).to_f64() / 1.0e6} ms each on the graphics chip${if a.eyes.why == "" { "" } else { ". ${a.eyes.why}" }}") }
+            paint.close(mut a, mut r)
             return 0
         }
     }
+    paint.close(mut a, mut r)
     0
 }
+
+fn button_of(key: str) -> Button {
+    for (ch, button) in LETTERS { if key.byte(0).to_u32() == ch { return button } }
+    .Small
+}
+
+/// For the report: what the program wants, and what the system says.
+fn where_all_is(a: App, r: ui.app.Runner<Win, Msg>) -> str needs { ui.WindowHost, desk.Desk } {
+    let what = if a.picture() is .Some(s) { "${s}" } else { "no picture" }
+    let own = desk.window(true)
+    let main = desk.window(false)
+    let size = if r.window(.Visual) is .Some(w) { " ${w.w}x${w.h} at scale ${w.scale}" } else { "" }
+    let at = if a.eyes.at is .Some(p) { " at ${p.0},${p.1}" } else { "" }
+    "${what} ${a.eyes.id}${if a.eyes.calm() { ", calm" } else { "" }}; player${flags(main)}; own${flags(own)}${size}${at}; pointer ${a.eyes.pointer()}, awake ${a.awake()}"
+}
+
+fn flags(w: desk.Window) -> str { "${if w.there { "" } else { " not there" }}${if w.full { " full" } else { "" }}${if w.hidden { " hidden" } else { "" }}" }
 
 /// A strong flick, in points a second.
 priv const SCROLL_SPEED: f64 = 3000.0
@@ -259,18 +312,72 @@ fn show_cover(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost 
 /// The faces, and where their files are: beside the program, or in the folder it was built from.
 fn fonts() -> Vec<(u8, str, u8)> needs { std.sys.Fs, std.sys.Process } {
     let out: Vec<(u8, str, u8)> = []
-    let own = std.path.host_flavor()
-    let folder = std.path.parent_in(own, std.sys.Process.self_path() ?? "") ?? ""
     for (face, file, weight) in look.FONTS {
-        for way in ["fonts", "../Resources/fonts", "../look/fonts"] {
-            let path = std.path.normalize_in(own, std.path.join_in(own, std.path.join_in(own, folder, way), file))
-            if std.sys.Fs.exists(path) ?? false {
-                out.push((face, path, weight))
-                break
-            }
-        }
+        if near_program(["fonts", "../Resources/fonts", "../look/fonts"], file) is .Some(path) { out.push((face, path, weight)) }
     }
     out
+}
+
+/// The first of these ways from the program that leads to the file, or with no `file` to the folder itself.
+fn near_program(ways: [str], file: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let own = std.path.host_flavor()
+    let folder = std.path.parent_in(own, std.sys.Process.self_path() ?? "") ?? ""
+    for way in ways {
+        let path = std.path.join_in(own, folder, way)
+        if file != "" { path = std.path.join_in(own, path, file) }
+        path = std.path.normalize_in(own, path)
+        if std.sys.Fs.exists(path) ?? false { return .Some(path) }
+    }
+    .None
+}
+
+/// What the system is asked about the windows now and then, and told when it changes.
+struct Around {
+    looked: u64 = 0
+    pointer: bool = true
+    still: bool = false
+    big: bool = false
+    unseen: bool = false
+    own: bool = false         // the visual's window is there
+    own_unseen: bool = false
+}
+
+priv const AROUND_NS: u64 = 250000000
+
+fn Around.look(mut s: Around, mut a: App, mut r: ui.app.Runner<Win, Msg>, now: u64) needs { ui.WindowHost, desk.Desk } {
+    let there = r.is_open(.Visual)
+    if there && !s.own { a.eyes.opened_window(); s.own_unseen = false }
+    if s.own != there { s.pointer = true }
+    s.own = there
+    desk.keep_awake(a.awake())
+    let show = a.eyes.pointer()
+    if there && show != s.pointer {
+        desk.pointer(show)
+        s.pointer = show
+    }
+    if r.has_open_error(.Visual) { on(mut a, .Shut) }
+    let soon = there && a.eyes.waits()
+    if now - s.looked < (if soon { AROUND_NS / 5 } else { AROUND_NS }) { return }
+    s.looked = now
+    if desk.still() != s.still {
+        s.still = !s.still
+        on(mut a, .Still { on: s.still })
+    }
+    let main = desk.window(false)
+    if main.full != s.big { s.big = main.full; on(mut a, .Big { on: s.big }) }
+    if main.hidden != s.unseen { s.unseen = main.hidden; on(mut a, .Hidden { win: .Main, on: s.unseen }) }
+    if !there { return }
+    let own = desk.window(true)
+    if !own.there { return }
+    if own.hidden != s.own_unseen { s.own_unseen = own.hidden; on(mut a, .Hidden { win: .Visual, on: s.own_unseen }) }
+    if a.eyes.seen(own.full) {
+        let _ = r.with_window(.Visual) { mut w => let _ = ui.WindowHost.toggle_fullscreen(w.host_handle()) }
+        return
+    }
+    if own.full || a.eyes.waits() { return }
+    let at: Option<(f32, f32)> = .None
+    let _ = r.with_window(.Visual) { mut w => at = w.panel_origin() }
+    if at is .Some(p) { if r.window(.Visual) is .Some(w) { if w.w > 0.0 { on(mut a, .Place { x: p.0.to_f64(), y: p.1.to_f64(), w: w.w.to_f64(), h: w.h.to_f64() }) } } }
 }
 
 fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
@@ -279,7 +386,19 @@ fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     sh.window_with(.Main, a.title(), ui.app.WindowSpec {
         kind: .Standard { initial_size: size, min: .Some(ui.Size { w: LEAST_W, h: LEAST_H }) }, theme: .Light, capacity: 1024
     })
+    sh.on_close(.Quit)
+    let spot = a.picture()
+    if !a.eyes.apart || spot != .Some(.Own) && spot != .Some(.Full) { return }
+    let own = ui.Size { w: if a.eyes.w > 0.0 { a.eyes.w.to_f32() } else { OWN_W }, h: if a.eyes.h > 0.0 { a.eyes.h.to_f32() } else { OWN_H } }
+    let at: Option<ui.app.Point> = match a.eyes.at { .Some(p) => .Some(ui.app.Point { x: p.0.to_f32(), y: p.1.to_f32() }), .None => .None }
+    sh.window_with(.Visual, "Earshine visual", ui.app.WindowSpec {
+        kind: .Standard { initial_size: own, initial_origin: at, min: .Some(ui.Size { w: 240.0, h: 135.0 }) }, theme: .Dark, capacity: 256
+    })
+    sh.on_close(.Shut)
 }
+
+priv const OWN_W: f32 = 480.0
+priv const OWN_H: f32 = 270.0
 
 /// Listens and ticks when it is time for it. While it goes through tracks that cannot be played it listens all the time:
 /// each of them takes a question and an answer, and it should not take long.
