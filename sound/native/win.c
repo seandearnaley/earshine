@@ -25,6 +25,8 @@
 struct Dec {
     IMFByteStream *bytes;
     IMFSourceReader *reader;
+    int used;      // the reader has been read from
+    wchar_t *path;
     uint32_t rate, channels, early;
     uint64_t pos;  // of the first frame in `buf`
     float *buf;
@@ -75,14 +77,40 @@ static int com_ready(void) {
     return atomic_load(&ready);
 }
 
-void dec_close(Dec *d) {
+static void reader_close(Dec *d) {
     if (d->reader) IMFSourceReader_Release(d->reader);
     if (d->bytes) IMFByteStream_Release(d->bytes);
+    d->reader = NULL;
+    d->bytes = NULL;
+}
+
+// A reader at the start of the file that gives floats. Leaves none when it fails.
+static int reader_open(Dec *d) {
+    IMFMediaType *t = NULL;
+    reader_close(d);
+    d->used = 0;
+    if (FAILED(MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, d->path, &d->bytes))) goto bad;
+    if (FAILED(MFCreateSourceReaderFromByteStream(d->bytes, NULL, &d->reader))) goto bad;
+    IMFSourceReader_SetStreamSelection(d->reader, (DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
+    if (FAILED(IMFSourceReader_SetStreamSelection(d->reader, AUDIO, TRUE)) || FAILED(MFCreateMediaType(&t))) goto bad;
+    IMFMediaType_SetGUID(t, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio);
+    IMFMediaType_SetGUID(t, &MF_MT_SUBTYPE, &MFAudioFormat_Float);
+    HRESULT hr = IMFSourceReader_SetCurrentMediaType(d->reader, AUDIO, NULL, t);
+    IMFMediaType_Release(t);
+    if (SUCCEEDED(hr)) return 1;
+bad:
+    reader_close(d);
+    return 0;
+}
+
+void dec_close(Dec *d) {
+    reader_close(d);
     if (d->mp3) IMFTransform_Release(d->mp3);
     flac_close(d->flac);
     if (d->file) fclose(d->file);
     free(d->offsets);
     free(d->buf);
+    free(d->path);
     free(d);
 }
 
@@ -299,6 +327,7 @@ static int next(Dec *d) {
         IMFMediaBuffer *b = NULL;
         BYTE *data;
         DWORD len;
+        d->used = 1;
         if (FAILED(IMFSourceReader_ReadSample(d->reader, AUDIO, 0, NULL, &flags, &when, &s))) flags = MF_SOURCE_READERF_ENDOFSTREAM;
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) d->done = 1;
         if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
@@ -328,11 +357,10 @@ Dec *dec_open(const char *path, int all, DecInfo *info) {
     if (!started) started = com_ready() && SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
     if (!started) return NULL;
     Dec *d = calloc(1, sizeof *d);
-    wchar_t *w = wide_path(path);
     IMFMediaType *t = NULL;
     GUID sub = {0};
-    if (!d || !w) goto bad;
-    if (!(d->file = _wfopen(w, L"rb"))) goto bad;
+    if (!d || !(d->path = wide_path(path))) goto bad;
+    if (!(d->file = _wfopen(d->path, L"rb"))) goto bad;
     FlacInfo fi;
     if ((d->flac = flac_open(d->file, &fi))) {
         d->rate = fi.rate;
@@ -343,34 +371,23 @@ Dec *dec_open(const char *path, int all, DecInfo *info) {
     if (d->flac || mp3_open(d)) {
         if (!next(d)) goto bad;
         *info = (DecInfo){d->rate, d->channels, d->frames, 0, d->mp3 ? 528 : 0};
-        free(w);
         return d;
     }
     if (d->mp3) goto bad;
-    if (FAILED(MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, w, &d->bytes))) goto bad;
-    if (FAILED(MFCreateSourceReaderFromByteStream(d->bytes, NULL, &d->reader))) goto bad;
-    IMFSourceReader_SetStreamSelection(d->reader, (DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
-    if (FAILED(IMFSourceReader_SetStreamSelection(d->reader, AUDIO, TRUE))) goto bad;
+    if (!reader_open(d)) goto bad;
     if (FAILED(IMFSourceReader_GetNativeMediaType(d->reader, AUDIO, 0, &t))) goto bad;
     IMFMediaType_GetGUID(t, &MF_MT_SUBTYPE, &sub);
     IMFMediaType_Release(t);
     d->early = IsEqualGUID(&sub, &MFAudioFormat_AAC) ? 4 * 1024 : 0;
-    if (FAILED(MFCreateMediaType(&t))) goto bad;
-    IMFMediaType_SetGUID(t, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio);
-    IMFMediaType_SetGUID(t, &MF_MT_SUBTYPE, &MFAudioFormat_Float);
-    HRESULT hr = IMFSourceReader_SetCurrentMediaType(d->reader, AUDIO, NULL, t);
-    IMFMediaType_Release(t);
-    if (FAILED(hr) || !kind(d, &d->rate, &d->channels) || d->channels > 8) goto bad;
+    if (!kind(d, &d->rate, &d->channels) || d->channels > 8) goto bad;
     PROPVARIANT v;
     PropVariantInit(&v);
     if (SUCCEEDED(IMFSourceReader_GetPresentationAttribute(d->reader, (DWORD)MF_SOURCE_READER_MEDIASOURCE, &MF_PD_DURATION, &v)))
         d->frames = (uint64_t)((double)v.uhVal.QuadPart * d->rate / 1e7 + 0.5);
     if (!next(d)) goto bad;
     *info = (DecInfo){d->rate, d->channels, d->frames, 0, 0};
-    free(w);
     return d;
 bad:
-    free(w);
     if (d) dec_close(d);
     return NULL;
 }
@@ -385,6 +402,12 @@ size_t dec_read(Dec *d, float *dst, size_t frames) {
 }
 
 int dec_seek(Dec *d, uint64_t frame) {
+    if (d->reader && frame >= d->pos && frame - d->pos < d->at + d->have) {  // it is in `buf`
+        d->have += d->at;
+        d->at = frame - d->pos;
+        d->have -= d->at;
+        return 1;
+    }
     for (uint64_t early = d->early;; early = early * 4 + d->rate / 10 + 1) {
         uint64_t from = frame > early ? frame - early : 0;
         d->done = 0;
@@ -399,9 +422,10 @@ int dec_seek(Dec *d, uint64_t frame) {
             d->feed = k;
             d->pos = (uint64_t)k * mp3_size(d);
         } else {
+            // Windows sometimes waits forever when a reader that has come near the end is moved, so we move only new ones.
             PROPVARIANT v = {.vt = VT_I8};
             v.hVal.QuadPart = (LONGLONG)((double)from * 1e7 / d->rate);
-            if (FAILED(IMFSourceReader_SetCurrentPosition(d->reader, &GUID_NULL, &v))) {
+            if (((d->used || !d->reader) && !reader_open(d)) || FAILED(IMFSourceReader_SetCurrentPosition(d->reader, &GUID_NULL, &v))) {
                 d->done = 1;
                 return frame >= d->frames;  // nothing to read past the end
             }

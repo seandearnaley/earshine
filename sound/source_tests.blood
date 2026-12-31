@@ -278,3 +278,28 @@ fn emptied(dir: str) -> bool needs { Source, std.sys.Fs } fails { std.sys.IoErro
     }
     true
 }
+
+/// Seeks back and forth around the end of a file, where Windows was once caught waiting forever.
+fn hurry(name: str) needs { Out, Source, std.test.Asserts } {
+    let buf: Vec<f32> = Vec.filled(4096, 0.0)
+    let rate: u32 = 0
+    let frames: u64 = 0
+    let begun = Out.now()
+    while Out.now() - begun < 2000000000 {
+        let src = Source.open(std.bytes.of_str(data(name)), mut rate, mut frames)
+        assert src != 0
+        for i in 1..9 {
+            assert Source.seek(src, if frames > 700 * i { frames - 700 * i } else { 0 }) == 1
+            assert Source.read(src, mut buf) > 0
+            assert Source.seek(src, frames / 2) == 1
+            assert Source.read(src, mut buf) > 0
+        }
+        Source.close(src)
+    }
+}
+
+test "quick seeks around the end of a WAV" { provide { Out, Source } { hurry("whole.wav") } }
+test "quick seeks around the end of an M4A" { provide { Out, Source } { hurry("a.m4a") } }
+test "quick seeks around the end of an MP3" { provide { Out, Source } { hurry("a.mp3") } }
+test "quick seeks around the end of a FLAC" { provide { Out, Source } { hurry("a.flac") } }
+test "quick seeks in a very short file" { provide { Out, Source } { hurry("tiny.wav") } }
