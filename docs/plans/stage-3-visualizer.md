@@ -394,7 +394,7 @@ shows that a signal is missing or wrong, that goes back to `ears` or `given.wgsl
 | Is the visualizer on when Earshine is first started? | Task 6 | Yes, on the glass. It is what makes Earshine Earshine, and L turns it off |
 | Flash guard always on, for every visual | Task 5 | Yes. At most three big flashes a second is what the guidelines call safe, and normal beats stay below it |
 | Memory with a visual | Task 11 | 150 MB at 1100x720, 250 MB full screen. Large pictures cost that by themselves |
-| Which visuals after Corona | Task 10 | Decide from the running sketches |
+| Which visuals after Corona | Task 10 | Decided on 2026-12-31: Beam. Ink, Avenue and Stained are deleted (their last state is in commit `e002068`) |
 
 ## Left out on purpose
 

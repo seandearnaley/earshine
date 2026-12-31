@@ -5,8 +5,8 @@ It rests on the [first-sound test](../spikes/first-sound/README.md), which playe
 
 **Status:** approved by the owner on 2026-12-30. Written against Blood 0.0.28.
 
-Everything here is a proposal except where it quotes a Decided item. [Stage 1](plans/stage-1-sound.md) and
-[stage 2](plans/stage-2-player.md) are built, and [stage 3](plans/stage-3-visualizer.md) is planned step by step. Each later stage gets its own detailed plan when the one before it is finished, because Blood
+Everything here is a proposal except where it quotes a Decided item. [Stage 1](plans/stage-1-sound.md),
+[stage 2](plans/stage-2-player.md) and [stage 3](plans/stage-3-visualizer.md) are built. Each later stage gets its own detailed plan when the one before it is finished, because Blood
 releases every day or two and the details would be out of date.
 
 ## The approach
@@ -97,7 +97,7 @@ A 10,000-track playlist scrolls smoothly.
 
 ### Stage 3: The visualizer
 
-Detailed in [stage-3-visualizer.md](plans/stage-3-visualizer.md), planned and built on 2026-12-31. Which visuals follow Corona and Beam is still open.
+Detailed in [stage-3-visualizer.md](plans/stage-3-visualizer.md), planned and built on 2026-12-31. It ships with two visuals, Corona and Beam.
 
 1. Prove wgpu on the Mac, showing its picture in Blood's window without the one-frame lag in [#10734](https://github.com/anomalyco/blood/issues/10734).
 2. `ears`: waveform, spectrum, loudness, beats and tempo, and drums split from melody. All live, no machine learning. Tested against songs whose beats are known.

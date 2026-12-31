@@ -153,7 +153,7 @@ milliseconds from the kick being heard to the first white picture being seen; be
 
 ### Every visual, in use
 
-Corona, Beam and the three sketches, on 2026-12-31, after the review. 60 s each on the glass (window 880x600) and in full screen, with real MP3 files: every 1.9 s another song, a jump ahead, or
+Corona, Beam and three sketches that were deleted later the same day, on 2026-12-31, after the review. 60 s each on the glass (window 880x600) and in full screen, with real MP3 files: every 1.9 s another song, a jump ahead, or
 another visual, 28 times in all. Volume 0.
 
 | | Mac (M1 Pro) | Linux (Intel UHD 630) | Windows PC |
@@ -173,9 +173,6 @@ How long one picture takes the graphics chip, in ms, measured with `ES_LOOK` in 
 | | Mac, 2200x1440 | Intel, 1100x720 | Windows PC, 2200x1440 |
 |---|---|---|---|
 | Corona | 2.5 | 7.0 | 2.6 |
-| Ink | 2.1 | 5.4 | 1.9 |
-| Avenue | 1.1 | 4.1 | 1.3 |
 | Beam | 3.8 | 7.4 | 3.3 |
-| Stained | 6.1 | 11.7 | 4.7 |
 
 The same moments of Corona differ by 0.01 (Linux) and 0.03 (Windows) of 255 from the Mac's.
