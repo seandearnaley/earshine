@@ -270,6 +270,67 @@ test "a file emptied while it plays does no harm" {
     }
 }
 
+/// A FLAC that does not say its length, then 4.5 MB that look like the start of a frame every nine bytes.
+/// Each of them reads 16 KB before it proves wrong.
+fn trap(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(data("unsaid.flac"))?
+    // 4,090 frames, two channels, 16 bits, number 0; then the check, and a first channel that is stored as it is.
+    let head: [u8; 7] = [0xff, 0xf8, 0x70, 0x18, 0x00, 0x0f, 0xf9]
+    let crc: u32 = 0
+    for b in head {
+        crc ^= b.to_u32()
+        for _ in 0..8 { crc = if crc & 128 != 0 { (crc << 1 ^ 7) & 255 } else { crc << 1 } }
+    }
+    for _ in 0..500000 {
+        for b in head { bytes.push(b) }
+        bytes.push(crc.to_u8())
+        bytes.push(2)
+    }
+    let path = "${dir}/trap.flac"
+    std.sys.Fs.write(path, bytes)?
+    path
+}
+
+test "a FLAC made to waste time does not" {
+    provide { Out, Source, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let path = trap(dir.path()) ?? ""
+        let begun = Out.now()
+        let src = open(path)
+        let opened = Out.now() - begun
+        let heard = if src != 0 { read_on(src, 4000).len() } else { 0 }
+        let sought = Out.now()
+        if src != 0 {
+            let _ = Source.seek(src, 220500)
+            let _ = read_on(src, 4000)
+        }
+        let took = Out.now() - sought
+        Source.close(src)
+        std.r#test.TempDir.close(move dir)?
+        assert heard == 8000
+        assert opened < 2000000000 && took < 2000000000
+    }
+}
+
+test "a length is found in front of other data" {
+    provide { Source, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let path = "${dir.path()}/more.flac"
+        let found: Vec<u64> = []
+        for more in [1u64, 128, 32768, 40000, 65536, 100000] {
+            let bytes = std.sys.Fs.read(data("unsaid.flac")) ?? []
+            for i in 0..more { bytes.push(if i % 3 == 0 { 255 } else { 0 }) }
+            std.sys.Fs.write(path, bytes) ?? ()
+            let rate: u32 = 0
+            let frames: u64 = 0
+            Source.close(Source.open(std.bytes.of_str(path), mut rate, mut frames))
+            found.push(frames)
+        }
+        std.r#test.TempDir.close(move dir)?
+        assert found == [264600, 264600, 264600, 264600, 264600, 264600]
+    }
+}
+
 /// Empties the very file others have open (`write` would put a new one in its place), then deletes it.
 fn cut_short(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(path, .ReadWriteCreate)?

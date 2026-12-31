@@ -255,6 +255,16 @@ uint32_t flac_next(Flac *f, float *dst, uint64_t *pos) {
     return h.size;
 }
 
+// Reads the frame at `at` like `read_frame`. One that proves wrong is taken off `left`: a file made of false headers
+// must not keep us busy. The limit is about half a minute of damaged sound.
+static int try_frame(Flac *f, uint64_t at, Head *h, int64_t *left) {
+    int good = read_frame(f, at, h) == 1;
+    if (!good) *left -= 4096 + (int64_t)(tell(f) - at) + (int64_t)h->size * f->info.channels;
+    return good;
+}
+
+enum { WASTE = 4 << 20 };
+
 void flac_seek(Flac *f, uint64_t frame) {
     uint64_t lo = f->first, hi = f->end;
     while (hi - lo > 32768) {
@@ -262,23 +272,34 @@ void flac_seek(Flac *f, uint64_t frame) {
         Head h;
         int good = 0;
         // A header can turn up by chance inside the sound, so the whole frame has to be right.
-        while (at < hi && find_head(f, at, hi, &at, &h) && (good = read_frame(f, at, &h)) != 1) at++;
-        if (good == 1 && h.pos <= frame) lo = at;
+        for (int64_t left = WASTE; left > 0 && at < hi && find_head(f, at, hi, &at, &h); at++) {
+            if ((good = try_frame(f, at, &h, &left))) break;
+        }
+        if (good && h.pos <= frame) lo = at;
         else hi = mid;
     }
     f->at = lo;
 }
 
-// For a file that does not say how long it is: where its last whole frame ends. That is searched for from further and
-// further back: one frame can take 2 MB.
+// For a file that does not say how long it is: where its last whole frame ends, or 0. One frame can take 2 MB.
 static uint64_t length(Flac *f) {
-    uint64_t frames = 0;
-    for (uint64_t back = 65536; !frames && back <= 4194304; back *= 8) {
-        uint64_t at = f->end - f->first > back ? f->end - back : f->first;
-        Head h;
-        while (find_head(f, at, f->end, &at, &h)) {
-            if (read_frame(f, at, &h) == 1) frames = h.pos + h.size, at = tell(f);
-            else at++;
+    uint64_t least = f->end - f->first > 4194304 ? f->end - 4194304 : f->first, frames = 0, at = f->end;
+    int64_t left = WASTE;
+    while (!frames && left > 0 && at > least) {  // backwards, half a buffer at a time
+        uint64_t from = at - least > sizeof f->buf / 2 ? at - sizeof f->buf / 2 : least;
+        while (!frames && left > 0 && at > from) {
+            if (f->buf_at != from || !f->buf_len) {  // the first time, and after a try has moved the buffer on
+                f->buf_at = UINT64_MAX;
+                f->buf_len = 0;
+                go(f, from);
+                byte(f);
+            }
+            go(f, --at);
+            if (byte(f) != 0xff) continue;
+            Head h;
+            go(f, at);
+            if (!read_head(f, &h)) continue;
+            if (try_frame(f, at, &h, &left)) frames = h.pos + h.size;
         }
     }
     go(f, f->first);
