@@ -19,7 +19,8 @@ static _Atomic uint64_t drop_to;   // everything before this is to be forgotten
 static _Atomic uint32_t playing, finished;
 static _Atomic float volume = 1;
 static _Atomic uint64_t gaps;
-static uint32_t rate;
+static _Atomic uint32_t rate;
+static _Atomic uint64_t first_ns;
 
 // Only the callback touches these.
 static float gain, loudness;  // the play/pause fade and the smoothed volume
@@ -33,6 +34,7 @@ static _Atomic uint64_t block_n;
 static void note(uint64_t pos, uint64_t ns, uint64_t len) {
     uint64_t n = atomic_load_explicit(&block_n, memory_order_relaxed);
     if (n == 0 && len == 0) return;  // nothing has been heard yet
+    if (len && !atomic_load_explicit(&first_ns, memory_order_relaxed)) atomic_store_explicit(&first_ns, ns, memory_order_relaxed);
     atomic_store_explicit(&blocks[n % BLOCKS].pos, pos, memory_order_relaxed);
     atomic_store_explicit(&blocks[n % BLOCKS].ns, ns, memory_order_relaxed);
     atomic_store_explicit(&blocks[n % BLOCKS].len, len, memory_order_relaxed);
@@ -58,6 +60,7 @@ static void put(float *dst, uint64_t frame, float g) {
 }
 
 void render(float *dst, uint32_t n, uint64_t heard_ns) {
+    uint32_t hz = atomic_load_explicit(&rate, memory_order_relaxed);
     // In this order: whoever sees `finished` or `drop_to` also sees everything pushed before it.
     uint32_t last = atomic_load_explicit(&finished, memory_order_acquire);
     uint64_t drop = atomic_load_explicit(&drop_to, memory_order_acquire);
@@ -65,7 +68,7 @@ void render(float *dst, uint32_t n, uint64_t heard_ns) {
     uint64_t r = atomic_load_explicit(&rd, memory_order_relaxed);
     uint32_t on = atomic_load_explicit(&playing, memory_order_relaxed);
     float loud = atomic_load_explicit(&volume, memory_order_relaxed);
-    float step = 1.f / (0.005f * (float)rate);
+    float step = 1.f / (0.005f * (float)hz);
     uint32_t i = 0;
 
     if (gain == 0) loudness = loud;  // nothing sounds, so nothing can click
@@ -86,7 +89,7 @@ void render(float *dst, uint32_t n, uint64_t heard_ns) {
         uint64_t from = r, have = w - r;
         uint32_t start = i, want = n - i;
         // Not before there is enough to go on, or it would run dry again at once.
-        if (!flowing && have && (have >= want + rate * 3 / 100 || last)) flowing = 1, starved = 0;
+        if (!flowing && have && (have >= want + hz * 3 / 100 || last)) flowing = 1, starved = 0;
         uint32_t take = !flowing ? 0 : have < want ? (uint32_t)have : want;
         uint32_t dry = flowing && have <= want && !last;
         for (; i < start + take && (on || gain > 0); i++, r++) {
@@ -103,7 +106,7 @@ void render(float *dst, uint32_t n, uint64_t heard_ns) {
         }
         if (last) starved = 0;
         if (on && starved) atomic_fetch_add_explicit(&gaps, n - i, memory_order_relaxed);
-        note(from, heard_ns + (uint64_t)start * 1000000000u / rate, i - start);
+        note(from, heard_ns + (uint64_t)start * 1000000000u / hz, i - start);
     }
     memset(dst + i * 2, 0, (size_t)(n - i) * 2 * sizeof *dst);
     atomic_store_explicit(&rd, r, memory_order_release);
@@ -111,14 +114,12 @@ void render(float *dst, uint32_t n, uint64_t heard_ns) {
 
 // ------------------------------------------------------------------ null output
 
-#define NULL_RATE 48000u
-#define NULL_BLOCK 480u
 #define NULL_LEAD_NS 30000000u  // rendered this long before it is "heard", like a real device
-#define TAPE_FRAMES (NULL_RATE * 60u)
+#define TAPE_FRAMES (48000u * 60u)
 
 static float *tape;
 static _Atomic uint64_t tape_wr, tape_rd;
-static _Atomic uint32_t null_run;
+static _Atomic uint32_t null_run, null_rate;  // a rate of 0: no device
 
 #ifdef _WIN32
 static HANDLE null_thread;
@@ -129,6 +130,11 @@ uint64_t now_ns(void) {
     QueryPerformanceCounter(&c);
     uint64_t t = (uint64_t)c.QuadPart, hz = (uint64_t)f.QuadPart;
     return t / hz * 1000000000u + t % hz * 1000000000u / hz;
+}
+uint64_t es_use_cpu(void) {
+    FILETIME made, ended, kernel, user;
+    if (!GetProcessTimes(GetCurrentProcess(), &made, &ended, &kernel, &user)) return 0;
+    return (((uint64_t)kernel.dwHighDateTime << 32 | kernel.dwLowDateTime) + ((uint64_t)user.dwHighDateTime << 32 | user.dwLowDateTime)) * 100;
 }
 static void nap_ms(uint32_t ms) { Sleep(ms); }
 #else
@@ -142,6 +148,11 @@ uint64_t now_ns(void) {
     return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
 #endif
 }
+uint64_t es_use_cpu(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+}
 static void nap_ms(uint32_t ms) { nanosleep(&(struct timespec){0, (long)ms * 1000000}, NULL); }
 #endif
 
@@ -152,40 +163,38 @@ static void *null_loop(void *unused) {
 #endif
     (void)unused;
     uint64_t due = now_ns();
+    uint32_t hz = atomic_load(&null_rate), block = hz / 100;
     while (atomic_load(&null_run)) {
         if (now_ns() < due) {
             nap_ms(1);
             continue;
         }
-        float out[NULL_BLOCK * 2];
-        render(out, NULL_BLOCK, due + NULL_LEAD_NS);
-        due += NULL_BLOCK * 1000000000ull / NULL_RATE;
+        due += 10000000;
+        if (atomic_load(&null_rate) == 0) continue;
+        float out[4096];
+        render(out, block, due - 10000000 + NULL_LEAD_NS);
         uint64_t w = atomic_load_explicit(&tape_wr, memory_order_relaxed);
-        if (w + NULL_BLOCK - atomic_load_explicit(&tape_rd, memory_order_acquire) > TAPE_FRAMES) continue;
-        for (uint32_t i = 0; i < NULL_BLOCK; i++) memcpy(tape + (w + i) % TAPE_FRAMES * 2, out + i * 2, 2 * sizeof *out);
-        atomic_store_explicit(&tape_wr, w + NULL_BLOCK, memory_order_release);
+        if (w + block - atomic_load_explicit(&tape_rd, memory_order_acquire) > TAPE_FRAMES) continue;
+        for (uint32_t i = 0; i < block; i++) memcpy(tape + (w + i) % TAPE_FRAMES * 2, out + i * 2, 2 * sizeof *out);
+        atomic_store_explicit(&tape_wr, w + block, memory_order_release);
     }
     return 0;
 }
 
-static uint32_t null_open(void) {
-    tape = malloc((size_t)TAPE_FRAMES * 2 * sizeof *tape);
-    if (!tape) return 0;
-    rate = NULL_RATE;
+static int null_start(void) {
+    if (!tape && !(tape = malloc((size_t)TAPE_FRAMES * 2 * sizeof *tape))) return 0;
     atomic_store(&null_run, 1);
 #ifdef _WIN32
     null_thread = CreateThread(NULL, 0, null_loop, NULL, 0, NULL);
-    if (null_thread) return rate;
+    if (null_thread) return 1;
 #else
-    if (pthread_create(&null_thread, NULL, null_loop, NULL) == 0) return rate;
+    if (pthread_create(&null_thread, NULL, null_loop, NULL) == 0) return 1;
 #endif
     atomic_store(&null_run, 0);
-    free(tape);
-    tape = NULL;
     return 0;
 }
 
-static void null_close(void) {
+static void null_stop(void) {
     if (!atomic_load(&null_run)) return;
     atomic_store(&null_run, 0);
 #ifdef _WIN32
@@ -194,8 +203,6 @@ static void null_close(void) {
 #else
     pthread_join(null_thread, NULL);
 #endif
-    free(tape);
-    tape = NULL;
 }
 
 uint64_t es_out_tape(float *stereo, size_t floats) {
@@ -208,9 +215,28 @@ uint64_t es_out_tape(float *stereo, size_t floats) {
     return n;
 }
 
-// ------------------------------------------------------------------ called by Blood
+// ------------------------------------------------------------------ opening, and device changes
 
-uint32_t es_out_open(uint32_t kind) {
+static uint32_t kind;
+static _Atomic uint32_t changed;
+static _Atomic uint64_t look_at;  // when to act on it: changes come in bursts
+
+static void halt(void) {
+    if (kind == 1) null_stop();
+    else sys_close();
+}
+
+static uint32_t begin(void) {
+    uint32_t hz = kind == 1 ? atomic_load(&null_rate) : sys_open();
+    if (hz) atomic_store(&rate, hz);
+    gain = 0;
+    flowing = starved = 0;
+    if (hz && (kind == 1 ? null_start() : sys_start())) return hz;
+    halt();
+    return 0;
+}
+
+uint32_t es_out_open(uint32_t k) {
     es_out_close();
     atomic_store(&wr, 0);
     atomic_store(&rd, 0);
@@ -219,19 +245,53 @@ uint32_t es_out_open(uint32_t kind) {
     atomic_store(&finished, 0);
     atomic_store(&gaps, 0);
     atomic_store(&block_n, 0);
+    atomic_store(&first_ns, 0);
     atomic_store(&tape_wr, 0);
     atomic_store(&tape_rd, 0);
-    gain = 0;
-    flowing = starved = 0;
-    return kind == 1 ? null_open() : 0;
+    atomic_store(&changed, 0);
+    atomic_store(&null_rate, 48000);
+    kind = k;
+    return begin();
 }
 
-void es_out_close(void) { null_close(); }
+void es_out_close(void) {
+    halt();
+    free(tape);
+    tape = NULL;
+}
+
+void out_changed(void) {
+    atomic_store(&look_at, now_ns() + 50000000);
+    atomic_store(&changed, 1);
+}
+
+void es_out_fake_change(uint32_t hz) {
+    atomic_store(&null_rate, hz);
+    out_changed();
+}
+
+uint32_t es_out_changed(void) {
+    if (!atomic_load(&changed) || now_ns() < atomic_load(&look_at)) return 0;
+    atomic_store(&changed, 0);
+    if (kind != 1 && sys_same()) return 0;
+    halt();
+    es_out_drop();  // before the new device can play any of it at the wrong speed
+    uint32_t hz = begin();
+    if (!hz) {
+        atomic_store(&look_at, now_ns() + 500000000);
+        atomic_store(&changed, 1);
+    }
+    return hz;
+}
+
+// ------------------------------------------------------------------ called by Blood
+
 void es_out_play(uint32_t on) { atomic_store(&playing, on != 0); }
 void es_out_volume(double v) { atomic_store(&volume, (float)(v > 0 ? v < 1 ? v : 1 : 0)); }
 uint64_t es_out_pushed(void) { return atomic_load_explicit(&wr, memory_order_acquire); }
 uint64_t es_out_gaps(void) { return atomic_load(&gaps); }
 uint64_t es_out_now(void) { return now_ns(); }
+uint64_t es_out_first(void) { return atomic_load(&first_ns); }
 void es_out_finish(void) { atomic_store_explicit(&finished, 1, memory_order_release); }
 
 uint64_t es_out_space(void) {
@@ -263,7 +323,7 @@ int64_t es_out_heard(uint64_t at_ns) {
         if (atomic_load_explicit(&block_n, memory_order_relaxed) - (i - 1) >= BLOCKS) break;  // overwritten meanwhile
         pos = p;
         if (ns <= at_ns) {
-            double played = (double)(at_ns - ns) * rate / 1e9;
+            double played = (double)(at_ns - ns) * atomic_load_explicit(&rate, memory_order_relaxed) / 1e9;
             return (int64_t)(p + (played < (double)len ? (uint64_t)played : len));
         }
         if (i == 1) return -1;  // the first sound is still on its way

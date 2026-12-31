@@ -4,7 +4,7 @@ namespace sound
 @derive(Copy, Eq, Show)
 pub struct Heard { pub id: u64, pub seconds: f64 }
 
-priv struct Mark { at: u64, id: u64, from: f64 }
+priv struct Mark { at: u64, id: u64, from: f64, rate: u32 }
 
 pub struct Timeline {
     priv rate: u32
@@ -14,13 +14,16 @@ pub struct Timeline {
 pub fn Timeline.new(rate: u32) -> Timeline { Timeline { rate } }
 
 /// From position `at` on, track `id` is heard, starting `from` seconds in. Marks go in order.
-pub fn Timeline.mark(mut t: Timeline, at: u64, id: u64, from: f64) { t.marks.push(Mark { at, id, from }) }
+pub fn Timeline.mark(mut t: Timeline, at: u64, id: u64, from: f64) { t.marks.push(Mark { at, id, from, rate: t.rate }) }
+
+/// The output runs at `rate` from the next mark on.
+pub fn Timeline.set_rate(mut t: Timeline, rate: u32) { t.rate = rate }
 
 pub fn Timeline.locate(t: Timeline, frame: u64) -> Option<Heard> {
     let found: Option<Heard> = .None
     for m in t.marks {
         if m.at <= frame {
-            found = .Some(Heard { id: m.id, seconds: m.from + (frame - m.at).to_f64() / t.rate.to_f64() })
+            found = .Some(Heard { id: m.id, seconds: m.from + (frame - m.at).to_f64() / m.rate.to_f64() })
         }
     }
     found
@@ -30,7 +33,7 @@ pub fn Timeline.locate(t: Timeline, frame: u64) -> Option<Heard> {
 pub fn Timeline.forget_after(mut t: Timeline, frame: u64) {
     let kept: Vec<Mark> = []
     for m in t.marks {
-        if m.at <= frame { kept.push(Mark { at: m.at, id: m.id, from: m.from }) }
+        if m.at <= frame { kept.push(m.clone()) }
     }
     t.marks = kept
 }
@@ -50,4 +53,13 @@ test "before the first mark there is nothing" {
     assert t.locate(0) == .None
     t.mark(480, 1, 0.0)
     assert t.locate(479) == .None
+}
+
+test "a new rate counts from the next mark on" {
+    let t = Timeline.new(48000)
+    t.mark(0, 1, 0.0)
+    t.set_rate(44100)
+    t.mark(96000, 1, 2.0)
+    assert t.locate(48000) == .Some(Heard { id: 1, seconds: 1.0 })
+    assert t.locate(96000 + 44100) == .Some(Heard { id: 1, seconds: 3.0 })
 }

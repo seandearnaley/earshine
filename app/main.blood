@@ -1,12 +1,62 @@
 namespace earshine
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, sound.Out, sound.Source, sound.Use } {
         let o = parse(std.os.args())
-        if o.files.is_empty() {
-            std.sys.Stdio.eprintln("usage: earshine FILE...")
+        if o.wrong != "" {
+            std.sys.Stdio.eprintln(o.wrong)
+            std.sys.Stdio.eprintln(USAGE)
             return 64
         }
+        play(o)
     }
+}
+
+/// Plays the files in order, without a window.
+fn play(o: Options) -> u8 needs { std.sys.Stdio, std.tasks.Tasks, sound.Out, sound.Source, sound.Use } {
+    let begun = sound.Out.now()
+    let rate = sound.Out.open(sound.OUT_SYSTEM)
+    if rate == 0 {
+        std.sys.Stdio.eprintln("Earshine found nothing to play sound through.")
+        return 1
+    }
+    sound.Out.volume(o.volume)
+    sound.Out.play(1)
+    let cmds: std.sync.Channel<sound.Cmd> = std.sync.Channel.new(16)
+    let news: std.sync.Channel<sound.News> = std.sync.Channel.new(64)
+    let line = std.sync.Mutex.new(sound.Timeline.new(rate))
+    let player = Player.new(o.files.clone())
+    scope {
+        let feeder = fork { sound.feed(cmds, news, line, rate) ?? () }
+        let _ = cmds.send(player.open(0.0))
+        while !player.ended {
+            if o.seconds > 0.0 && (sound.Out.now() - begun).to_f64() / 1.0e9 >= o.seconds { break }
+            while news.try_recv() is .Ok(n) {
+                player.message = ""
+                if player.hear(n) is .Some(c) { let _ = cmds.send(move c) }
+                if player.message != "" { std.sys.Stdio.eprintln(player.message) }
+            }
+            std.tasks.sleep(std.time.millis(10)) ?? ()
+        }
+        let _ = cmds.send(.Quit)
+        let _ = feeder.join_ok()
+    }
+    if o.report { report(begun) }
+    sound.Out.close()
+    let _ = std.sync.Mutex.into_inner(move line)
+    std.sync.Channel.release(move cmds)
+    std.sync.Channel.release(move news)
     0
 }
+
+/// Prints what the run cost.
+fn report(begun: u64) needs { std.sys.Stdio, sound.Out, sound.Use } {
+    let took = (sound.Out.now() - begun).to_f64()
+    let first = sound.Out.first()
+    say("gaps ${sound.Out.gaps()}")
+    say("first_sound_ms ${if first > begun { (first - begun) / 1000000 } else { 0 }}")
+    say("memory_mb ${std.f64.round(sound.Use.memory().to_f64() / 104857.6) / 10.0}")
+    say("cpu_percent ${std.f64.round(sound.Use.cpu().to_f64() / took * 1000.0) / 10.0}")
+}
+
+fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${text}\n") ?? () }

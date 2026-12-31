@@ -18,7 +18,18 @@ pub shareable extern service Out {
     fn heard(at_ns: u64) -> i64 = "es_out_heard"
     fn gaps() -> u64 = "es_out_gaps"
     fn now() -> u64 = "es_out_now"
+    fn changed() -> u32 = "es_out_changed"
+    fn first() -> u64 = "es_out_first"
     fn tape(mut stereo: [f32]) -> u64 = "es_out_tape"
+    fn fake_change(rate: u32) = "es_out_fake_change"
+}
+
+/// What the whole program uses.
+pub shareable extern service Use {
+    /// Bytes that are ours alone.
+    fn memory() -> u64 = "es_use_memory"
+    /// Nanoseconds on all processors together.
+    fn cpu() -> u64 = "es_use_cpu"
 }
 
 /// Files, decoded to stereo at their own rate.

@@ -1,6 +1,9 @@
-// macOS: decoding with AudioToolbox.
+// macOS: decoding with AudioToolbox, output through Core Audio.
 #include "engine.h"
 #include <AudioToolbox/AudioToolbox.h>
+#include <CoreAudio/CoreAudio.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -57,3 +60,92 @@ size_t dec_read(Dec *d, float *dst, size_t frames) {
 }
 
 int dec_seek(Dec *d, uint64_t frame) { return ExtAudioFileSeek(d->file, (SInt64)frame) == 0; }
+
+// ------------------------------------------------------------------ output
+
+static AudioUnit out;
+static AudioDeviceID device;
+static double device_rate;
+static uint64_t delay_ns;  // from the moment macOS hands sound to the device until it is heard
+static mach_timebase_info_data_t ticks;
+
+static const AudioObjectPropertyAddress default_device = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+static const AudioObjectPropertyAddress nominal_rate = {kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+
+static OSStatus fill(void *u, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *ts, UInt32 bus, UInt32 n, AudioBufferList *io) {
+    (void)u, (void)flags, (void)bus;
+    uint64_t at = ts->mFlags & kAudioTimeStampHostTimeValid ? ts->mHostTime * ticks.numer / ticks.denom : now_ns();
+    render(io->mBuffers[0].mData, n, at + delay_ns);
+    return noErr;
+}
+
+static OSStatus on_change(AudioObjectID o, UInt32 n, const AudioObjectPropertyAddress *a, void *u) {
+    (void)o, (void)n, (void)a, (void)u;
+    out_changed();
+    return noErr;
+}
+
+static AudioDeviceID current_device(double *hz) {
+    AudioDeviceID d = kAudioObjectUnknown;
+    UInt32 size = sizeof d;
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &default_device, 0, NULL, &size, &d) != noErr) return kAudioObjectUnknown;
+    size = sizeof *hz;
+    *hz = 0;
+    if (d != kAudioObjectUnknown) AudioObjectGetPropertyData(d, &nominal_rate, 0, NULL, &size, hz);
+    return *hz >= 1 ? d : kAudioObjectUnknown;
+}
+
+static uint32_t number(AudioObjectID o, AudioObjectPropertySelector what, AudioObjectPropertyScope scope) {
+    AudioObjectPropertyAddress a = {what, scope, kAudioObjectPropertyElementMain};
+    UInt32 v = 0, size = sizeof v;
+    return AudioObjectGetPropertyData(o, &a, 0, NULL, &size, &v) == noErr ? v : 0;
+}
+
+uint32_t sys_open(void) {
+    static int listening;
+    mach_timebase_info(&ticks);
+    if (!listening) listening = AudioObjectAddPropertyListener(kAudioObjectSystemObject, &default_device, on_change, NULL) == noErr;
+    device = current_device(&device_rate);
+    if (device == kAudioObjectUnknown) return 0;
+    AudioObjectAddPropertyListener(device, &nominal_rate, on_change, NULL);
+    double delay = number(device, kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput);
+    AudioObjectPropertyAddress a = {kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain};
+    AudioStreamID stream;
+    UInt32 size = sizeof stream;  // the first is enough
+    AudioObjectGetPropertyData(device, &a, 0, NULL, &size, &stream);
+    if (size == sizeof stream) delay += number(stream, kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal);
+    delay_ns = (uint64_t)(delay * 1e9 / device_rate);
+
+    AudioComponentDescription kind = {kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput, kAudioUnitManufacturer_Apple, 0, 0};
+    AudioComponent c = AudioComponentFindNext(NULL, &kind);
+    if (!c || AudioComponentInstanceNew(c, &out) != noErr) return 0;
+    AudioStreamBasicDescription f = {device_rate, kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked, 8, 1, 8, 2, 32, 0};
+    AURenderCallbackStruct cb = {fill, NULL};
+    if (AudioUnitSetProperty(out, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f, sizeof f) != noErr) return 0;
+    if (AudioUnitSetProperty(out, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, sizeof cb) != noErr) return 0;
+    return AudioUnitInitialize(out) == noErr ? (uint32_t)(device_rate + 0.5) : 0;
+}
+
+int sys_start(void) { return AudioOutputUnitStart(out) == noErr; }
+
+void sys_close(void) {
+    if (device != kAudioObjectUnknown) AudioObjectRemovePropertyListener(device, &nominal_rate, on_change, NULL);
+    device = kAudioObjectUnknown;
+    if (!out) return;
+    AudioOutputUnitStop(out);
+    AudioComponentInstanceDispose(out);
+    out = NULL;
+}
+
+int sys_same(void) {
+    double hz;
+    return out && current_device(&hz) == device && hz == device_rate;
+}
+
+// ------------------------------------------------------------------ what it costs
+
+uint64_t es_use_memory(void) {
+    task_vm_info_data_t v;
+    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    return task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&v, &n) == KERN_SUCCESS ? v.phys_footprint : 0;
+}

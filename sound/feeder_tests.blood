@@ -221,3 +221,71 @@ test "tracks of different rates follow each other" {
         }
     }
 }
+
+/// Changes the device while the third second (660 Hz) of a song plays, leaving `gone_ms` without any.
+fn change(gone_ms: i64) needs { Out, Source, std.tasks.Tasks, std.test.Asserts } {
+    rig { cmds, news, line =>
+        tell(cmds, .Open { id: 1, path: data("whole.wav"), at: 1.9 })
+        let before = Heard { id: 0, seconds: 0.0 }
+        while before.seconds < 2.1 {
+            wait_ms(2)
+            before = heard_now(line) ?? before
+        }
+        let changed_at = Out.now()
+        if gone_ms > 0 {
+            Out.fake_change(0)
+            wait_ms(gone_ms)
+            let held = heard_now(line) ?? before
+            assert held.seconds < before.seconds + 0.1
+            assert Out.gaps() == 0
+        }
+        Out.fake_change(44100)
+        let back = Out.now()
+        let after = before
+        while after.seconds < before.seconds + 0.12 && Out.now() - back < 2000000000 {
+            wait_ms(2)
+            after = heard_now(line) ?? after
+        }
+        // 120 ms further on, after at most 500 ms of silence.
+        assert after.id == 1
+        assert Out.now() - back < if gone_ms > 0 { 1120000000 } else { 620000000 }
+        let passed = (Out.now() - changed_at).to_f64() / 1000000000.0
+        assert after.seconds <= before.seconds + passed + 0.1
+        let tape: Vec<f32> = []
+        collect(mut tape)
+        tape = []
+        hear(mut tape, 8820)
+        let note = hz(tape, 44100, 0, 8820)
+        assert note > 657.0 && note < 663.0
+        assert Out.gaps() == 0
+        assert next_news(news) == .Some(.Started { id: 1, seconds: 6.0 })
+        assert news.try_recv() == .Err(.Empty)
+    }
+}
+
+test "a device change keeps the place" { provide { Out, Source, std.tasks.PoolTasks } { change(0) } }
+test "with no device at all the music waits" { provide { Out, Source, std.tasks.PoolTasks } { change(200) } }
+
+test "a device change after the end stays quiet" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        rig { cmds, news, line =>
+            tell(cmds, .Open { id: 1, path: data("a.wav"), at: 2.8 })
+            tell(cmds, .ThenStop)
+            assert next_news(news) == .Some(.Started { id: 1, seconds: 3.0 })
+            assert next_news(news) == .Some(.Ended)
+            Out.fake_change(44100)
+            wait_ms(200)
+            assert news.try_recv() == .Err(.Empty)
+            tell(cmds, .Seek { seconds: 0.2 })
+            wait_ms(300)
+            let h = heard_now(line) ?? Heard { id: 0, seconds: 0.0 }
+            assert h.id == 1 && h.seconds > 0.3 && h.seconds < 0.55
+            let tape: Vec<f32> = []
+            collect(mut tape)
+            tape = []
+            hear(mut tape, 4410)
+            let note = hz(tape, 44100, 0, 4410)
+            assert note > 435.0 && note < 445.0
+        }
+    }
+}

@@ -1,11 +1,76 @@
 /// What the command line asked for.
 namespace earshine
 
-pub struct Options { pub files: Vec<str> = [] }
+pub const USAGE: str = "usage: earshine FILE... [--volume 0..1] [--seconds N] [--report]"
 
-pub fn parse(args: [str]) -> Options { Options { files: [a.clone() for a in args] } }
+pub struct Options {
+    pub files: Vec<str> = []
+    pub volume: f64 = 1.0
+    /// Stop after this long; 0 plays to the end.
+    pub seconds: f64 = 0.0
+    pub report: bool = false
+    /// What is wrong with the command line, or empty.
+    pub wrong: str = ""
+}
+
+pub fn parse(args: [str]) -> Options {
+    let o = Options {}
+    let only_files = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        i += 1
+        if only_files || !a.starts_with("--") {
+            o.files.push(a.clone())
+        } else if a == "--" {
+            only_files = true
+        } else if a == "--report" {
+            o.report = true
+        } else if a == "--volume" {
+            o.volume = number(args, i)
+            if !(o.volume >= 0.0 && o.volume <= 1.0) { o.wrong = "--volume needs a number from 0 to 1." }
+            i += 1
+        } else if a == "--seconds" {
+            o.seconds = number(args, i)
+            if !(o.seconds > 0.0) { o.wrong = "--seconds needs a number above 0." }
+            i += 1
+        } else {
+            o.wrong = "There is no option ${a}."
+        }
+    }
+    if o.files.is_empty() && o.wrong == "" { o.wrong = "Name at least one file to play." }
+    o
+}
+
+/// The number at `i`, or -1.
+fn number(args: [str], i: u64) -> f64 {
+    if i >= args.len() { return -1.0 }
+    std.num.parse_f64(args[i]) ?? -1.0
+}
 
 test "files are kept in the order given" {
     let o = parse(["a.mp3", "b c.flac"])
     assert o.files == ["a.mp3", "b c.flac"]
+    assert o.volume == 1.0 && o.seconds == 0.0 && !o.report && o.wrong == ""
+}
+
+test "options may stand anywhere" {
+    let o = parse(["--volume", "0.25", "a.mp3", "--report", "b.mp3", "--seconds", "20"])
+    assert o.files == ["a.mp3", "b.mp3"]
+    assert o.volume == 0.25 && o.seconds == 20.0 && o.report && o.wrong == ""
+}
+
+test "after two dashes everything is a file" {
+    let o = parse(["--", "--report", "-x.mp3"])
+    assert o.files == ["--report", "-x.mp3"] && !o.report && o.wrong == ""
+}
+
+test "a wrong command line says what is wrong" {
+    assert parse(["a.mp3", "--loud"]).wrong == "There is no option --loud."
+    for bad in [["--volume", "2"], ["--volume", "-1"], ["--volume", "loud"], ["--volume", "nan"]] {
+        assert parse(bad).wrong == "--volume needs a number from 0 to 1."
+    }
+    assert parse(["--volume"]).wrong == "--volume needs a number from 0 to 1."
+    assert parse(["--seconds", "-3"]).wrong == "--seconds needs a number above 0."
+    assert parse([]).wrong == "Name at least one file to play."
 }

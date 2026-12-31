@@ -9,17 +9,17 @@ Package {
         macos: Link {
             c_sources: ["native/engine.c", "native/source.c", "native/mac.m"]
             c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra"]
-            frameworks: ["CoreFoundation", "AudioToolbox"]
+            frameworks: ["CoreFoundation", "AudioToolbox", "CoreAudio"]
         }
         linux: Link {
             c_sources: ["native/engine.c", "native/source.c", "native/linux.c"]
             c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_GNU_SOURCE"]
-            libs: ["avformat", "avcodec", "swresample", "avutil"]
+            libs: ["avformat", "avcodec", "swresample", "avutil", "pipewire-0.3"]
         }
         windows: Link {
             c_sources: ["native/engine.c", "native/source.c", "native/win.c", "native/flac.c"]
             c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_CRT_SECURE_NO_WARNINGS"]
-            libs: ["ole32", "mfplat", "mfreadwrite", "mfuuid", "wmcodecdspuuid"]
+            libs: ["ole32", "mfplat", "mfreadwrite", "mfuuid", "wmcodecdspuuid", "avrt"]
         }
     }
 }

@@ -1,5 +1,6 @@
-// Windows: decoding with Media Foundation.
+// Windows: decoding with Media Foundation, output through WASAPI.
 #define COBJMACROS
+#define PSAPI_VERSION 2
 #include "engine.h"
 #include "flac.h"
 #include <windows.h>
@@ -10,6 +11,11 @@
 #include <mftransform.h>
 #include <wmcodecdsp.h>
 #include <mmreg.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <avrt.h>
+#include <psapi.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,6 +65,14 @@ wchar_t *wide_path(const char *path) {
     }
     free(w);
     return full;
+}
+
+// Blood may call from any of its threads, so COM has to be there for all of them.
+static int com_ready(void) {
+    static _Atomic int ready;
+    CO_MTA_USAGE_COOKIE cookie;
+    if (!atomic_load(&ready)) atomic_store(&ready, SUCCEEDED(CoIncrementMTAUsage(&cookie)));
+    return atomic_load(&ready);
 }
 
 void dec_close(Dec *d) {
@@ -311,11 +325,8 @@ static int next(Dec *d) {
 Dec *dec_open(const char *path, int all, DecInfo *info) {
     (void)all;
     static int started;
-    if (!started) {
-        CO_MTA_USAGE_COOKIE cookie;  // Blood may call from any of its threads
-        if (FAILED(CoIncrementMTAUsage(&cookie)) || FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return NULL;
-        started = 1;
-    }
+    if (!started) started = com_ready() && SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
+    if (!started) return NULL;
     Dec *d = calloc(1, sizeof *d);
     wchar_t *w = wide_path(path);
     IMFMediaType *t = NULL;
@@ -408,4 +419,153 @@ int dec_seek(Dec *d, uint64_t frame) {
     d->at = frame - d->pos;
     d->have -= d->at;
     return 1;
+}
+
+// ------------------------------------------------------------------ output
+
+static const GUID enumerator_class = {0xBCDE0395, 0xE52F, 0x467C, {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}};
+static const IID enumerator_id = {0xA95664D2, 0x9614, 0x4F35, {0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}};
+static const IID client_id = {0x1CB9AD4C, 0xDBFA, 0x4C32, {0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2}};
+static const IID render_id = {0xF294ACFC, 0x3146, 0x4483, {0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60, 0xE2}};
+static const IID clock_id = {0xCD63314F, 0x3FBA, 0x4A1B, {0x81, 0x2C, 0xEF, 0x96, 0x35, 0x87, 0x28, 0xE7}};
+static const IID notice_id = {0x7991EEC9, 0x7E89, 0x4D85, {0x83, 0x90, 0x6C, 0x70, 0x3C, 0xEC, 0x60, 0xC0}};
+
+static IMMDeviceEnumerator *devices;
+static IAudioClient *client;
+static IAudioRenderClient *speaker;
+static IAudioClock *played;
+static wchar_t *device_id;
+static HANDLE wake, pump_thread;
+static _Atomic int stopping, broken;
+static UINT32 room, out_rate;
+static UINT64 played_hz;
+
+// Windows calls these when a device comes, goes, or becomes the default.
+static HRESULT STDMETHODCALLTYPE n_query(IMMNotificationClient *me, REFIID id, void **to) {
+    *to = IsEqualIID(id, &IID_IUnknown) || IsEqualIID(id, &notice_id) ? me : NULL;
+    return *to ? S_OK : E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE n_ref(IMMNotificationClient *me) { (void)me; return 1; }
+static HRESULT STDMETHODCALLTYPE n_state(IMMNotificationClient *me, LPCWSTR id, DWORD state) { (void)me, (void)id, (void)state; return S_OK; }
+static HRESULT STDMETHODCALLTYPE n_device(IMMNotificationClient *me, LPCWSTR id) { (void)me, (void)id; return S_OK; }
+static HRESULT STDMETHODCALLTYPE n_property(IMMNotificationClient *me, LPCWSTR id, const PROPERTYKEY key) { (void)me, (void)id, (void)key; return S_OK; }
+static HRESULT STDMETHODCALLTYPE n_default(IMMNotificationClient *me, EDataFlow flow, ERole role, LPCWSTR id) {
+    (void)me, (void)id;
+    if (flow == eRender && role == eMultimedia) out_changed();
+    return S_OK;
+}
+static IMMNotificationClientVtbl notice_calls = {n_query, n_ref, n_ref, n_state, n_device, n_device, n_default, n_property};
+static IMMNotificationClient notice = {&notice_calls};
+
+static DWORD WINAPI pump(void *u) {
+    (void)u;
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    DWORD task = 0;
+    HANDLE pro = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
+    uint64_t written = 0;
+    while (!atomic_load(&stopping)) {
+        UINT32 pad;
+        HRESULT hr = IAudioClient_GetCurrentPadding(client, &pad);
+        if (SUCCEEDED(hr) && pad < room) {
+            UINT32 n = room - pad;
+            BYTE *to;
+            if (SUCCEEDED(hr = IAudioRenderClient_GetBuffer(speaker, n, &to))) {
+                UINT64 pos = 0, when = 0;  // `when` counts 100 ns on the clock now_ns() reads
+                double at = (double)now_ns() + (double)pad * 1e9 / out_rate;
+                if (IAudioClock_GetPosition(played, &pos, &when) == S_OK && pos)
+                    at = (double)when * 100 + ((double)written / out_rate - (double)pos / (double)played_hz) * 1e9;
+                render((float *)to, n, (uint64_t)at);
+                hr = IAudioRenderClient_ReleaseBuffer(speaker, n, 0);
+                written += n;
+            }
+        }
+        if (FAILED(hr)) {  // unplugged, or set to another format
+            atomic_store(&broken, 1);
+            out_changed();
+            break;
+        }
+        WaitForSingleObject(wake, 200);
+    }
+    if (pro) AvRevertMmThreadCharacteristics(pro);
+    CoUninitialize();
+    return 0;
+}
+
+static IMMDevice *default_device(wchar_t **id) {
+    IMMDevice *d = NULL;
+    *id = NULL;
+    if (!devices || FAILED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(devices, eRender, eMultimedia, &d))) return NULL;
+    if (SUCCEEDED(IMMDevice_GetId(d, id))) return d;
+    IMMDevice_Release(d);
+    return NULL;
+}
+
+uint32_t sys_open(void) {
+    if (!com_ready()) return 0;
+    if (!devices) {
+        if (FAILED(CoCreateInstance(&enumerator_class, NULL, CLSCTX_ALL, &enumerator_id, (void **)&devices))) return 0;
+        IMMDeviceEnumerator_RegisterEndpointNotificationCallback(devices, &notice);
+    }
+    atomic_store(&stopping, 0);
+    atomic_store(&broken, 0);
+    IMMDevice *d = default_device(&device_id);
+    if (!d) return 0;
+    HRESULT hr = IMMDevice_Activate(d, &client_id, CLSCTX_ALL, NULL, (void **)&client);
+    IMMDevice_Release(d);
+    WAVEFORMATEX *mix = NULL;
+    if (FAILED(hr) || FAILED(IAudioClient_GetMixFormat(client, &mix))) return 0;
+    out_rate = mix->nSamplesPerSec;
+    CoTaskMemFree(mix);
+    // Windows spreads our two channels over whatever the device has.
+    WAVEFORMATEX f = {WAVE_FORMAT_IEEE_FLOAT, 2, out_rate, out_rate * 8, 8, 32, 0};
+    DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+    if (FAILED(IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, flags, 0, 0, &f, NULL))) return 0;
+    if (!(wake = CreateEventW(NULL, FALSE, FALSE, NULL)) || FAILED(IAudioClient_SetEventHandle(client, wake))) return 0;
+    if (FAILED(IAudioClient_GetBufferSize(client, &room))) return 0;
+    if (FAILED(IAudioClient_GetService(client, &render_id, (void **)&speaker))) return 0;
+    if (FAILED(IAudioClient_GetService(client, &clock_id, (void **)&played))) return 0;
+    return SUCCEEDED(IAudioClock_GetFrequency(played, &played_hz)) && played_hz ? out_rate : 0;
+}
+
+int sys_start(void) {
+    pump_thread = CreateThread(NULL, 0, pump, NULL, 0, NULL);
+    return pump_thread && SUCCEEDED(IAudioClient_Start(client));
+}
+
+void sys_close(void) {
+    atomic_store(&stopping, 1);
+    if (pump_thread) {
+        SetEvent(wake);
+        WaitForSingleObject(pump_thread, INFINITE);
+        CloseHandle(pump_thread);
+    }
+    if (client) IAudioClient_Stop(client);
+    if (played) IAudioClock_Release(played);
+    if (speaker) IAudioRenderClient_Release(speaker);
+    if (client) IAudioClient_Release(client);
+    if (wake) CloseHandle(wake);
+    CoTaskMemFree(device_id);
+    pump_thread = wake = NULL;
+    played = NULL;
+    speaker = NULL;
+    client = NULL;
+    device_id = NULL;
+}
+
+int sys_same(void) {
+    if (!client || atomic_load(&broken)) return 0;
+    wchar_t *id;
+    IMMDevice *d = default_device(&id);
+    if (!d) return 0;
+    int same = device_id && !wcscmp(id, device_id);
+    IMMDevice_Release(d);
+    CoTaskMemFree(id);
+    return same;
+}
+
+// ------------------------------------------------------------------ what it costs
+
+uint64_t es_use_memory(void) {  // what Task Manager shows
+    PROCESS_MEMORY_COUNTERS_EX2 m = {.cb = sizeof m};
+    return K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&m, sizeof m) ? m.PrivateWorkingSetSize : 0;
 }

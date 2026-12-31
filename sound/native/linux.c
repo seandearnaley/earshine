@@ -1,8 +1,12 @@
-// Linux: decoding with FFmpeg.
+// Linux: decoding with FFmpeg, output through PipeWire.
 #include "engine.h"
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libswresample/swresample.h>
+#include <pipewire/pipewire.h>
+#include <spa/param/audio/format-utils.h>
+#include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -181,4 +185,93 @@ int dec_seek(Dec *d, uint64_t frame) {
     d->at += frame - at;
     d->have -= frame - at;
     return 1;
+}
+
+// ------------------------------------------------------------------ output
+
+#define PW_RATE 48000u  // PipeWire converts to what the device wants, and moves us to another device by itself
+
+static struct pw_thread_loop *loop;
+static struct pw_stream *stream;
+static _Atomic int broken;
+static int closing;
+
+static void process(void *u) {
+    (void)u;
+    struct pw_buffer *b = pw_stream_dequeue_buffer(stream);
+    if (!b) return;
+    struct spa_data *d = &b->buffer->datas[0];
+    uint32_t n = d->data ? d->maxsize / 8 : 0;
+    if (b->requested && b->requested < n) n = (uint32_t)b->requested;
+    struct pw_time t = {0};
+    pw_stream_get_time_n(stream, &t, sizeof t);
+    // This block comes after everything already queued, and then there is the way to the device.
+    double ahead = t.rate.denom ? (double)t.delay * t.rate.num / t.rate.denom : 0;
+    ahead += (double)(t.queued / 8 + t.buffered) / PW_RATE;
+    if (n) render(d->data, n, (t.now > 0 ? (uint64_t)t.now : now_ns()) + (uint64_t)(ahead > 0 ? ahead * 1e9 : 0));
+    d->chunk->offset = 0;
+    d->chunk->stride = 8;
+    d->chunk->size = n * 8;
+    pw_stream_queue_buffer(stream, b);
+}
+
+static void state_changed(void *u, enum pw_stream_state old, enum pw_stream_state now, const char *error) {
+    (void)u, (void)old, (void)error;
+    if (!closing && (now == PW_STREAM_STATE_ERROR || now == PW_STREAM_STATE_UNCONNECTED)) {
+        atomic_store(&broken, 1);
+        out_changed();
+    }
+    pw_thread_loop_signal(loop, false);
+}
+
+uint32_t sys_open(void) {
+    static const struct pw_stream_events events = {PW_VERSION_STREAM_EVENTS, .state_changed = state_changed, .process = process};
+    pw_init(NULL, NULL);
+    atomic_store(&broken, 0);
+    loop = pw_thread_loop_new("earshine-sound", NULL);
+    if (!loop) return 0;
+    stream = pw_stream_new_simple(pw_thread_loop_get_loop(loop), "Earshine",
+        pw_properties_new(PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Playback", PW_KEY_MEDIA_ROLE, "Music",
+            PW_KEY_APP_NAME, "Earshine", PW_KEY_NODE_LATENCY, "512/48000", NULL), &events, NULL);
+    return stream ? PW_RATE : 0;
+}
+
+int sys_start(void) {
+    uint8_t room[1024];
+    struct spa_pod_builder pb = SPA_POD_BUILDER_INIT(room, sizeof room);
+    const struct spa_pod *p = spa_format_audio_raw_build(&pb, SPA_PARAM_EnumFormat,
+        &SPA_AUDIO_INFO_RAW_INIT(.format = SPA_AUDIO_FORMAT_F32, .channels = 2, .rate = PW_RATE, .position = {SPA_AUDIO_CHANNEL_FL, SPA_AUDIO_CHANNEL_FR}));
+    enum pw_stream_flags flags = PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS;
+    if (pw_stream_connect(stream, PW_DIRECTION_OUTPUT, PW_ID_ANY, flags, &p, 1) < 0 || pw_thread_loop_start(loop) < 0) return 0;
+    // Whether there is a device shows only later.
+    pw_thread_loop_lock(loop);
+    enum pw_stream_state now;
+    for (int i = 0; i < 2 && (now = pw_stream_get_state(stream, NULL)) == PW_STREAM_STATE_CONNECTING; i++) pw_thread_loop_timed_wait(loop, 1);
+    now = pw_stream_get_state(stream, NULL);
+    pw_thread_loop_unlock(loop);
+    return now == PW_STREAM_STATE_PAUSED || now == PW_STREAM_STATE_STREAMING;
+}
+
+void sys_close(void) {
+    if (!loop) return;
+    closing = 1;
+    pw_thread_loop_stop(loop);
+    if (stream) pw_stream_destroy(stream);
+    pw_thread_loop_destroy(loop);
+    stream = NULL;
+    loop = NULL;
+    closing = 0;
+}
+
+int sys_same(void) { return loop && !atomic_load(&broken); }
+
+// ------------------------------------------------------------------ what it costs
+
+uint64_t es_use_memory(void) {  // our own pages, without those shared with other programs
+    FILE *f = fopen("/proc/self/smaps_rollup", "r");
+    char line[256];
+    unsigned long long kb, sum = 0;
+    while (f && fgets(line, sizeof line, f)) if (sscanf(line, "Private_%*[^:]: %llu", &kb) == 1) sum += kb;
+    if (f) fclose(f);
+    return sum * 1024;
 }
