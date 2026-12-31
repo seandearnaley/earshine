@@ -1,0 +1,137 @@
+/// What Earshine remembers from one start to the next.
+namespace earshine
+
+@derive(Eq, Show)
+pub struct Session {
+    pub tracks: Vec<core.Track> = []
+    /// The playing track's place in `tracks`, and the second it was at.
+    pub playing: Option<u64> = .None
+    pub at: f64 = 0.0
+    pub volume: f64 = 1.0
+    pub shuffle: bool = false
+    pub repeat: core.Repeat = .Off
+    /// The window's size, or 0.
+    pub width: f64 = 0.0
+    pub height: f64 = 0.0
+    /// Why the last session did not come back, or empty.
+    pub note: str = ""
+    /// The file on disk must stay as it is.
+    pub locked: bool = false
+}
+
+priv const FORMAT: u32 = 1
+priv const FILE: str = "session.json"
+priv const BROKEN: str = "session.broken.json"
+
+@derive(std.Json)
+struct Mark { format: u32 }
+
+/// The file. A new field needs a default, and a changed one a new FORMAT.
+@derive(std.Json)
+struct Stored {
+    format: u32
+    @std.Json(omit_empty: true) playing: Option<u64>
+    at: f64 = 0.0
+    volume: f64 = 1.0
+    shuffle: bool = false
+    repeat: str = "Off"
+    width: f64 = 0.0
+    height: f64 = 0.0
+    tracks: Vec<Row> = []
+}
+
+@derive(std.Json)
+struct Row {
+    path: str
+    @std.Json(omit_empty: true) title: str = ""
+    @std.Json(omit_empty: true) artist: str = ""
+    @std.Json(omit_empty: true) album: str = ""
+    number: u32 = 0
+    seconds: f64 = 0.0
+    state: str = "Unread"
+    @std.Json(omit_empty: true) why: str = ""
+}
+
+/// The last session, or an empty one. It never fails: `note` says what went wrong.
+pub fn Session.load(folder: str) -> Session needs { std.sys.Fs } {
+    let path = std.path.join_in(std.path.host_flavor(), folder, FILE)
+    let bytes = std.sys.Fs.read(path) catch { e => {
+        if e.kind == .NotFound || e.kind == .NotDir { return Session {} }
+        return Session { note: "The last list could not be opened, so this one will not be saved.", locked: true }
+    } }
+    let text = std.text.from_utf8_slice(bytes) ?? ""
+    let mark = std.json.decode<Mark>(text) catch { _ => Mark { format: 0 } }
+    if mark.format > FORMAT {
+        return Session { note: "The last list is from a newer Earshine. It was left as it is, and this one will not be saved.", locked: true }
+    }
+    let s = std.json.decode<Stored>(text) catch { _ => {
+        std.sys.Fs.rename(path, std.path.join_in(std.path.host_flavor(), folder, BROKEN)) catch { _ => {
+            return Session { note: "The last list could not be read, so this one will not be saved.", locked: true }
+        } }
+        return Session { note: "The last list could not be read. It was kept as ${BROKEN}." }
+    } }
+    let out = Session {
+        playing: s.playing, at: between(s.at, 0.0, 1.0e9, 0.0), volume: between(s.volume, 0.0, 1.0, 1.0), shuffle: s.shuffle
+        repeat: match s.repeat { "All" => .All, "One" => .One, _ => .Off }
+        width: between(s.width, 0.0, 100000.0, 0.0), height: between(s.height, 0.0, 100000.0, 0.0)
+    }
+    for r in s.tracks {
+        out.tracks.push(core.Track {
+            id: out.tracks.len() + 1, path: r.path.clone()
+            info: core.Info {
+                title: r.title.clone(), artist: r.artist.clone(), album: r.album.clone(), number: r.number
+                seconds: between(r.seconds, 0.0, 1.0e9, 0.0)
+            }
+            state: match r.state { "Ready" => .Ready, "Missing" => .Missing, "Broken" => .Broken, _ => .Unread }
+            why: r.why.clone()
+        })
+    }
+    if (out.playing ?? 0) >= out.tracks.len() { out.playing = .None }
+    out
+}
+
+/// Replaces the file only once the new one is safely on the disk.
+pub fn Session.save(s: Session, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if s.locked { return }
+    let rows: Vec<Row> = []
+    for t in s.tracks {
+        rows.push(Row {
+            path: t.path.clone(), title: t.info.title.clone(), artist: t.info.artist.clone(), album: t.info.album.clone()
+            number: t.info.number, seconds: t.info.seconds, why: t.why.clone()
+            state: match t.state { .Unread => "Unread", .Ready => "Ready", .Missing => "Missing", .Broken => "Broken" }
+        })
+    }
+    let text = std.json.encode(Stored {
+        format: FORMAT, playing: s.playing, at: s.at, volume: s.volume, shuffle: s.shuffle
+        repeat: match s.repeat { .Off => "Off", .All => "All", .One => "One" }
+        width: s.width, height: s.height, tracks: rows
+    })
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.Fs.write_durable(std.path.join_in(std.path.host_flavor(), folder, FILE), std.bytes.of_str(text), .Stable)?
+}
+
+fn between(x: f64, low: f64, high: f64, usual: f64) -> f64 { if x >= low && x <= high { x } else { usual } }
+
+/// Where the session is kept, or empty when the system does not say. The last three are HOME, XDG_STATE_HOME and APPDATA.
+pub fn session_folder(os: std.os.Os, home: str, state: str, data: str) -> str {
+    match os {
+        .MacOs => if home == "" { "" } else { "${home}/Library/Application Support/Earshine" }
+        .Windows => if data == "" { "" } else { "${data}\\Earshine" }
+        // The rules for the state folder say that a path that is not whole does not count.
+        _ => if state.starts_with("/") { "${state}/earshine" } else if home == "" { "" } else { "${home}/.local/state/earshine" }
+    }
+}
+
+/// Saves what comes in until `saves` is closed, on a task of its own: a safe write can take a tenth of a second.
+pub fn keep(saves: std.sync.Channel<Session>, finds: std.sync.Channel<Found>, folder: str) needs { std.sys.Fs } {
+    let told = false
+    loop {
+        let s = saves.recv() catch { _ => return }
+        s.save(folder) catch { _ => {
+            if !told { let _ = finds.try_send(.Unsaved { why: "Your list could not be saved in ${folder}." }) }
+            told = true
+            continue
+        } }
+        told = false
+    }
+}

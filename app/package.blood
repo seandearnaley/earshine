@@ -3,11 +3,14 @@ Package {
     name: "earshine"
     version: "0.1.0"
     entry: "earshine.main"
-    caps: [.Stdio, .Env, .Scheduler]
+    caps: [.Stdio, .Env, .Scheduler, .Fs, .Process]
+    test_caps: [.Clock, .Random]
     deps: [
         Dep { name: "core" }
+        Dep { name: "tags", caps: [.Fs] }
         Dep { name: "sound", caps: [.Scheduler], allow_ffi: true }
         Dep { name: "desk", allow_ffi: true }
+        Dep { name: "image", source: .Blood }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }

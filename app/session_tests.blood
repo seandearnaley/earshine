@@ -1,0 +1,98 @@
+namespace earshine
+
+fn some_session() -> Session {
+    Session {
+        tracks: [
+            core.Track { id: 1, path: "/m/Ærø – 日本 🎵.mp3", info: core.Info { title: "Say \"hi\"\n\\", artist: "Żółć", album: "A", number: 3, seconds: 12.5 }, state: .Ready },
+            core.Track { id: 2, path: "C:\\m\\two.flac", state: .Missing, why: "The file is not there any more." },
+            core.Track { id: 3, path: "/m/three.wav" },
+        ]
+        playing: .Some(1), at: 7.25, volume: 0.35, shuffle: true, repeat: .All, width: 900.0, height: 640.0
+    }
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+fn text_of(path: str) -> str needs { std.sys.Fs } { std.text.from_utf8_lossy(std.sys.Fs.read(path) ?? []) }
+fn write_text(path: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write(path, std.slice.to_vec(std.bytes.of_str(text))) ?? () }
+
+test "a session comes back" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = "${dir.path()}/not made yet/Earshine"
+        let none = Session.load(folder)
+        some_session().save(folder) ?? ()
+        let back = Session.load(folder)
+        // Saving again replaces the file and leaves nothing else.
+        some_session().save(folder) ?? ()
+        let files = (std.sys.Fs.list(folder) ?? []).len()
+        std.r#test.TempDir.close(move dir)?
+        assert none == Session {} && none.note == "" && !none.locked
+        assert back == some_session()
+        assert files == 1
+    }
+}
+
+test "a session of the first format always opens" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/s") ?? ()
+        // What version 0.1 wrote. This text never changes, whatever the program does later.
+        write_text("/s/session.json", "{\"format\":1,\"playing\":1,\"at\":7.25,\"volume\":0.35,\"shuffle\":true,\"repeat\":\"All\",\"width\":900,\"height\":640,\"tracks\":[{\"path\":\"/a.mp3\",\"title\":\"T\",\"artist\":\"R\",\"album\":\"L\",\"number\":3,\"seconds\":12.5,\"state\":\"Ready\"},{\"path\":\"/b.mp3\",\"state\":\"Missing\",\"why\":\"Gone.\"},{\"path\":\"/c.mp3\"}]}")
+        let s = Session.load("/s")
+        assert s.tracks.len() == 3 && s.playing == .Some(1) && s.at == 7.25 && s.volume == 0.35 && s.shuffle && s.repeat == .All
+        assert s.tracks[0].info == core.Info { title: "T", artist: "R", album: "L", number: 3, seconds: 12.5 } && s.tracks[0].state == .Ready
+        assert s.tracks[1].state == .Missing && s.tracks[1].why == "Gone." && s.tracks[2].state == .Unread
+        // What is not there takes its usual value, and what makes no sense too.
+        write_text("/s/session.json", "{\"format\":1,\"tracks\":[{\"path\":\"/a.mp3\",\"seconds\":-4}],\"playing\":9,\"at\":-3,\"volume\":7,\"width\":-1,\"height\":1e30,\"new\":[1]}")
+        let t = Session.load("/s")
+        assert t.playing == .None && t.at == 0.0 && t.volume == 1.0 && t.width == 0.0 && t.height == 0.0 && t.tracks[0].info.seconds == 0.0
+    }
+}
+
+test "a broken session is kept aside" {
+    provide { std.sys.MemFs } {
+        some_session().save("/s") ?? ()
+        let whole = text_of("/s/session.json")
+        let cut = whole[0..whole.len() / 2].clone()
+        write_text("/s/session.json", cut)
+        let s = Session.load("/s")
+        assert s.tracks.len() == 0 && !s.locked
+        assert s.note == "The last list could not be read. It was kept as session.broken.json."
+        assert !exists("/s/session.json") && text_of("/s/session.broken.json") == cut
+        // From here on everything is as usual.
+        some_session().save("/s") ?? ()
+        assert Session.load("/s") == some_session()
+    }
+}
+
+test "a newer session is not touched" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/s") ?? ()
+        let newer = "{\"format\":2,\"tracks\":{\"a\":1}}"
+        write_text("/s/session.json", newer)
+        let s = Session.load("/s")
+        assert s.tracks.len() == 0 && s.locked
+        assert s.note == "The last list is from a newer Earshine. It was left as it is, and this one will not be saved."
+        s.tracks = some_session().tracks
+        s.save("/s") ?? ()
+        assert text_of("/s/session.json") == newer
+    }
+}
+
+test "the session is where each system keeps such things" {
+    assert session_folder(.MacOs, "/h/me", "/st", "") == "/h/me/Library/Application Support/Earshine"
+    assert session_folder(.Linux, "/h/me", "", "") == "/h/me/.local/state/earshine"
+    assert session_folder(.Linux, "/h/me", "/st", "") == "/st/earshine"
+    assert session_folder(.Linux, "/h/me", "not/whole", "") == "/h/me/.local/state/earshine"
+    assert session_folder(.Windows, "/h/me", "", "C:\\U\\R") == "C:\\U\\R\\Earshine"
+    for os in [std.os.Os.MacOs, .Linux, .Windows] { assert session_folder(os, "", "", "") == "" }
+}
+
+test "a path from the command line is made whole" {
+    provide { std.sys.Host } {
+        let here = std.sys.Fs.resolve(".")?
+        let sep = if std.os.target() == .Windows { "\\" } else { "/" }
+        let whole = whole_paths(["a b.mp3", "./x/../c.mp3", here.clone()])
+        assert whole == ["${here}${sep}a b.mp3", "${here}${sep}c.mp3", here]
+        assert !std.text.contains(whole[0], if sep == "/" { "\\" } else { "/" })
+    }
+}

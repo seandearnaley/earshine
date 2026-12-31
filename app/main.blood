@@ -12,50 +12,154 @@ pub fn main() -> u8 {
     }
 }
 
-/// The feeder works on its own task; this one only runs the window.
+/// What the window and the tasks beside it tell each other.
+struct Lines {
+    cmds: std.sync.Channel<sound.Cmd>
+    news: std.sync.Channel<sound.News>
+    asks: std.sync.Channel<Ask>
+    finds: std.sync.Channel<Found>
+    saves: std.sync.Channel<Session>
+    /// Each task's name as it ends.
+    over: std.sync.Channel<Part>
+}
+
+@derive(Copy, Eq, Show)
+enum Part { Music, Finder, Keeper }
+
+fn Lines.new() -> Lines {
+    Lines {
+        cmds: std.sync.Channel.new(16), news: std.sync.Channel.new(64), asks: std.sync.Channel.new(128)
+        finds: std.sync.Channel.new(256), saves: std.sync.Channel.new(1), over: std.sync.Channel.new(3)
+    }
+}
+
+fn Lines.release(move l: Lines) {
+    let Lines { cmds, news, asks, finds, saves, over } = move l
+    std.sync.Channel.release(move cmds)
+    std.sync.Channel.release(move news)
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move finds)
+    std.sync.Channel.release(move saves)
+    std.sync.Channel.release(move over)
+}
+
+/// Sound, files and the session each have a task of their own; this one only runs the window.
 fn run(o: Options) -> u8
-    needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, sound.Out, sound.Source, sound.Use, desk.Desk }
+    needs {
+        std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks,
+        ui.WindowHost, sound.Out, sound.Source, sound.Use, desk.Desk
+    }
 {
     let begun = sound.Out.now()
     let found = sound.Out.open(sound.OUT_SYSTEM)
     let rate: u32 = if found > 0 { found } else { 48000 }  // the feeder hears of the real one later
-    let cmds: std.sync.Channel<sound.Cmd> = std.sync.Channel.new(16)
-    let news: std.sync.Channel<sound.News> = std.sync.Channel.new(64)
     let line = std.sync.Mutex.new(sound.Timeline.new(rate))
-    let a = App.new(o.files.clone(), o.volume)
+    let l = Lines.new()
+    let folder = place_to_keep(o.session)
+    let last = if folder == "" { Session { locked: true } } else { Session.load(folder) }
+    let a = App.new(move last, begun)
+    if o.volume is .Some(v) { a.volume = v }
     a.output = found > 0
+    if o.files.is_empty() { a.resume() } else { on(mut a, .Add { paths: whole_paths(o.files), play: true }) }
     let code: u8 = 0
     scope {
-        let feeder = fork { sound.feed(cmds, news, line, rate) ?? () }
-        pass_on(mut a, cmds)
-        code = window(mut a, o, cmds, news, line)
+        let feeder = fork {
+            sound.feed(l.cmds, l.news, line, rate) ?? ()
+            let _ = l.over.try_send(.Music)
+        }
+        let finder = fork {
+            scan(l.asks, l.finds)
+            let _ = l.over.try_send(.Finder)
+        }
+        let keeper = fork {
+            keep(l.saves, l.finds, folder)
+            let _ = l.over.try_send(.Keeper)
+        }
+        pass_on(mut a, l)
+        if !o.files.is_empty() { begin(mut a, l) }
+        code = window(mut a, o, l, line)
         sound.fade_out()
-        let _ = cmds.send(.Quit)
+        if o.report { report(begun) }
+        // A disk that does not answer must not keep the program alive.
+        if !finish(a, l) { std.sys.Process.exit(code) }
         let _ = feeder.join_ok()
+        let _ = finder.join_ok()
+        let _ = keeper.join_ok()
     }
-    if o.report { report(begun) }
     sound.Out.close()
     let _ = std.sync.Mutex.into_inner(move line)
-    std.sync.Channel.release(move cmds)
-    std.sync.Channel.release(move news)
+    l.release()
     code
 }
 
-fn window(
-    mut a: App,
-    o: Options,
-    cmds: std.sync.Channel<sound.Cmd>,
-    news: std.sync.Channel<sound.News>,
-    line: std.sync.Mutex<sound.Timeline>,
-) -> u8 needs { std.sys.Stdio, ui.WindowHost, sound.Out, desk.Desk } {
+/// Opening the window takes a while. A file that is found at once is heard before that.
+fn begin(mut a: App, l: Lines) needs { sound.Out } {
+    let begun = sound.Out.now()
+    while a.player.idle() && sound.Out.now() - begun < BEGIN_NS {
+        if l.finds.recv_timeout(10000000) is .Ok(f) { on(mut a, .Found { found: f }) }
+    }
+    pass_on(mut a, l)
+}
+
+priv const BEGIN_NS: u64 = 200000000
+priv const FINISH_NS: u64 = 1000000000
+priv const KEEP_NS: u64 = 5000000000
+
+/// Saves the session and ends the tasks. False when one of them did not end in time: a second for music and files, five
+/// for the session.
+fn finish(a: App, l: Lines) -> bool needs { sound.Out } {
+    let begun = sound.Out.now()
+    l.asks.close()
+    l.finds.close()
+    let told = false
+    let saved = false
+    let left: Vec<Part> = [.Music, .Finder, .Keeper]
+    loop {
+        if !told { told = l.cmds.try_send(.Quit) is .Ok(_) }
+        if !saved {
+            saved = l.saves.try_send(a.session()) is .Ok(_)
+            if saved { l.saves.close() }
+        }
+        if l.over.recv_timeout(10000000) is .Ok(p) { left.retain(|x| x != p) }
+        if left.is_empty() { return true }
+        let took = sound.Out.now() - begun
+        if took > (if left.contains(.Keeper) { KEEP_NS } else { FINISH_NS }) { return false }
+    }
+}
+
+/// The folder for the session, or empty for none.
+fn place_to_keep(asked: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if asked == "none" { return "" }
+    if asked != "" { return whole_paths([asked.clone()])[0].clone() }
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let state = std.sys.Env.var_non_empty("XDG_STATE_HOME") ?? ""
+    let data = std.sys.Env.var_non_empty("APPDATA") ?? ""
+    session_folder(std.os.target(), home, state, data)
+}
+
+/// The list outlives the folder the program was started in.
+fn whole_paths(paths: [str]) -> Vec<str> needs { std.sys.Fs } {
+    let here = std.sys.Fs.resolve(".") ?? ""
+    let out: Vec<str> = []
+    for p in paths {
+        let own = std.path.host_flavor()
+        // What is whole already stays whole when it is joined.
+        out.push(if here == "" { p.clone() } else { std.path.normalize_in(own, std.path.join_in(own, here, p)) })
+    }
+    out
+}
+
+fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>) -> u8
+    needs { std.sys.Stdio, ui.WindowHost, sound.Out, desk.Desk }
+{
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     let begun = sound.Out.now()
     let scale: f32 = 0.0  // for which files can be dropped on the window; 0: not yet
     while r.next(mut a, shell, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut _c =>
-        if m is .Tick { listen(mut a, news, line) }
+        if m is .Tick { listen(mut a, l, line) }
         on(mut a, m)
-        pass_on(mut a, cmds)
+        pass_on(mut a, l)
     }) {
         if !r.is_open(.Main) {
             std.sys.Stdio.eprintln("Earshine could not open its window.")
@@ -66,8 +170,12 @@ fn window(
                 if o.report && scale == 0.0 { say("drops yes") }
                 scale = w.scale
             }
+            if w.w > 0.0 && w.h > 0.0 { on(mut a, .Size { w: w.w.to_f64(), h: w.h.to_f64() }) }
         }
-        while desk.next() is .Some(e) { if o.report { say("desk ${brief(e)}") } }
+        while desk.next() is .Some(e) {
+            if o.report { say("desk ${brief(e)}") }
+            on(mut a, .Desk { event: move e })
+        }
         if o.seconds > 0.0 && (sound.Out.now() - begun).to_f64() / 1.0e9 >= o.seconds {
             if o.picture != "" {
                 let _ = r.with_window(.Main) { mut w =>
@@ -81,30 +189,48 @@ fn window(
 }
 
 fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
-    sh.window(.Main, "${a.name()} – Earshine", WIDTH, HEIGHT)
+    // The size only counts when the window opens.
+    let w = std.f64.max(a.width, WIDTH.to_f64()).to_f32()
+    let h = std.f64.max(a.height, HEIGHT.to_f64()).to_f32()
+    sh.window(.Main, if a.name() == "Earshine" { "Earshine" } else { "${a.name()} – Earshine" }, w, h)
     sh.every("tick", std.time.millis(1000 / TICKS_PER_SECOND.to_i64()), .Tick)
 }
 
-/// Takes in what happened to the sound since the last tick.
-fn listen(mut a: App, news: std.sync.Channel<sound.News>, line: std.sync.Mutex<sound.Timeline>) needs { sound.Out } {
+/// Takes in what happened since the last tick.
+fn listen(mut a: App, l: Lines, line: std.sync.Mutex<sound.Timeline>) needs { sound.Out } {
     a.output = sound.Out.rate() > 0
-    while news.try_recv() is .Ok(n) { on(mut a, .News { news: move n }) }
+    while l.news.try_recv() is .Ok(n) { on(mut a, .News { news: move n }) }
+    for _ in 0..FINDS {
+        let .Ok(f) = l.finds.try_recv() else { break }
+        on(mut a, .Found { found: move f })
+    }
     let heard = sound.Out.heard(sound.Out.now())
     if heard >= 0 {
         if line.with({ l => l.locate(heard.to_u64()) }) is .Some(h) { on(mut a, .Heard { id: h.id, seconds: h.seconds }) }
     }
 }
 
-/// Hands the commands to the feeder. It never waits: what does not fit goes with the next tick.
-fn pass_on(mut a: App, cmds: std.sync.Channel<sound.Cmd>) needs { sound.Out } {
-    let sent: u64 = 0
-    for c in a.out {
-        if cmds.try_send(c.clone()) is .Err(_) { break }
-        sent += 1
-    }
-    if sent > 0 { a.out = a.out[sent..a.out.len()].to_vec() }
+/// So much is taken in at once: a finder that is faster than the window must not hold it up.
+priv const FINDS: u64 = 256
+
+/// Hands out what is to be done. It never waits: what does not fit goes with the next tick.
+fn pass_on(mut a: App, l: Lines) needs { sound.Out } {
+    a.out = send(l.cmds, std.mem.take(mut a.out))
+    a.asks = send(l.asks, std.mem.take(mut a.asks))
+    if a.due { if l.saves.try_send(a.session()) is .Ok(_) { a.saved() } }
     sound.Out.volume(a.volume)
     sound.Out.play(if a.playing { 1 } else { 0 })
+}
+
+/// Sends what fits and gives back the rest.
+fn send<T: std.Portable + std.Clone>(to: std.sync.Channel<T>, move items: Vec<T>) -> Vec<T> {
+    let sent: u64 = 0
+    for x in items {
+        if to.try_send(x.clone()) is .Err(_) { break }
+        sent += 1
+    }
+    if sent > 0 { items.drop_front(sent) }
+    items
 }
 
 /// Prints what the run cost.
@@ -119,7 +245,7 @@ fn report(begun: u64) needs { std.sys.Stdio, sound.Out, sound.Use } {
     say("cpu_percent ${std.f64.round(sound.Use.cpu().to_f64() / took * 1000.0) / 10.0}")
 }
 
-/// Until the list takes them in, what came from the desk is only told.
+/// What came from the desk, for the report.
 fn brief(e: desk.Event) -> str {
     match e {
         .Hover { x, y } => "hover ${x} ${y}"

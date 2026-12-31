@@ -1,0 +1,203 @@
+namespace earshine
+
+struct Haul {
+    names: Vec<str>
+    skipped: u64
+    mixed: u64 = 0  // paths that are not written the way this system does it
+}
+
+/// As the system's own file manager would hand it over.
+fn native(path: str) -> str { if std.os.target() == .Windows { path.replace("/", "\\") } else { path.clone() } }
+
+fn short(path: str, root: str) -> str {
+    let p = path.replace("\\", "/")
+    if p.starts_with(root.replace("\\", "/")) { p[root.len() + 1..p.len()].clone() } else { p }
+}
+
+/// Everything `scan` finds, with `root` left off the names.
+fn haul(given: [str], root: str) -> Haul needs { std.sys.Fs, std.tasks.Tasks } {
+    let paths: Vec<str> = []
+    for g in given { paths.push(native(g)) }
+    let asks: std.sync.Channel<Ask> = std.sync.Channel.new(64)
+    let finds: std.sync.Channel<Found> = std.sync.Channel.new(16)
+    let h = Haul { names: [], skipped: 0 }
+    let _ = asks.try_send(.Find { round: 7, paths })
+    scope {
+        let task = fork { scan(asks, finds) }
+        loop {
+            let next = finds.recv() ?? .Done { round: 0, skipped: 99 }
+            match next {
+                .Files { round, paths } => {
+                    if round != 7 || paths.len() == 0 || paths.len() > 100 { h.skipped += 1000 }
+                    for p in paths {
+                        h.names.push(short(p, root))
+                        if p != native(p) { h.mixed += 1 }
+                    }
+                }
+                .Done { skipped, .. } => {
+                    h.skipped += skipped
+                    break
+                }
+                _ => { h.skipped += 1000 }
+            }
+        }
+        asks.close()
+        let _ = task.join_ok()
+    }
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move finds)
+    h
+}
+
+fn put(root: str, names: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for n in names {
+        let path = "${root}/${n}"
+        std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0])?
+        std.sys.Fs.write(path, [])?
+    }
+}
+
+test "folders come in natural order" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        put(dir.path(), [
+            "10 a.mp3", "2 b.mp3", "Älbum/2.flac", "Älbum/10.FLAC", "Älbum/CD 1/1.wav", "album/x.m4a", "Beta/1.mp3",
+            ".hidden/1.mp3", "._x.mp3", ".y.mp3", "cover.jpg", "Beta/notes.txt", "Beta/list.m3u",
+        ]) ?? ()
+        let h = haul([dir.path().clone()], dir.path())
+        // A file named by itself counts too, and one that is not there keeps its row.
+        let one = haul(["${dir.path()}/2 b.mp3", "${dir.path()}/gone.mp3", "${dir.path()}/cover.jpg"], dir.path())
+        std.r#test.TempDir.close(move dir)?
+        assert h.names == ["2 b.mp3", "10 a.mp3", "album/x.m4a", "Älbum/2.flac", "Älbum/10.FLAC", "Älbum/CD 1/1.wav", "Beta/1.mp3"]
+        assert h.skipped == 3 && h.mixed == 0
+        assert one.names == ["2 b.mp3", "gone.mp3"] && one.skipped == 1
+    }
+}
+
+test "a playlist file brings its tracks" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        put(dir.path(), ["b/2.mp3", "1.mp3"]) ?? ()
+        let text = "#EXTM3U\n#EXTINF:3,Me - Two\nb/2.mp3\n1.mp3\ngone.mp3\nhttp://example.org/x.mp3\n"
+        std.sys.Fs.write("${dir.path()}/my list.M3U8", std.slice.to_vec(std.bytes.of_str(text))) ?? ()
+        let h = haul(["${dir.path()}/my list.M3U8"], dir.path())
+        std.r#test.TempDir.close(move dir)?
+        assert h.names == ["b/2.mp3", "1.mp3", "gone.mp3"] && h.mixed == 0
+    }
+}
+
+/// A folder in `root/a` that leads back to `root`. Windows lets everyone make a junction, but not a link.
+fn circle(root: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if std.os.target() == .Windows {
+        let r = root.replace("/", "\\")
+        let cmd = std.sys.command("cmd")
+        for a in ["/c", "mklink", "/J", "${r}\\a\\up", r] { std.sys.arg(mut cmd, a) }
+        let done = std.sys.Process.run(cmd) catch { _ => return false }
+        return done.status == .Code { code: 0 }
+    }
+    std.sys.Fs.symlink(root, "${root}/a/up") catch { _ => return false }
+    true
+}
+
+test "a circle of links ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        put(dir.path(), ["1.mp3", "a/2.mp3", "a/z/3.mp3"]) ?? ()
+        let made = circle(dir.path())
+        let h = haul([dir.path().clone()], dir.path())
+        std.r#test.TempDir.close(move dir)?
+        assert made
+        assert h.names == ["1.mp3", "a/2.mp3", "a/z/3.mp3"]
+    }
+}
+
+/// 10,000 songs in 100 folders, in memory: real ones take Windows half a minute to make.
+fn crowd() needs { std.sys.Fs } {
+    for i in 0..100 {
+        std.sys.Fs.make_dir_all("/music/${i}") ?? ()
+        for j in 0..100 { std.sys.Fs.write("/music/${i}/${j}.mp3", [1, 2, 3]) ?? () }
+    }
+}
+
+test "finding can be stopped" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, std.sys.Clock.Live } {
+        crowd()
+        let asks: std.sync.Channel<Ask> = std.sync.Channel.new(64)
+        let finds: std.sync.Channel<Found> = std.sync.Channel.new(16)
+        let _ = asks.try_send(.Find { round: 1, paths: ["/music"] })
+        let files: u64 = 0
+        let late: u64 = 0
+        scope {
+            let task = fork { scan(asks, finds) }
+            let _ = finds.recv() ?? .Done { round: 0, skipped: 0 }
+            let _ = asks.try_send(.Stop)
+            std.tasks.sleep(std.time.millis(100)) ?? ()
+            while finds.try_recv() is .Ok(m) { if m is .Files { paths, .. } { files += paths.len() } }
+            std.tasks.sleep(std.time.millis(200)) ?? ()
+            while finds.try_recv() is .Ok(_) { late += 1 }
+            // It still answers after that.
+            let _ = asks.try_send(.Read { id: 5, path: "/music/1/1.mp3" })
+            let about = finds.recv() ?? .Done { round: 0, skipped: 0 }
+            if !(about is .About { id: 5, .. }) { late += 100 }
+            asks.close()
+            let _ = task.join_ok()
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move finds)
+        assert files < 9000 && late == 0
+    }
+}
+
+test "reading a track tells its names, or that it is gone" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let asks: std.sync.Channel<Ask> = std.sync.Channel.new(64)
+        let finds: std.sync.Channel<Found> = std.sync.Channel.new(16)
+        let _ = asks.try_send(.Read { id: 1, path: "tags/testdata/tagged.mp3" })
+        let _ = asks.try_send(.Read { id: 2, path: "tags/testdata/nothing here.mp3" })
+        let _ = asks.try_send(.Cover { id: 3, path: "tags/testdata/tagged.mp3" })
+        let _ = asks.try_send(.Cover { id: 4, path: "sound/testdata/a.wav" })
+        let got: Vec<Found> = []
+        scope {
+            let task = fork { scan(asks, finds) }
+            for _ in 0..4 { got.push(finds.recv() ?? .Done { round: 0, skipped: 0 }) }
+            asks.close()
+            let _ = task.join_ok()
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move finds)
+        for g in got {
+            match g {
+                .About { id, info, state, why } => {
+                    if id == 1 { assert state == .Ready && info.title != "" && why == "" }
+                    if id == 2 { assert state == .Missing && why == sound.GONE }
+                }
+                .Cover { id, rgba, side } => {
+                    if id == 3 { assert side > 0 && side <= 512 && rgba.len() == side * side * 4 }
+                    if id == 4 { assert side == 0 && rgba.len() == 0 }
+                }
+                _ => assert false
+            }
+        }
+    }
+}
+
+test "a cover comes small and square" {
+    // Red on the left and right, green in the middle.
+    let wide = image.Image { w: 1600, h: 900, pixels: [] }
+    for _ in 0..900 {
+        for x in 0..1600 { for b in if x < 350 || x >= 1250 { [255u8, 0, 0, 255] } else { [0u8, 255, 0, 255] } { wide.pixels.push(b) } }
+    }
+    let (png, side) = square(image.png_encode(wide) ?? [])
+    assert side == 512 && png.len() == 512 * 512 * 4
+    let (jpg, jpg_side) = square(image.jpeg_encode(wide, 90) ?? [])
+    assert jpg_side == 512 && jpg.len() == 512 * 512 * 4
+    for at in [40u64, 256 * 512 * 4 + 1024, 512 * 512 * 4 - 44] {
+        assert png[at] < 40 && png[at + 1] > 215
+        assert jpg[at] < 40 && jpg[at + 1] > 215
+    }
+    // A small one stays as it is, and what is no picture gives nothing.
+    let (_, small) = square(image.png_encode(image.Image { w: 3, h: 2, pixels: Vec.filled(24, 255) }) ?? [])
+    assert small == 2
+    let (_, none) = square([1, 2, 3])
+    assert none == 0
+}

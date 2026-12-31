@@ -9,48 +9,69 @@ struct Played {
     message: str
 }
 
-/// Plays test files to the end of the list, for eight seconds at most.
-fn play_list(names: [str]) -> Played needs { sound.Out, sound.Source, std.tasks.Tasks } {
-    let files: Vec<str> = []
-    for n in names { files.push("sound/testdata/${n}") }
+/// Runs the window's logic with the real feeder and the null output, for `seconds` at most. `step` comes before every
+/// tick and ends the run with false. `tape` gets the left channel.
+fn perform(mut a: App, l: Lines, seconds: u64, mut tape: Vec<f32>, step: |mut App| -> bool) -> u64
+    needs { sound.Out, sound.Source, std.tasks.Tasks }
+{
     let rate = sound.Out.open(sound.OUT_NULL)
-    let cmds: std.sync.Channel<sound.Cmd> = std.sync.Channel.new(16)
-    let news: std.sync.Channel<sound.News> = std.sync.Channel.new(64)
     let line = std.sync.Mutex.new(sound.Timeline.new(rate))
-    let a = App.new(move files, 1.0)
     let buf: Vec<f32> = Vec.filled(9600, 0.0)
-    let at: u64 = 0
-    let first: u64 = 0
-    let last: u64 = 0
     scope {
-        let feeder = fork { sound.feed(cmds, news, line, rate) ?? () }
+        let feeder = fork { sound.feed(l.cmds, l.news, line, rate) ?? () }
         let begun = sound.Out.now()
-        while sound.Out.now() - begun < 8000000000 {
-            pass_on(mut a, cmds)
+        let ticks: u64 = 0
+        while sound.Out.now() - begun < seconds * 1000000000 {
+            if !step(mut a) { break }
+            pass_on(mut a, l)
             std.tasks.sleep(std.time.millis(5)) ?? ()
-            listen(mut a, news, line)
+            if (sound.Out.now() - begun) * TICKS_PER_SECOND / 1000000000 > ticks {
+                ticks += 1
+                listen(mut a, l, line)
+                on(mut a, .Tick)
+            }
             loop {
                 let n = sound.Out.tape(mut buf)
                 if n == 0 { break }
-                for i in 0..n {
-                    if buf[i * 2] != 0.0 {
-                        if first == 0 { first = at + i }
-                        last = at + i
-                    }
-                }
-                at += n
+                for i in 0..n { tape.push(buf[i * 2]) }
             }
-            if a.player.ended { break }
         }
-        let _ = cmds.send(.Quit)
+        let _ = l.cmds.send(.Quit)
         let _ = feeder.join_ok()
     }
     let gaps = sound.Out.gaps()
     let _ = std.sync.Mutex.into_inner(move line)
-    std.sync.Channel.release(move cmds)
-    std.sync.Channel.release(move news)
     sound.Out.close()
-    Played { ended: a.player.ended, last: a.player.queue.current() ?? 99, frames: last - first, gaps, message: a.message.clone() }
+    gaps
+}
+
+fn data(names: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in names { out.push("sound/testdata/${n}") }
+    out
+}
+
+/// Plays test files to the end of the list, for eight seconds at most.
+fn play_list(names: [str]) -> Played needs { sound.Out, sound.Source, std.tasks.Tasks } {
+    let a = playing(data(names))
+    play_app(mut a)
+}
+
+fn play_app(mut a: App) -> Played needs { sound.Out, sound.Source, std.tasks.Tasks } {
+    let l = Lines.new()
+    let tape: Vec<f32> = []
+    let gaps = perform(mut a, l, 8, mut tape, |mut a: App| -> bool { !a.player.ended })
+    l.release()
+    let first: Option<u64> = .None
+    let last: u64 = 0
+    for i in 0..tape.len() {
+        if tape[i] != 0.0 {
+            if first == .None { first = .Some(i) }
+            last = i
+        }
+    }
+    let shown = if a.player.now() is .Some(t) { a.player.list.index_of(t.id) ?? 99 } else { 99 }
+    Played { ended: a.player.ended, last: shown, frames: last - (first ?? 0), gaps, message: a.message.clone() }
 }
 
 test "a file without sound is skipped" {
@@ -77,3 +98,172 @@ test "a very short file plays" {
         assert p.ended && p.message == "" && p.frames > 900 && p.frames < 1000
     }
 }
+
+test "nothing plays: it says why" {
+    provide { sound.Out, sound.Source, std.tasks.PoolTasks } {
+        for repeat in [core.Repeat.Off, .All, .One] {
+            let a = playing(data(["hollow.wav", "notes.mp3", "nowhere.mp3"]))
+            a.player.order.set_repeat(repeat)
+            let p = play_app(mut a)
+            assert p.ended && p.frames == 0 && !a.playing
+            let l = a.player.list
+            // Linux and Windows refuse to open this one, macOS finds nothing in it.
+            assert l.track(0).state == .Broken && l.track(0).why != "" && l.track(0).why != sound.GONE
+            assert l.track(1).state == .Broken && l.track(1).why == "This is not a sound file Earshine can read."
+            assert l.track(2).state == .Missing && l.track(2).why == sound.GONE
+        }
+    }
+}
+
+fn word(mut out: Vec<u8>, x: u64, bytes: u64) { for i in 0..bytes { out.push((x >> (8 * i) & 255).to_u8()) } }
+
+/// A second or less of one tone, as a WAV file.
+fn tone(hz: f64, seconds: f64) -> Vec<u8> {
+    let n = (seconds * 48000.0).to_u64()
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str("RIFF") { out.push(b) }
+    word(mut out, 36 + n * 2, 4)
+    for b in std.bytes.of_str("WAVEfmt ") { out.push(b) }
+    for (x, bytes) in [(16u64, 4u64), (1, 2), (1, 2), (48000, 4), (96000, 4), (2, 2), (16, 2)] { word(mut out, x, bytes) }
+    for b in std.bytes.of_str("data") { out.push(b) }
+    word(mut out, n * 2, 4)
+    for i in 0..n {
+        let v = std.f64.round(12000.0 * std.f64.sin(std.f64.TAU * hz * i.to_f64() / 48000.0)).to_i64()
+        word(mut out, (if v < 0 { v + 65536 } else { v }).to_u64(), 2)
+    }
+    out
+}
+
+/// The tones on the tape, one after the other, from the upward crossings in every 50 ms.
+fn tones(tape: [f32]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let before: u64 = 0
+    for w in 0..tape.len() / 2400 {
+        let first: Option<u64> = .None
+        let last: u64 = 0
+        let ups: u64 = 0
+        for i in w * 2400 + 1..(w + 1) * 2400 {
+            if tape[i - 1] < 0.0 && tape[i] >= 0.0 {
+                if first == .None { first = .Some(i) } else { ups += 1 }
+                last = i
+            }
+        }
+        if ups < 5 { continue }
+        let hz = ups.to_f64() * 48000.0 / (last - (first ?? 0)).to_f64()
+        let near = std.f64.round(hz / 100.0).to_u64() * 100
+        if std.f64.abs(hz - near.to_f64()) > 10.0 { continue }  // two tones in one piece
+        if near == before && (out.len() == 0 || out[out.len() - 1] != near) { out.push(near) }
+        before = near
+    }
+    out
+}
+
+test "changing the order changes what follows" {
+    provide { std.sys.Host, sound.Out, sound.Source, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let files: Vec<str> = []
+        for i in 1..6 {
+            let path = "${dir.path()}/${i}.wav"
+            std.sys.Fs.write(path, tone(i.to_f64() * 200.0 + 100.0, 0.9)) ?? ()
+            files.push(path)
+        }
+        let a = playing(files)
+        let l = Lines.new()
+        let tape: Vec<f32> = []
+        let stage: u64 = 0
+        let promised: u64 = 0
+        // All of it is read ahead long before: 0.9 s fit into the buffer of 1.4 s.
+        let gaps = perform(mut a, l, 10, mut tape, |mut a: App| -> bool {
+            if a.at < 0.3 || a.player.waiting { return true }
+            let now = (a.player.now() ?? core.Track { id: 0, path: "" }).id
+            if stage == 0 && now == 1 {
+                on(mut a, .Move { ids: [4], at: 1 })
+                stage = 1
+            } else if stage == 1 && now == 4 {
+                on(mut a, .Remove { ids: [2] })
+                stage = 2
+            } else if stage == 2 && now == 3 {
+                on(mut a, .Shuffle)
+                promised = a.player.order.follows() ?? 0
+                stage = 3
+            } else if stage == 3 && now != 3 {
+                return false
+            }
+            true
+        })
+        l.release()
+        std.r#test.TempDir.close(move dir)?
+        assert stage == 3 && gaps == 0 && promised != 0
+        assert tones(tape) == [300, 900, 700, promised * 200 + 100]
+    }
+}
+
+test "a missing file keeps its row" {
+    provide { std.sys.Host, sound.Out, sound.Source, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let gone = "${dir.path()}/gone.wav"
+        std.sys.Fs.write("${dir.path()}/here.wav", tone(500.0, 0.3)) ?? ()
+        let a = App.new(Session { tracks: [core.Track { id: 1, path: gone.clone(), state: .Missing, why: sound.GONE }, core.Track { id: 2, path: "${dir.path()}/here.wav" }] }, 1)
+        on(mut a, .Play { id: 1 })
+        let p = play_app(mut a)
+        let state = a.player.list.track(0).state
+        std.sys.Fs.write(gone, tone(700.0, 0.3)) ?? ()
+        on(mut a, .Play { id: 1 })
+        let q = play_app(mut a)
+        let back = a.player.list.track(0)
+        std.r#test.TempDir.close(move dir)?
+        assert p.ended && p.last == 1 && p.frames > 14000 && p.frames < 14500 && state == .Missing
+        assert q.ended && q.frames > 28000 && q.frames < 29000
+        assert back.state == .Unread && back.why == "" && std.f64.abs(back.info.seconds - 0.3) < 0.001
+    }
+}
+
+test "the music does not wait" {
+    provide { std.sys.MemFs, sound.Out, sound.Source, std.tasks.PoolTasks } {
+        crowd()
+        let a = playing(data(["whole.wav", "whole.flac", "whole.mp3"]))
+        on(mut a, .Add { paths: ["/music"], play: false })
+        let l = Lines.new()
+        let tape: Vec<f32> = []
+        let gaps: u64 = 0
+        scope {
+            let finder = fork { scan(l.asks, l.finds) }
+            gaps = perform(mut a, l, 20, mut tape, |mut a: App| -> bool {
+                let len = a.player.list.len()
+                len < 10003 || a.player.list.track(len - 1).state == .Unread
+            })
+            l.asks.close()
+            l.finds.close()
+            let _ = finder.join_ok()
+        }
+        l.release()
+        assert a.player.list.len() == 10003 && a.player.list.track(10002).state != .Unread
+        assert a.player.list.track(3).path == "/music${native("/0/0.mp3")}" && a.player.list.track(10002).path == "/music${native("/99/99.mp3")}"
+        assert gaps == 0 && a.playing && a.name() == "whole"
+        assert tape.len() < 48000 * 12  // not held up by the window's pace
+    }
+}
+
+test "a hanging disk does not keep the program alive" {
+    provide { sound.Out } {
+        // These tasks end, and the finder does not.
+        let l = Lines.new()
+        let _ = l.over.try_send(.Music)
+        let _ = l.over.try_send(.Keeper)
+        for _ in 0..16 { let _ = l.cmds.try_send(.Quit) }  // no room for another command either
+        let begun = sound.Out.now()
+        let all = finish(some_app(), l)
+        let took = sound.Out.now() - begun
+        let kept = l.saves.try_recv()
+        assert !all && took >= FINISH_NS && took < FINISH_NS + 300000000
+        assert kept is .Ok(_)
+        if kept is .Ok(s) { assert s == some_app().session() }
+        l.release()
+        let m = Lines.new()
+        for p in [Part.Finder, .Keeper, .Music] { let _ = m.over.try_send(p) }
+        assert finish(some_app(), m)
+        m.release()
+    }
+}
+
+fn some_app() -> App { App.new(some_session(), 1) }

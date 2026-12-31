@@ -1,13 +1,31 @@
 namespace earshine
 
+/// A list whose first track was just chosen. Its tracks have the ids 1, 2, 3 …
+fn playing(files: [str]) -> App {
+    let s = Session {}
+    for f in files { s.tracks.push(core.Track { id: 0, path: f.clone() }) }
+    let a = App.new(move s, 1)
+    on(mut a, .Play { id: 1 })
+    a
+}
+
 fn three() -> App {
-    let a = App.new(["/m/one.mp3", "two.flac", "three.wav"], 1.0)
+    let a = playing(["/m/one.mp3", "two.flac", "three.wav"])
     a.out.clear()
     a
 }
 
-/// The id the feeder would report for track `i` of the current choice.
-fn id(a: App, i: u64) -> u64 { a.player.id(i) }
+/// What the feeder calls the playing track.
+fn now(a: App) -> u64 { a.player.id_now() }
+
+/// The feeder asks what follows `after`. Gives the number of what the window answers, or 0.
+fn wants(mut a: App, after: u64) -> u64 {
+    a.out.clear()
+    on(mut a, .News { news: .Wants { after } })
+    if a.out.len() == 0 { 0 } else { id_of(.Some(a.out[0].clone())) }
+}
+
+fn started(mut a: App, id: u64, seconds: f64) { on(mut a, .News { news: .Started { id, seconds } }) }
 
 test "times read like a player" {
     assert clock(0.0) == "0:00"
@@ -17,27 +35,28 @@ test "times read like a player" {
 }
 
 test "opening plays the first track" {
-    let a = App.new(["/m/one.mp3", "two.flac"], 0.5)
-    assert a.playing && a.volume == 0.5
-    assert a.out == [.Open { id: id(a, 0), path: "/m/one.mp3", at: 0.0 }]
+    let a = playing(["/m/one.mp3", "two.flac"])
+    assert a.playing && a.out == [.Open { id: now(a), path: "/m/one.mp3", at: 0.0 }]
 }
 
 test "a track that ends moves on" {
     let a = three()
-    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 3.0 } })
-    on(mut a, .News { news: .Started { id: id(a, 1), seconds: 4.0 } })
+    started(mut a, now(a), 3.0)
+    let two = wants(mut a, now(a))
+    started(mut a, two, 4.0)
     assert a.name() == "two" && a.player.seconds == 4.0 && a.at == 0.0
-    on(mut a, .News { news: .Wants { after: id(a, 1) } })
-    assert a.out == [.Then { after: id(a, 1), id: id(a, 2), path: "three.wav" }]
+    let three = wants(mut a, two)
+    assert a.out == [.Then { after: two, id: three, path: "three.wav" }]
 }
 
 test "a failed track says so and moves on" {
     let a = three()
-    on(mut a, .News { news: .Failed { id: id(a, 0), why: "The file is empty." } })
+    let one = now(a)
+    on(mut a, .News { news: .Failed { id: one, why: "The file is empty." } })
     assert a.message == "one could not be played. The file is empty."
-    on(mut a, .News { news: .Wants { after: id(a, 0) } })
-    assert a.out == [.Then { after: id(a, 0), id: id(a, 1), path: "two.flac" }]
-    on(mut a, .News { news: .Started { id: id(a, 1), seconds: 4.0 } })
+    let two = wants(mut a, one)
+    assert a.out == [.Then { after: one, id: two, path: "two.flac" }]
+    started(mut a, two, 4.0)
     assert a.name() == "two"
     assert a.message != ""
     for _ in 0..MESSAGE_TICKS { on(mut a, .Tick) }
@@ -48,7 +67,8 @@ test "the end stops, and play starts the last track again" {
     let a = three()
     on(mut a, .Next)
     on(mut a, .Next)
-    on(mut a, .News { news: .Started { id: id(a, 2), seconds: 4.0 } })
+    started(mut a, now(a), 4.0)
+    assert wants(mut a, now(a)) == 0
     a.out.clear()
     on(mut a, .News { news: .Ended })
     assert !a.playing && a.at == 4.0
@@ -56,14 +76,14 @@ test "the end stops, and play starts the last track again" {
     assert a.out.is_empty()
     on(mut a, .Toggle)
     assert a.playing && a.at == 0.0
-    assert a.out == [.Open { id: id(a, 2), path: "three.wav", at: 0.0 }]
+    assert a.out == [.Open { id: now(a), path: "three.wav", at: 0.0 }]
 }
 
 test "previous goes to the start first" {
     let a = three()
     on(mut a, .Next)
-    on(mut a, .News { news: .Started { id: id(a, 1), seconds: 60.0 } })
-    on(mut a, .Heard { id: id(a, 1), seconds: 10.0 })
+    started(mut a, now(a), 60.0)
+    on(mut a, .Heard { id: now(a), seconds: 10.0 })
     on(mut a, .Previous)
     assert a.name() == "two" && a.at == 0.0
     on(mut a, .Previous)
@@ -82,7 +102,7 @@ test "seeking stays inside the track" {
     let a = three()
     on(mut a, .Skip { by: 5.0 })
     assert a.out.is_empty()  // its length is not known yet
-    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 8.0 } })
+    started(mut a, now(a), 8.0)
     a.out.clear()
     on(mut a, .Skip { by: -5.0 })
     assert a.at == 0.0
@@ -96,26 +116,27 @@ test "seeking stays inside the track" {
 
 test "the time does not jump back after a seek" {
     let a = three()
-    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 60.0 } })
-    on(mut a, .Heard { id: id(a, 0), seconds: 10.0 })
+    started(mut a, now(a), 60.0)
+    on(mut a, .Heard { id: now(a), seconds: 10.0 })
     assert a.at == 10.0
     on(mut a, .SeekTo { seconds: 30.0 })
-    on(mut a, .Heard { id: id(a, 0), seconds: 10.05 })
+    on(mut a, .Heard { id: now(a), seconds: 10.05 })
     assert a.at == 30.0
-    on(mut a, .Heard { id: id(a, 0), seconds: 30.02 })
+    on(mut a, .Heard { id: now(a), seconds: 30.02 })
     assert a.at == 30.02
-    on(mut a, .Heard { id: id(a, 0), seconds: 30.1 })
+    on(mut a, .Heard { id: now(a), seconds: 30.1 })
     assert a.at == 30.1
     // A place that never comes, as in a damaged file, does not hold the time forever.
     on(mut a, .SeekTo { seconds: 50.0 })
     for _ in 0..HOLD_TICKS { on(mut a, .Tick) }
-    on(mut a, .Heard { id: id(a, 0), seconds: 40.0 })
+    on(mut a, .Heard { id: now(a), seconds: 40.0 })
     assert a.at == 40.0
 }
 
 test "an end that was on its way does not undo a seek" {
-    let a = three()
-    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 60.0 } })
+    let a = playing(["a.mp3"])
+    started(mut a, now(a), 60.0)
+    let _ = wants(mut a, now(a))  // nothing follows
     on(mut a, .SeekTo { seconds: 10.0 })
     on(mut a, .News { news: .Ended })
     assert a.playing
@@ -126,8 +147,8 @@ test "an end that was on its way does not undo a seek" {
 
 test "the time of another track is not shown" {
     let a = three()
-    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 60.0 } })
-    let old = id(a, 0)
+    started(mut a, now(a), 60.0)
+    let old = now(a)
     on(mut a, .Next)
     on(mut a, .Heard { id: old, seconds: 12.0 })
     assert a.at == 0.0
@@ -158,7 +179,7 @@ fn press(mut a: App, mut w: ui.Scene<Msg>, key: ui.KeyIn) {
 
 test "keys and buttons do what they say" {
     let a = three()
-    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 100.0 } })
+    started(mut a, now(a), 100.0)
     a.out.clear()
     let w = ui.Scene.open<Msg>(64, VW, VH)
     let sh = ui.FakeShell {}
@@ -192,7 +213,7 @@ fn press_at(mut a: App, mut w: ui.Scene<Msg>, bar: ui.Id, part: f32) needs { std
 
 test "a click on a bar goes to that place" {
     let a = three()
-    on(mut a, .News { news: .Started { id: id(a, 0), seconds: 100.0 } })
+    started(mut a, now(a), 100.0)
     let w = ui.Scene.open<Msg>(64, VW, VH)
     let sh = ui.FakeShell {}
     let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
@@ -221,9 +242,9 @@ fn play_at(a: App) -> ui.Rect {
 }
 
 test "a long message leaves the buttons where they are" {
-    let a = App.new(["/m/A very long name of a song that goes on and on, live at the big hall (remastered).mp3", "b.mp3"], 1.0)
+    let a = playing(["/m/A very long name of a song that goes on and on, live at the big hall (remastered).mp3", "b.mp3"])
     let before = play_at(a)
-    on(mut a, .News { news: .Failed { id: id(a, 0), why: "This is not a sound file Earshine can read." } })
+    on(mut a, .News { news: .Failed { id: now(a), why: "This is not a sound file Earshine can read." } })
     let after = play_at(a)
     assert before.h > 0.0 && before.y == after.y
     assert after.y + after.h <= HEIGHT - 16.0
@@ -232,9 +253,204 @@ test "a long message leaves the buttons where they are" {
 }
 
 test "a long name is cut in a message, not the reason" {
-    let a = App.new(["/m/A very long name of a song that goes on and on, live at the big hall (remastered).mp3"], 1.0)
-    on(mut a, .News { news: .Failed { id: id(a, 0), why: "The file is empty." } })
+    let a = playing(["/m/A very long name of a song that goes on and on, live at the big hall (remastered).mp3"])
+    on(mut a, .News { news: .Failed { id: now(a), why: "The file is empty." } })
     assert std.text.starts_with(a.message, "A very long name of a song")
     assert std.text.ends_with(a.message, "… could not be played. The file is empty.")
     assert a.message.len() < 90
+}
+
+test "nothing to play does nothing" {
+    let a = App.new(Session {}, 1)
+    for m in [Msg.Toggle, .Next, .Previous, .Skip { by: 5.0 }, .SeekTo { seconds: 3.0 }, .Shuffle, .Repeat, .Undo, .Tick, .Remove { ids: [1] }, .Play { id: 1 }] { on(mut a, m) }
+    assert !a.playing && a.out.is_empty() && a.name() == "Earshine"
+    assert a.note() == "Drop music files or a folder here."
+}
+
+fn files(mut a: App, round: u64, paths: [str]) { on(mut a, .Found { found: .Files { round, paths: std.slice.to_vec(paths) } }) }
+fn done(mut a: App, round: u64) { on(mut a, .Found { found: .Done { round, skipped: 0 } }) }
+
+test "dropped files go to the end, and nothing starts by itself" {
+    let a = App.new(Session {}, 1)
+    on(mut a, .Desk { event: .Drop { paths: ["/m"], x: 1.0, y: 1.0 } })
+    assert a.asks == [.Find { round: 1, paths: ["/m"] }] && a.note() == "Looking for music…"
+    files(mut a, 1, ["/m/1.mp3", "/m/2.mp3"])
+    files(mut a, 1, ["/m/3.mp3"])
+    done(mut a, 1)
+    assert a.player.list.len() == 3 && !a.playing && a.out.is_empty() && a.name() == "1" && a.note() == "1 of 3"
+    on(mut a, .Toggle)
+    assert a.playing && a.out == [.Open { id: now(a), path: "/m/1.mp3", at: 0.0 }]
+    // All of one drop goes with one undo.
+    on(mut a, .Undo)
+    assert a.player.list.len() == 0 && a.name() == "1"
+}
+
+test "files from the command line play at once, behind the last list" {
+    let a = App.new(some_session(), 1)
+    on(mut a, .Add { paths: ["/new"], play: true })
+    files(mut a, 1, ["/new/x.mp3"])
+    files(mut a, 1, ["/new/y.mp3"])
+    assert a.playing && a.name() == "x" && a.player.list.len() == 5
+    // Without any music in them, the last session is made ready as usual.
+    let b = App.new(some_session(), 1)
+    on(mut b, .Add { paths: ["/new"], play: true })
+    done(mut b, 1)
+    assert !b.playing && b.message == "There is no music in there that Earshine can play."
+    assert b.out.len() == 1 && b.at == 7.25
+}
+
+test "undo while files are being found stops that" {
+    let a = three()
+    on(mut a, .Remove { ids: [3] })
+    on(mut a, .Add { paths: ["/m"], play: false })
+    a.asks.clear()
+    on(mut a, .Undo)  // nothing of it is there yet: only the finding stops
+    assert a.asks == [.Stop] && a.player.list.ids() == [1, 2]
+    files(mut a, 1, ["/m/late.mp3"])
+    assert a.player.list.ids() == [1, 2]
+    on(mut a, .Undo)
+    assert a.player.list.ids() == [1, 2, 3]
+    on(mut a, .Add { paths: ["/m"], play: false })
+    files(mut a, 2, ["/m/a.mp3"])
+    on(mut a, .Undo)
+    files(mut a, 2, ["/m/b.mp3"])
+    assert a.player.list.ids() == [1, 2, 3]
+}
+
+test "the playing track is read first, then what is on screen" {
+    let names: Vec<str> = []
+    for i in 0..500 { names.push("${i}.mp3") }
+    let a = playing(names)
+    on(mut a, .Play { id: 300 })
+    a.first_row = 100
+    a.rows = 20
+    let asked: Vec<u64> = []
+    while a.player.list.track(499).state == .Unread && asked.len() < 1000 {
+        on(mut a, .Tick)
+        assert a.asks.len() <= READS
+        let asks = std.mem.take(mut a.asks)
+        for q in asks {
+            if q is .Read { id, .. } {
+                asked.push(id)
+                on(mut a, .Found { found: .About { id, info: core.Info { title: "t${id}" }, state: .Ready, why: "" } })
+            }
+        }
+    }
+    assert asked.len() == 500  // each once
+    assert asked[0] == 300 && asked[1] == 101 && asked[20] == 120 && asked[21] == 1
+    assert a.name() == "t300"
+}
+
+test "what is known of a track is not lost" {
+    let a = three()
+    started(mut a, now(a), 61.5)
+    on(mut a, .Found { found: .About { id: 1, info: core.Info { title: "One", seconds: 60.0 }, state: .Ready, why: "" } })
+    assert a.name() == "One" && a.player.list.track(0).info.seconds == 61.5 && a.player.list.track(0).state == .Ready
+    let two = wants(mut a, now(a))
+    on(mut a, .News { news: .Failed { id: two, why: "There is no sound in this file." } })
+    on(mut a, .Found { found: .About { id: 2, info: core.Info { title: "Two" }, state: .Ready, why: "" } })
+    assert a.player.list.track(1).state == .Broken && a.player.list.track(1).info.title == "Two"
+}
+
+test "changes are saved after two seconds, the place every thirty" {
+    let a = App.new(some_session(), 1)
+    for _ in 0..PLACE_TICKS * 2 { on(mut a, .Tick) }
+    assert !a.due
+    on(mut a, .SetVolume { to: 0.5 })
+    for _ in 1..SAVE_TICKS { on(mut a, .Tick) }
+    assert !a.due
+    on(mut a, .Tick)
+    assert a.due
+    a.saved()
+    on(mut a, .Play { id: 1 })
+    for _ in 0..SAVE_TICKS { on(mut a, .Tick) }
+    assert a.due
+    a.saved()
+    for _ in 1..PLACE_TICKS { on(mut a, .Tick) }
+    assert !a.due
+    on(mut a, .Tick)
+    assert a.due
+}
+
+test "the window takes a session and gives it back" {
+    let s = some_session()
+    let a = App.new(s.clone(), 1)
+    a.resume()
+    assert !a.playing && a.at == 7.25 && a.volume == 0.35 && a.name() == "two"
+    assert a.out == [.Open { id: now(a), path: "C:\\m\\two.flac", at: 7.25 }]
+    s.tracks[1].state = .Unread  // it is looked at again
+    s.tracks[1].why = ""
+    assert a.session() == s
+    // Its place can be changed before anything is heard.
+    a.player.seconds = 60.0
+    on(mut a, .SeekTo { seconds: 20.0 })
+    assert a.out == [.Open { id: now(a), path: "C:\\m\\two.flac", at: 20.0 }] && a.session().at == 20.0
+}
+
+test "a file added in the last moment still plays" {
+    let a = playing(["a.mp3"])
+    let one = now(a)
+    started(mut a, one, 3.0)
+    assert wants(mut a, one) == 0
+    on(mut a, .Add { paths: ["b.mp3"], play: false })
+    a.out.clear()
+    files(mut a, 1, ["b.mp3"])
+    let two = id_of(.Some(a.out[0].clone()))
+    // The feeder said this before it heard of the new file. It goes on by itself.
+    on(mut a, .News { news: .Ended })
+    assert a.playing
+    started(mut a, two, 3.0)
+    assert a.playing && a.name() == "b"
+    // The same with a file that cannot be played: then this is the end, and the feeder will not say so again.
+    assert wants(mut a, two) == 0
+    a.out.clear()
+    files(mut a, 1, ["c.mp3"])
+    let three = id_of(.Some(a.out[0].clone()))
+    on(mut a, .News { news: .Ended })
+    on(mut a, .News { news: .Failed { id: three, why: "x" } })
+    assert a.playing
+    let _ = wants(mut a, three)
+    assert !a.playing && a.player.ended
+}
+
+test "an emptied list starts fresh" {
+    let a = playing(["a.mp3"])
+    let one = now(a)
+    started(mut a, one, 3.0)
+    let _ = wants(mut a, one)
+    on(mut a, .Remove { ids: [1] })
+    assert a.playing && a.name() == "a" && a.note() == "No longer in the list"
+    on(mut a, .News { news: .Ended })
+    assert !a.playing && a.name() == "Earshine" && a.at == 0.0
+    on(mut a, .Add { paths: ["b.mp3"], play: false })
+    files(mut a, 1, ["b.mp3"])
+    a.out.clear()
+    on(mut a, .Toggle)
+    assert a.playing && a.out == [.Open { id: now(a), path: "b.mp3", at: 0.0 }]
+}
+
+test "a drive that comes back brings its tracks back" {
+    let known = core.Info { title: "Two", artist: "Me", seconds: 9.0 }
+    let s = Session { tracks: [core.Track { id: 1, path: "/drive/1.mp3", info: known.clone(), state: .Missing, why: sound.GONE }] }
+    let a = App.new(s.clone(), 1)
+    on(mut a, .Tick)
+    assert a.asks == [.Read { id: 1, path: "/drive/1.mp3" }]
+    // Still away: the row keeps its names.
+    on(mut a, .Found { found: .About { id: 1, info: core.Info {}, state: .Missing, why: sound.GONE } })
+    assert a.player.list.track(0).info == known && a.player.list.track(0).state == .Missing && a.name() == "Two"
+    let b = App.new(move s, 1)
+    on(mut b, .Found { found: .About { id: 1, info: core.Info { title: "New" }, state: .Ready, why: "" } })
+    assert b.player.list.track(0).state == .Ready && b.player.list.track(0).why == "" && b.name() == "New"
+}
+
+test "files dropped together are put in order" {
+    let a = App.new(Session {}, 1)
+    on(mut a, .Desk { event: .Drop { paths: ["/m/10.mp3", "/m/2.mp3", "/m/B", "/m/a"], x: 0.0, y: 0.0 } })
+    on(mut a, .Desk { event: .Picked { paths: ["/m/10.mp3", "/m/2.mp3"] } })
+    // On the command line the person has already put them in order.
+    on(mut a, .Add { paths: ["/m/10.mp3", "/m/2.mp3"], play: true })
+    assert a.asks == [
+        .Find { round: 1, paths: ["/m/2.mp3", "/m/10.mp3", "/m/a", "/m/B"] }, .Find { round: 2, paths: ["/m/2.mp3", "/m/10.mp3"] }
+        .Find { round: 3, paths: ["/m/10.mp3", "/m/2.mp3"] }
+    ]
 }

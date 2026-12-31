@@ -177,7 +177,7 @@ test "bad files say why" {
         for (name, why) in [
             ("empty.mp3", "The file is empty."),
             ("notes.mp3", "This is not a sound file Earshine can read."),
-            ("nowhere.mp3", "The file is not there any more."),
+            ("nowhere.mp3", GONE),
             ("", "This is a folder, not a file."),
         ] {
             assert Source.open(std.bytes.of_str(data(name)), mut rate, mut frames) == 0

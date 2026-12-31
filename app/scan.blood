@@ -1,0 +1,230 @@
+/// Finds music and reads what the files say about themselves, on a task of its own: a slow disk holds up nothing else.
+namespace earshine
+
+@derive(Eq, Show)
+pub enum Ask {
+    /// Files, folders and playlist files, in the order they should come out.
+    Find { round: u64, paths: Vec<str> }
+    Read { id: u64, path: str }
+    Cover { id: u64, path: str }
+    /// Forget everything that is still to be found.
+    Stop
+}
+
+pub enum Found {
+    /// Up to 100 at a time.
+    Files { round: u64, paths: Vec<str> }
+    /// `skipped` were not music, or have a name or a folder that cannot be read.
+    Done { round: u64, skipped: u64 }
+    About { id: u64, info: core.Info, state: core.State, why: str }
+    /// A square picture of at most COVER by COVER, four bytes a dot. Empty when there is none.
+    Cover { id: u64, rgba: Vec<u8>, side: u64 }
+    /// The session could not be saved.
+    Unsaved { why: str }
+}
+
+pub const COVER: u32 = 512
+priv const MUSIC: [str; 7] = ["mp3", "m4a", "m4b", "aac", "flac", "wav", "wave"]
+priv const DEEPEST: u64 = 64
+
+/// Works until `asks` is closed.
+pub fn scan(asks: std.sync.Channel<Ask>, finds: std.sync.Channel<Found>) needs { std.sys.Fs } {
+    let s = Search {}
+    loop {
+        // With nothing to do it waits.
+        if s.idle() && s.reads.is_empty() { s.take(asks.recv() catch { _ => return }) }
+        // Otherwise it looks between any two steps, so that `Stop` is heard at once.
+        loop {
+            let next = asks.try_recv()
+            match next {
+                .Ok(a) => s.take(a)
+                .Err(.Empty) => break
+                .Err(.Closed) => return
+            }
+        }
+        if !s.reads.is_empty() {
+            let answer = answer_to(s.reads.remove(0) ?? .Stop)
+            if finds.send(move answer) is .Err(_) { return }
+        }
+        if !s.idle() && !s.step(finds) { return }
+    }
+}
+
+struct Finding { round: u64, paths: Vec<str> }
+
+@derive(Copy, Eq)
+enum Kind { Named, File, Folder }
+
+struct Item { path: str, kind: Kind, depth: u64 = 0 }
+
+struct Search {
+    reads: Vec<Ask> = []         // `Read` and `Cover`: these go first
+    wanted: Vec<Finding> = []
+    // The one being worked on:
+    round: Option<u64> = .None
+    left: Vec<Item> = []         // the next one last
+    ready: Vec<str> = []
+    skipped: u64 = 0
+    seen: Set<str> = Set.new()   // folders, so that links in a circle come to an end
+}
+
+fn Search.idle(s: Search) -> bool { s.round == .None && s.wanted.is_empty() }
+
+fn Search.take(mut s: Search, a: Ask) {
+    match a {
+        .Find { round, paths } => s.wanted.push(Finding { round, paths: paths.clone() })
+        .Stop => { s = Search { reads: std.mem.take(mut s.reads) } }
+        _ => s.reads.push(a.clone())
+    }
+}
+
+/// Reads one folder, or hands over up to 100 files. False when nobody listens any more.
+fn Search.step(mut s: Search, finds: std.sync.Channel<Found>) -> bool needs { std.sys.Fs } {
+    if s.round == .None {
+        let next = s.wanted.remove(0) catch { _ => return true }
+        s.round = .Some(next.round)
+        s.push(next.paths, .Named, 0)
+    }
+    while s.left.len() > 0 {
+        let item = s.left.pop() ?? Item { path: "", kind: .File }
+        match item.kind {
+            .File => s.ready.push(item.path)
+            .Named => s.named(item.path)
+            .Folder => {
+                s.folder(item.path, item.depth)
+                // The first files should not have to wait for 100.
+                return if s.ready.len() > 0 && finds.len() == 0 { s.hand_over(finds) } else { true }
+            }
+        }
+        if s.ready.len() == 100 { return s.hand_over(finds) }
+    }
+    if !s.hand_over(finds) { return false }
+    let round = s.round ?? 0
+    let skipped = s.skipped
+    s = Search { reads: std.mem.take(mut s.reads), wanted: std.mem.take(mut s.wanted) }
+    finds.send(.Done { round, skipped }) is .Ok(_)
+}
+
+fn Search.push(mut s: Search, paths: [str], kind: Kind, depth: u64) {
+    for i in 0..paths.len() { s.left.push(Item { path: paths[paths.len() - 1 - i].clone(), kind, depth }) }
+}
+
+fn Search.hand_over(mut s: Search, finds: std.sync.Channel<Found>) -> bool {
+    if s.ready.is_empty() { return true }
+    finds.send(.Files { round: s.round ?? 0, paths: std.mem.take(mut s.ready) }) is .Ok(_)
+}
+
+/// A path the person gave. A music file that is not there keeps its place: the list says that it is missing.
+fn Search.named(mut s: Search, path: str) needs { std.sys.Fs } {
+    if is_folder(path) {
+        s.push([path.clone()], .Folder, 0)
+    } else if is_music(path) || ending(path) == "" {
+        s.push([path.clone()], .File, 0)
+    } else if ending(path) == "m3u" || ending(path) == "m3u8" {
+        let bytes = std.sys.Fs.read_regular_bounded(path, 16777216) catch { _ => {
+            s.skipped += 1
+            return
+        } }
+        let files: Vec<str> = []
+        for e in core.m3u.read(bytes.view_of(), std.path.parent_in(std.path.host_flavor(), path) ?? "") {
+            if is_music(e.path) { files.push(e.path.clone()) } else { s.skipped += 1 }
+        }
+        s.push(files, .File, 0)
+    } else {
+        s.skipped += 1
+    }
+}
+
+fn Search.folder(mut s: Search, path: str, depth: u64) needs { std.sys.Fs } {
+    if depth > DEEPEST || !s.seen.insert(place_of(path)) { return }
+    let all = std.sys.Fs.list_lossless(path) catch { _ => {
+        s.skipped += 1
+        return
+    } }
+    s.skipped += all.invalid.len()
+    let entries = all.entries
+    entries.sort_by(|a: std.sys.DirEntry, b: std.sys.DirEntry| core.natural(a.name, b.name))
+    for i in 0..entries.len() {
+        let e = entries[entries.len() - 1 - i]
+        if e.hidden || e.name.starts_with(".") { continue }
+        let whole = std.path.join_in(std.path.host_flavor(), path, e.name)
+        if e.kind == .Dir || e.kind == .Symlink && is_folder(whole) {
+            s.push([whole], .Folder, depth + 1)
+        } else if is_music(e.name) {
+            s.push([whole], .File, 0)
+        } else {
+            s.skipped += 1
+        }
+    }
+}
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return false }
+    st.kind == .Dir
+}
+
+/// The same for every way that leads to a folder.
+fn place_of(path: str) -> str needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return path.clone() }
+    if st.inode != 0 { "${st.dev} ${st.inode} ${st.inode_hi}" } else { std.sys.Fs.resolve(path) ?? path.clone() }
+}
+
+fn ending(path: str) -> str { std.text.ascii_lower_str(std.path.extension_in(std.path.host_flavor(), path) ?? "") }
+
+fn is_music(path: str) -> bool {
+    let e = ending(path)
+    for m in MUSIC { if e == m { return true } }
+    false
+}
+
+fn answer_to(a: Ask) -> Found needs { std.sys.Fs } {
+    match a {
+        .Read { id, path } => {
+            let info = tags.read(path) catch { e => {
+                let (state, why) = match e.kind {
+                    .NotFound | .NotDir => (core.State.Missing, sound.GONE)
+                    .Denied | .NotPermitted => (core.State.Broken, "Earshine is not allowed to open this file.")
+                    _ => (core.State.Broken, "This file cannot be read.")
+                }
+                return .About { id, info: core.Info {}, state, why }
+            } }
+            .About { id, info, state: .Ready, why: "" }
+        }
+        .Cover { id, path } => {
+            let (rgba, side) = square((tags.cover(path) ?? .None) ?? [])
+            .Cover { id, rgba, side }
+        }
+        _ => .Done { round: 0, skipped: 0 }
+    }
+}
+
+/// The middle of a JPEG or PNG as a square of at most COVER dots, or nothing.
+pub fn square(picture: [u8]) -> (Vec<u8>, u64) {
+    let none: (Vec<u8>, u64) = ([], 0)
+    // Unpacked, the biggest take 36 and 64 MB for a moment.
+    let head = image.inspect(picture, image.Caps { max_pixels: 16777216 }) catch { _ => return none }
+    let short = std.num.min(head.w, head.h)
+    if short == 0 { return none }
+    let whole = if head.format == .Jpeg {
+        let eighths: u32 = 1
+        while eighths < 8 && short / 8 * eighths < COVER { eighths *= 2 }
+        image.jpeg_decode_with(picture, image.Caps { max_pixels: 16777216 }, image.JpegOptions { scale: eighths }) catch { _ => return none }
+    } else {
+        image.decode(picture, image.Caps { max_pixels: 9437184 }) catch { _ => return none }
+    }
+    let least = std.num.min(whole.w, whole.h)
+    if least > COVER {
+        let w = (whole.w.to_u64() * COVER.to_u64() / least.to_u64()).to_u32()
+        let h = (whole.h.to_u64() * COVER.to_u64() / least.to_u64()).to_u32()
+        whole = image.resize(whole, w, h) catch { _ => return none }
+    }
+    let side = std.num.min(whole.w, whole.h).to_u64()
+    let x = (whole.w.to_u64() - side) / 2
+    let y = (whole.h.to_u64() - side) / 2
+    let out: Vec<u8> = Vec.with_capacity(side * side * 4)
+    for row in y..y + side {
+        let at = (row * whole.w.to_u64() + x) * 4
+        out.append_move(std.slice.to_vec(whole.pixels[at..at + side * 4]))
+    }
+    (out, side)
+}

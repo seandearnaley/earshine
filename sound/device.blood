@@ -48,6 +48,9 @@ pub shareable extern service Source {
     fn close(src: u64) = "es_src_close"
 }
 
+/// What `source_error` says when there is no such file.
+pub const GONE: str = "The file is not there any more."
+
 /// Why the last `Source.open` failed, as a sentence.
 pub fn source_error() -> str needs { Source } {
     let buf: Vec<u8> = Vec.filled(256, 0)

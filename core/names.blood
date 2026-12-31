@@ -1,0 +1,64 @@
+/// The order people expect names in: 2 before 10, capitals and accents beside the plain letters.
+namespace core
+
+pub fn natural(a: str, b: str) -> std.Ordering {
+    let i: u64 = 0
+    let j: u64 = 0
+    loop {
+        if digit(a, i) && digit(b, j) {
+            let from = a.skip_bytes(i, |c| c == 48)  // zeros in front say nothing
+            let to = a.skip_bytes(from, |c| c >= 48 && c <= 57)
+            let from_b = b.skip_bytes(j, |c| c == 48)
+            let to_b = b.skip_bytes(from_b, |c| c >= 48 && c <= 57)
+            if to - from != to_b - from_b { return if to - from < to_b - from_b { .Less } else { .Greater } }
+            let c = a[from..to].cmp(b[from_b..to_b])
+            if c != .Equal { return c }
+            i = to
+            j = to_b
+            continue
+        }
+        let x = letter(a, mut i)
+        let y = letter(b, mut j)
+        if x != y { return if x < y { .Less } else { .Greater } }
+        if x == 0 { return a.cmp(b) }
+    }
+}
+
+fn digit(s: str, i: u64) -> bool {
+    if i >= s.len() { return false }
+    let c = std.bytes.of_str(s)[i]
+    c >= 48 && c <= 57
+}
+
+/// The next letter, small and without its accent. 0 at the end.
+fn letter(s: str, mut i: u64) -> u32 {
+    while i < s.len() {
+        let c = std.bytes.of_str(s)[i]
+        if c < 128 {
+            i += 1
+            return if c >= 65 && c <= 90 { c.to_u32() + 32 } else { c.to_u32() + (if c == 0 { 1 } else { 0 }) }
+        }
+        let d = std.text.decode_char(s, i)
+        i += d.len
+        let ch = d.c
+        while std.text.decompose(ch) is .Some(parts) {
+            ch = match parts { .Single(x) => x, .Pair(x, _) => x }
+        }
+        if ch >= 0x300 && ch < 0x370 { continue }  // an accent that stands by itself
+        return std.text.fold_char(ch)
+    }
+    0
+}
+
+test "names sort the way people count" {
+    let names = ["10 a.mp3", "2 b.mp3", "Ánna.mp3", "anna 2.mp3", "Zoe.mp3", "anna 10.mp3", "02 b.mp3", "øre.mp3", "Berta.mp3", "", "日本.mp3", "anna.mp3"]
+    names.sort_by(|a: str, b: str| natural(a, b))
+    assert names == ["", "02 b.mp3", "2 b.mp3", "10 a.mp3", "anna 2.mp3", "anna 10.mp3", "anna.mp3", "Ánna.mp3", "Berta.mp3", "Zoe.mp3", "øre.mp3", "日本.mp3"]
+}
+test "an accent in two writings sorts the same" {
+    assert natural("e\u{301}a", "éb") == .Less && natural("éa", "e\u{301}b") == .Less
+}
+test "numbers of any length compare" {
+    assert natural("99999999999999999999999", "100000000000000000000000") == .Less
+    assert natural("a007", "a7") != .Equal && natural("a1b", "a1b") == .Equal
+}

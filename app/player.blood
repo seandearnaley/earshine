@@ -2,64 +2,183 @@
 namespace earshine
 
 pub struct Player {
-    pub files: Vec<str>
-    pub queue: core.Queue
+    pub list: core.Playlist
+    pub order: core.Order
     /// The length of the playing track, once it is known.
     pub seconds: f64 = 0.0
     /// The last thing that went wrong, or empty.
     pub message: str = ""
     pub ended: bool = false
-    priv round: u64 = 0       // counts choices, so that news about an older one can be told apart
-    priv waiting: bool = false  // the choice has not been heard yet
+    /// The last choice has not been heard yet.
+    pub waiting: bool = false
+    /// What the feeder was given: the track that is heard, or will be first, then what follows it.
+    priv given: Vec<Start> = []
+    priv stops: bool = false  // it knows that nothing follows the last of them
+    priv quiet: bool = false  // it came to an end while something new was on its way to it
+    priv count: u64 = 0       // starts so far
+    priv last: core.Track = core.Track { id: 0, path: "" }  // the playing track, for when the list forgets it
 }
 
-pub fn Player.new(move files: Vec<str>) -> Player { Player { queue: core.Queue.new(files.len()), files: move files } }
+/// Every start has a number of its own: a track can follow itself, and news about an older choice can be told apart.
+struct Start {
+    number: u64
+    track: u64
+    failed: bool = false
+}
 
-/// Plays the queue's current track now, from `at` seconds.
-pub fn Player.open(mut p: Player, at: f64) -> sound.Cmd {
-    let i = p.queue.current() ?? 0
-    p.round += 1
+pub fn Player.new(move list: core.Playlist, seed: u64) -> Player {
+    let order = core.Order.new(seed)
+    order.sync(list.ids())
+    Player { list, order }
+}
+
+/// The playing track, also when it was taken out of the list. `.None` when there is nothing to play.
+pub fn Player.now(p: Player) -> Option<core.Track> {
+    let .Some(id) = p.order.current() else { return .None }
+    let t = p.list.get(id)
+    if t.path == "" && p.last.id == id { .Some(p.last.clone()) } else { .Some(t) }
+}
+
+/// Plays the order's current track now, from `at` seconds. `.None` when there is none.
+pub fn Player.open(mut p: Player, at: f64) -> Option<sound.Cmd> {
+    let .Some(t) = p.now() else { return .None }
+    p.count += 1
+    p.given = [Start { number: p.count, track: t.id }]
+    p.stops = false
+    p.quiet = false
     p.waiting = true
     p.ended = false
-    p.seconds = 0.0
-    .Open { id: p.id(i), path: p.files[i].clone(), at }
+    p.seconds = t.info.seconds
+    p.last = t.clone()
+    .Some(.Open { id: p.count, path: t.path, at })
 }
+
+/// Nothing was given to the feeder yet.
+pub fn Player.idle(p: Player) -> bool { p.given.is_empty() }
+
+/// The list is empty: what the feeder still has is of no interest.
+pub fn Player.drop(mut p: Player) {
+    p.given = []
+    p.quiet = false
+    p.waiting = false
+    p.ended = false
+    p.seconds = 0.0
+    let _ = p.order.back()
+}
+
+/// The order points at another track than the feeder has.
+pub fn Player.moved(p: Player) -> bool { p.given.is_empty() || p.order.current() != .Some(p.given[0].track) }
+
+/// The track the feeder has, or 0.
+pub fn Player.id_track(p: Player) -> u64 { if p.given.is_empty() { 0 } else { p.given[0].track } }
+
+/// What the feeder calls the playing track.
+pub fn Player.id_now(p: Player) -> u64 { if p.given.is_empty() { 0 } else { p.given[0].number } }
 
 /// Takes the feeder's news and gives what to answer.
 pub fn Player.hear(mut p: Player, n: sound.News) -> Option<sound.Cmd> {
     match n {
         .Started { id, seconds } => {
-            if id / ROUND != p.round { return .None }
+            let .Some(k) = p.find(id) else { return .None }
+            for i in 0..k { let _ = step(mut p.order, p.given[i]) }
+            p.given.drop_front(k)
+            let track = p.given[0].track
+            if p.order.current() != .Some(track) { let _ = p.order.play(track) }
             p.waiting = false
+            p.quiet = false
             p.seconds = seconds
-            let _ = p.queue.jump(id % ROUND)
+            let t = p.list.get(track)
+            // It plays, whatever was wrong before. One that was missing has not told its names yet.
+            let state: core.State = if t.state == .Unread || t.state == .Missing { .Unread } else { .Ready }
+            p.list.set(track, core.Info { seconds, ..t.info }, state, "")
+            p.last = p.now() ?? p.last.clone()
             .None
         }
         .Failed { id, why } => {
-            if id / ROUND != p.round { return .None }
+            let .Some(k) = p.find(id) else { return .None }
+            p.given[k].failed = true
             p.waiting = false
-            p.message = "${ui.tokens.fit(track_name(p.files[id % ROUND]), 40, .Right)} could not be played. ${why}"
+            let t = p.list.get(p.given[k].track)
+            p.message = "${ui.tokens.fit(title_of(t), 40, .Right)} could not be played. ${why}"
+            p.list.set(t.id, t.info.clone(), if why == sound.GONE { .Missing } else { .Broken }, why)
             .None
         }
-        .Wants { after } => if after / ROUND == p.round { .Some(p.after(after % ROUND)) } else { .None }
+        .Wants { after } => if !p.given.is_empty() && p.given[p.given.len() - 1].number == after { p.answer() } else { .None }
         .Ended => {
-            if !p.waiting { p.ended = true }
+            if p.waiting || p.given.is_empty() { return .None }
+            if p.stops { p.end() } else { p.quiet = true }
             .None
         }
     }
 }
 
-priv const ROUND: u64 = 4294967296
-
-/// What the feeder calls track `i` of the current choice.
-pub fn Player.id(p: Player, i: u64) -> u64 { p.round * ROUND + i }
-
-/// What the feeder calls the playing track.
-pub fn Player.id_now(p: Player) -> u64 { p.id(p.queue.current() ?? 0) }
-
-priv fn Player.after(p: Player, i: u64) -> sound.Cmd {
-    if i + 1 < p.files.len() { .Then { after: p.id(i), id: p.id(i + 1), path: p.files[i + 1].clone() } } else { .ThenStop { after: p.id(i) } }
+/// After any change to the list or the order: tells the feeder when something else follows now.
+pub fn Player.replan(mut p: Player) -> Option<sound.Cmd> {
+    if p.given.is_empty() || p.ended { return .None }
+    let o = p.order.clone()
+    for i in 0..p.given.len() {
+        let next = step(mut o, p.given[i])
+        let last = i + 1 == p.given.len()
+        if last && !p.stops { return .None }  // it has not asked yet
+        let same = if last { next == .None || p.all_failed() } else { next == .Some(p.given[i + 1].track) }
+        if same { continue }
+        p.given.truncate(i + 1)
+        p.stops = false
+        return p.answer()
+    }
+    .None
 }
+
+/// The Next button. False, and no change, when nothing comes next.
+pub fn Player.skip(mut p: Player) -> bool {
+    let o = p.order.clone()
+    if o.skip() == .None { return false }
+    p.order = move o
+    true
+}
+
+priv fn Player.end(mut p: Player) {
+    p.quiet = false
+    p.ended = true
+    // A track that is no longer in the list is not played again.
+    if p.order.current() is .Some(id) { if p.list.index_of(id) == .None { let _ = p.order.back() } }
+}
+
+priv fn Player.find(p: Player, number: u64) -> Option<u64> {
+    for i in 0..p.given.len() { if p.given[i].number == number { return .Some(i) } }
+    .None
+}
+
+/// Moves on from a start. A track that cannot be played is not repeated.
+fn step(mut o: core.Order, s: Start) -> Option<u64> { if s.failed { o.skip() } else { o.advance() } }
+
+/// What follows the last start.
+priv fn Player.answer(mut p: Player) -> Option<sound.Cmd> {
+    let o = p.order.clone()
+    let next: Option<u64> = .None
+    for s in p.given { next = step(mut o, s) }
+    let after = p.given[p.given.len() - 1].number
+    if next is .Some(id) {
+        if !p.all_failed() {
+            p.count += 1
+            p.given.push(Start { number: p.count, track: id })
+            return .Some(.Then { after, id: p.count, path: p.list.get(id).path })
+        }
+    }
+    p.stops = true
+    if p.quiet { p.end() }  // the feeder says this only once
+    .Some(.ThenStop { after })
+}
+
+/// As many starts in a row failed as there are tracks. Without this, a list of broken files would go round forever.
+priv fn Player.all_failed(p: Player) -> bool {
+    let n: u64 = 0
+    while n < p.given.len() && p.given[p.given.len() - 1 - n].failed { n += 1 }
+    n > 0 && n >= p.list.len()
+}
+
+/// What to call a track.
+pub fn title_of(t: core.Track) -> str { if t.info.title != "" { t.info.title.clone() } else { track_name(t.path) } }
 
 /// A track's name until its tags are read: the file name without its ending.
 pub fn track_name(path: str) -> str {
@@ -86,53 +205,155 @@ test "names come from the file name" {
     }
 }
 
-test "the queue follows the track that is heard" {
-    let p = Player.new(["a.mp3", "b.mp3", "c.mp3"])
+fn player(files: [str]) -> Player {
+    let list = core.Playlist.new()
+    let _ = list.add(files, 0)
+    Player.new(move list, 1)
+}
+
+test "the player follows the track that is heard" {
+    let p = player(["a.mp3", "b.mp3", "c.mp3"])
     let first = p.open(0.0)
-    assert first == .Open { id: id_of(first), path: "a.mp3", at: 0.0 }
+    assert first == .Some(.Open { id: id_of(first), path: "a.mp3", at: 0.0 })
     let one = p.hear(.Wants { after: id_of(first) })
     assert path_of(one) == "b.mp3"
     assert p.hear(.Started { id: id_of(first), seconds: 3.0 }) == .None
-    assert p.queue.current() == .Some(0) && p.seconds == 3.0
-    let two = p.hear(.Wants { after: id_of_next(one) })
+    assert path_now(p) == "a.mp3" && p.seconds == 3.0
+    let two = p.hear(.Wants { after: id_of(one) })
     assert path_of(two) == "c.mp3"
-    let _ = p.hear(.Started { id: id_of_next(one), seconds: 4.0 })
-    assert p.queue.current() == .Some(1) && p.seconds == 4.0
-    assert p.hear(.Wants { after: id_of_next(two) }) == .Some(.ThenStop { after: id_of_next(two) })
-    let _ = p.hear(.Started { id: id_of_next(two), seconds: 5.0 })
+    let _ = p.hear(.Started { id: id_of(one), seconds: 4.0 })
+    assert path_now(p) == "b.mp3" && p.seconds == 4.0
+    assert p.hear(.Wants { after: id_of(two) }) == .Some(.ThenStop { after: id_of(two) })
+    let _ = p.hear(.Started { id: id_of(two), seconds: 5.0 })
     assert !p.ended
     assert p.hear(.Ended) == .None
-    assert p.ended
+    assert p.ended && path_now(p) == "c.mp3"
 }
 
-test "the queue skips a failed track" {
-    let p = Player.new(["/m/a.mp3", "b.mp3"])
+test "the player skips a failed track, and the row says why" {
+    let p = player(["/m/a.mp3", "b.mp3"])
     let first = p.open(0.0)
     let _ = p.hear(.Failed { id: id_of(first), why: "The file is empty." })
     assert p.message == "a could not be played. The file is empty."
+    assert p.list.track(0).state == .Broken && p.list.track(0).why == "The file is empty."
     let next = p.hear(.Wants { after: id_of(first) })
     assert path_of(next) == "b.mp3"
-    let _ = p.hear(.Failed { id: id_of_next(next), why: "This is a folder, not a file." })
-    assert p.hear(.Wants { after: id_of_next(next) }) == .Some(.ThenStop { after: id_of_next(next) })
+    let _ = p.hear(.Failed { id: id_of(next), why: sound.GONE })
+    assert p.list.track(1).state == .Missing
+    assert p.hear(.Wants { after: id_of(next) }) == .Some(.ThenStop { after: id_of(next) })
     let _ = p.hear(.Ended)
     assert p.ended
 }
 
 test "old news does not disturb a new choice" {
-    let p = Player.new(["a.mp3", "b.mp3", "c.mp3"])
+    let p = player(["a.mp3", "b.mp3", "c.mp3"])
     let first = p.open(0.0)
     let _ = p.hear(.Started { id: id_of(first), seconds: 3.0 })
-    assert p.queue.jump(2)
+    let second = p.hear(.Wants { after: id_of(first) })
+    assert p.order.play(3)
     let third = p.open(0.0)
     // These were on their way while the person chose.
-    assert p.hear(.Started { id: id_of(first) + 1, seconds: 3.0 }) == .None
-    assert p.hear(.Failed { id: id_of(first) + 1, why: "x" }) == .None
+    assert p.hear(.Started { id: id_of(second), seconds: 3.0 }) == .None
+    assert p.hear(.Failed { id: id_of(second), why: "x" }) == .None
     assert p.hear(.Wants { after: id_of(first) }) == .None
     assert p.hear(.Ended) == .None
-    assert !p.ended && p.message == "" && p.queue.current() == .Some(2)
+    assert !p.ended && p.message == "" && path_now(p) == "c.mp3"
     assert p.hear(.Wants { after: id_of(third) }) == .Some(.ThenStop { after: id_of(third) })
 }
 
-fn id_of(c: sound.Cmd) -> u64 { match c { .Open { id, .. } => id, .Then { id, .. } => id, _ => 0 } }
-fn id_of_next(c: Option<sound.Cmd>) -> u64 { id_of(c ?? .Quit) }
+test "one track repeats, and moves on once it breaks" {
+    let p = player(["a.mp3", "b.mp3"])
+    p.order.set_repeat(.One)
+    let first = p.open(0.0)
+    let again = p.hear(.Wants { after: id_of(first) })
+    assert path_of(again) == "a.mp3" && id_of(again) != id_of(first)
+    let _ = p.hear(.Started { id: id_of(first), seconds: 3.0 })
+    let _ = p.hear(.Started { id: id_of(again), seconds: 3.0 })
+    assert p.id_now() == id_of(again) && path_now(p) == "a.mp3"
+    let third = p.hear(.Wants { after: id_of(again) })
+    let _ = p.hear(.Failed { id: id_of(third), why: sound.GONE })
+    assert path_of(p.hear(.Wants { after: id_of(third) })) == "b.mp3"
+}
+
+test "only a real change reaches the feeder" {
+    let p = player(["a.mp3", "b.mp3", "c.mp3", "d.mp3"])
+    let first = p.open(0.0)
+    p.list.move_to([4], 1)
+    p.order.sync(p.list.ids())
+    assert p.replan() == .None                      // it has not asked yet
+    let d = p.hear(.Wants { after: id_of(first) })
+    assert path_of(d) == "d.mp3"
+    assert p.replan() == .None
+    p.list.remove([3])
+    p.order.sync(p.list.ids())
+    assert p.replan() == .None                      // far down the list
+    p.list.remove([4])
+    p.order.sync(p.list.ids())
+    let b = p.replan()
+    assert b == .Some(.Then { after: id_of(first), id: id_of(b), path: "b.mp3" }) && id_of(b) != id_of(d)
+    p.list.remove([2])
+    p.order.sync(p.list.ids())
+    assert p.replan() == .Some(.ThenStop { after: id_of(first) })
+    assert p.replan() == .None
+    p.order.set_repeat(.All)
+    assert path_of(p.replan()) == "a.mp3"
+}
+
+test "a change behind the next track counts too" {
+    let p = player(["a.mp3", "b.mp3", "c.mp3", "d.mp3"])
+    let a = p.open(0.0)
+    let b = p.hear(.Wants { after: id_of(a) })
+    let c = p.hear(.Wants { after: id_of(b) })
+    assert path_of(c) == "c.mp3"
+    p.list.move_to([4], 2)
+    p.order.sync(p.list.ids())
+    let d = p.replan()
+    assert d == .Some(.Then { after: id_of(b), id: id_of(d), path: "d.mp3" })
+}
+
+test "shuffling keeps its promises" {
+    let names: Vec<str> = []
+    for i in 0..30 { names.push("${i}.mp3") }
+    let p = player(names)
+    p.order.set_repeat(.All)
+    p.order.set_shuffle(true)
+    let c = p.open(0.0)
+    let heard: Vec<str> = []
+    for _ in 0..90 {
+        let next = p.hear(.Wants { after: id_of(c) })
+        let later = p.hear(.Wants { after: id_of(next) })  // two ahead, as for very short tracks
+        assert p.replan() == .None
+        let _ = p.hear(.Started { id: id_of(c), seconds: 1.0 })
+        heard.push(path_now(p))
+        let _ = p.hear(.Started { id: id_of(next), seconds: 1.0 })
+        assert path_now(p) == path_of(next)
+        heard.push(path_now(p))
+        c = later
+    }
+    // Every round has every track once.
+    for r in 0..6 {
+        let s: Set<str> = Set.new()
+        for i in r * 30..r * 30 + 30 { s.insert(heard[i].clone()) }
+        assert s.len() == 30
+    }
+}
+
+test "a track taken out while it plays is still named" {
+    let p = player(["a.mp3", "b.mp3"])
+    let a = p.open(0.0)
+    let _ = p.hear(.Started { id: id_of(a), seconds: 3.0 })
+    let _ = p.hear(.Wants { after: id_of(a) })
+    p.list.remove([1, 2])
+    p.order.sync(p.list.ids())
+    assert p.replan() == .Some(.ThenStop { after: id_of(a) })
+    for i in 0..25 { let _ = p.list.add(["${i}.mp3"], 0) }  // `undo` has forgotten it by now
+    assert path_now(p) == "a.mp3"
+    p.list.remove(p.list.ids())
+    p.order.sync(p.list.ids())
+    let _ = p.hear(.Ended)
+    assert p.ended && p.now() == .None
+}
+
+fn id_of(c: Option<sound.Cmd>) -> u64 { match c ?? .Quit { .Open { id, .. } => id, .Then { id, .. } => id, _ => 0 } }
 fn path_of(c: Option<sound.Cmd>) -> str { match c ?? .Quit { .Then { path, .. } => path.clone(), _ => "" } }
+fn path_now(p: Player) -> str { (p.now() ?? core.Track { id: 0, path: "" }).path }

@@ -17,84 +17,264 @@ pub enum Msg {
     News { news: sound.News }
     /// This second of this track is being heard.
     Heard { id: u64, seconds: f64 }
+    /// Files, folders or playlist files for the end of the list. `play` starts the first of them.
+    Add { paths: Vec<str>, play: bool }
+    Found { found: Found }
+    Desk { event: desk.Event }
+    Play { id: u64 }
+    Remove { ids: Vec<u64> }
+    Move { ids: Vec<u64>, at: u64 }
+    Undo
+    Shuffle
+    Repeat
+    Size { w: f64, h: f64 }
 }
 
 pub const TICKS_PER_SECOND: u64 = 20
 pub const MESSAGE_TICKS: u64 = 8 * TICKS_PER_SECOND
 pub const HOLD_TICKS: u64 = TICKS_PER_SECOND
+/// A change is saved after two seconds, and the place in a playing track every 30.
+pub const SAVE_TICKS: u64 = 2 * TICKS_PER_SECOND
+pub const PLACE_TICKS: u64 = 30 * TICKS_PER_SECOND
+/// So many tracks are asked about at once. More would keep what comes into view waiting.
+pub const READS: u64 = 128
 
 pub struct App {
     pub player: Player
-    pub playing: bool = true
+    pub playing: bool = false
     pub volume: f64 = 1.0
     /// The second to show.
     pub at: f64 = 0.0
     /// Commands for the feeder, oldest first.
     pub out: Vec<sound.Cmd> = []
+    /// Requests for the finder, oldest first.
+    pub asks: Vec<Ask> = []
     /// Something the person should know, or empty.
     pub message: str = ""
     /// False while the system has nothing to play sound through.
     pub output: bool = true
+    /// The rows on screen: the first, and how many. They are read before the others.
+    pub first_row: u64 = 0
+    pub rows: u64 = 0
+    /// The window's size, or 0 for the usual one.
+    pub width: f64 = 0.0
+    pub height: f64 = 0.0
+    /// There is something to save now. `saved` answers it.
+    pub due: bool = false
+    /// The session on disk must stay as it is.
+    priv locked: bool = false
+    priv save_left: u64 = 0
+    priv place_left: u64 = PLACE_TICKS
     priv message_left: u64 = 0
     // After a seek the old place is still heard for a moment. Until the new one is, `at` stays.
     priv going: bool = false
     priv going_left: u64 = 0
+    priv lookups: Vec<Lookup> = []
+    priv rounds: u64 = 0
+    priv asked: Set<u64> = Set.new()  // tracks the finder was asked to read
+    priv unread: u64 = 0              // no row before this one is still to be asked about
 }
 
-/// A window that starts playing the first of `files`.
-pub fn App.new(move files: Vec<str>, volume: f64) -> App {
-    let a = App { player: Player.new(move files), volume }
-    a.open()
+/// Files that are being found.
+struct Lookup {
+    round: u64
+    after: Option<u64> = .None  // the track they go behind, or `.None` for the end
+    added: u64 = 0
+    play: bool
+}
+
+/// Where the last session was, paused. Nothing is opened yet.
+pub fn App.new(move s: Session, seed: u64) -> App {
+    for t in mut s.tracks {
+        // The drive may be back by now.
+        if t.state == .Missing {
+            t.state = .Unread
+            t.why = ""
+        }
+    }
+    let a = App {
+        player: Player.new(core.Playlist.of(s.tracks), seed), volume: s.volume, at: s.at
+        width: s.width, height: s.height, locked: s.locked
+    }
+    if s.note != "" { a.say(s.note) }
+    let ids = a.player.list.ids()
+    if s.playing is .Some(i) { let _ = a.player.order.play(ids[i]) }
+    a.player.order.set_repeat(s.repeat)
+    a.player.order.set_shuffle(s.shuffle)
     a
 }
 
-pub fn App.name(a: App) -> str { track_name(a.player.files[a.player.queue.current() ?? 0]) }
+/// Makes the last session's track ready, where it was.
+pub fn App.resume(mut a: App) {
+    let at = a.at
+    let seconds = (a.player.now() ?? core.Track { id: 0, path: "" }).info.seconds
+    a.open(if seconds > 0.0 && at >= seconds { 0.0 } else { at })
+}
 
-priv fn App.open(mut a: App) {
-    a.at = 0.0
+/// What to remember.
+pub fn App.session(a: App) -> Session {
+    let s = Session {
+        at: a.at, volume: a.volume, shuffle: a.player.order.shuffles(), repeat: a.player.order.repeats()
+        width: a.width, height: a.height, locked: a.locked
+    }
+    if a.player.now() is .Some(t) { s.playing = a.player.list.index_of(t.id) }
+    if s.playing == .None { s.at = 0.0 }
+    for i in 0..a.player.list.len() { s.tracks.push(a.player.list.track(i).to_owned()) }
+    s
+}
+
+pub fn App.saved(mut a: App) {
+    a.due = false
+    a.place_left = PLACE_TICKS
+}
+
+pub fn App.name(a: App) -> str { if a.player.now() is .Some(t) { title_of(t) } else { "Earshine" } }
+
+priv fn App.say(mut a: App, text: str) {
+    a.message = text.clone()
+    a.message_left = MESSAGE_TICKS
+}
+
+priv fn App.changed(mut a: App) { if a.save_left == 0 { a.save_left = SAVE_TICKS } }
+
+priv fn App.open(mut a: App, at: f64) {
+    a.at = at
     a.going = false
     a.out.clear()  // an older choice no longer matters
-    a.out.push(a.player.open(0.0))
+    if a.player.open(at) is .Some(c) { a.out.push(move c) }
+    a.changed()
+}
+
+/// After any change to the list or the order.
+priv fn App.replan(mut a: App) {
+    a.player.order.sync(a.player.list.ids())
+    a.unread = 0
+    a.changed()
+    let was = a.player.ended
+    if a.player.replan() is .Some(c) { a.out.push(move c) }
+    a.settle(was)
+}
+
+/// Shows the end once it is reached. An empty list keeps nothing but a track that still plays.
+priv fn App.settle(mut a: App, was_ended: bool) {
+    if a.player.ended && !was_ended {
+        a.playing = false
+        a.going = false
+        a.at = a.player.seconds
+        a.changed()
+    }
+    if a.player.list.len() == 0 && !a.playing {
+        a.player.drop()
+        a.at = 0.0
+    }
+}
+
+priv fn App.take(mut a: App, found: Found) {
+    match found {
+        .Files { round, paths } => {
+            let .Some(k) = a.lookup(round) else { return }  // it was stopped
+            let look = a.lookups[k].clone()
+            let at = a.player.list.len()
+            if look.after is .Some(id) { if a.player.list.index_of(id) is .Some(i) { at = i + 1 } }
+            let ids = if look.added == 0 { a.player.list.add(paths, at) } else { a.player.list.extend(paths, at) }
+            a.lookups[k].added += ids.len()
+            a.lookups[k].after = .Some(ids[ids.len() - 1])
+            a.lookups[k].play = false
+            let unread = std.num.min(a.unread, at)
+            a.replan()
+            a.unread = unread
+            if look.play {
+                let _ = a.player.order.play(ids[0])
+                a.playing = true
+                a.open(0.0)
+            }
+        }
+        .Done { round, .. } => {
+            let .Some(k) = a.lookup(round) else { return }
+            let look = a.lookups[k].clone()
+            let _ = a.lookups.remove(k) ?? look.clone()
+            if look.added == 0 {
+                a.say("There is no music in there that Earshine can play.")
+                if look.play && a.player.idle() { a.resume() }
+            }
+        }
+        .About { id, info, state, why } => {
+            a.asked.remove(id)
+            let t = a.player.list.get(id)
+            if t.path == "" { return }
+            // Playing a track tells its length exactly, and what is wrong with it.
+            let known = a.player.id_track() == id && a.player.seconds > 0.0 && !a.player.waiting
+            let seconds = if known { a.player.seconds } else if info.seconds == 0.0 { t.info.seconds } else { info.seconds }
+            // A file that cannot be read says nothing: what was known of it stays.
+            let news = core.Info { seconds, ..(if state == .Ready { info.clone() } else { t.info.clone() }) }
+            if state == .Ready && t.state == .Broken { a.player.list.set(id, news, t.state, t.why) } else { a.player.list.set(id, news, state, why) }
+            a.changed()
+        }
+        .Cover { .. } => ()
+        .Unsaved { why } => a.say(why)
+    }
+}
+
+priv fn App.lookup(a: App, round: u64) -> Option<u64> {
+    for i in 0..a.lookups.len() { if a.lookups[i].round == round { return .Some(i) } }
+    .None
+}
+
+/// Asks about tracks nothing is known of yet: the playing one, then the rows on screen, then the rest.
+priv fn App.read_on(mut a: App) {
+    if a.asked.len() >= READS { return }
+    if a.player.now() is .Some(t) { a.ask(t.id) }
+    let len = a.player.list.len()
+    for i in a.first_row..std.num.min(a.first_row + a.rows, len) { a.ask(a.player.list.track(i).id) }
+    while a.unread < len && a.asked.len() < READS {
+        a.ask(a.player.list.track(a.unread).id)
+        a.unread += 1
+    }
+}
+
+priv fn App.ask(mut a: App, id: u64) {
+    let t = a.player.list.get(id)
+    if t.state != .Unread || t.path == "" || !a.asked.insert(id) { return }
+    a.asks.push(.Read { id, path: t.path })
 }
 
 priv fn App.seek(mut a: App, to: f64) {
     if a.player.seconds <= 0.0 { return }
-    a.at = std.f64.max(0.0, std.f64.min(to, a.player.seconds))
+    let at = std.f64.max(0.0, std.f64.min(to, a.player.seconds))
+    a.changed()
+    // The feeder only moves within what is being heard.
+    if a.player.waiting || a.player.moved() { return a.open(at) }
+    a.at = at
     a.going = true
     a.going_left = HOLD_TICKS
+    let was = a.player.ended
     a.player.ended = false
     if a.out.len() > 0 && a.out[a.out.len() - 1] is .Seek { .. } { let _ = a.out.pop() ?? .Quit }
     a.out.push(.Seek { seconds: a.at })
+    // Since the end the list may have changed.
+    if was { if a.player.replan() is .Some(c) { a.out.push(move c) } }
 }
 
 priv fn App.set_volume(mut a: App, to: f64) {
     let v = std.f64.max(0.0, std.f64.min(to, 1.0))
     a.volume = if v < 0.001 { 0.0 } else { v }
+    a.changed()
 }
 
 priv fn App.hear(mut a: App, news: sound.News) {
-    if news is .Ended {
-        // One that was sent before the last seek says nothing about the new place.
-        if a.going && a.at < a.player.seconds - 1.0 { return }
-        let _ = a.player.hear(news)
-        if a.player.ended {
-            a.playing = false
-            a.going = false
-            a.at = a.player.seconds
-        }
-        return
-    }
+    // An end that was sent before the last seek says nothing about the new place.
+    if news is .Ended && a.going && a.at < a.player.seconds - 1.0 { return }
+    let was = a.player.ended
     let before = a.player.id_now()
     a.player.message = ""
     if a.player.hear(news) is .Some(c) { a.out.push(move c) }
-    if a.player.message != "" {
-        a.message = a.player.message.clone()
-        a.message_left = MESSAGE_TICKS
-    }
+    if a.player.message != "" { a.say(a.player.message) }
     if a.player.id_now() != before {
         a.at = 0.0
         a.going = false
+        a.changed()
     }
+    a.settle(was)
 }
 
 pub fn on(mut a: App, m: Msg) {
@@ -105,22 +285,31 @@ pub fn on(mut a: App, m: Msg) {
                 if a.message_left == 0 { a.message = "" }
             }
             if a.going_left > 0 { a.going_left -= 1 }
+            if a.save_left > 0 {
+                a.save_left -= 1
+                if a.save_left == 0 { a.due = true }
+            }
+            if a.playing && a.place_left > 0 {
+                a.place_left -= 1
+                if a.place_left == 0 { a.due = true }
+            }
+            a.read_on()
         }
         .Toggle => {
+            if a.player.now() == .None { return }
             a.playing = !a.playing
-            if a.playing && a.player.ended { a.open() }
+            if a.playing && (a.player.ended || a.player.idle()) { a.open(0.0) }
+            a.changed()
         }
         .Previous => {
             // Like most players: first to the start of the track, then to the one before.
-            if a.at <= 3.0 { let _ = a.player.queue.prev() }
+            if a.player.now() == .None { return }
+            if a.at <= 3.0 { let _ = a.player.order.back() }
             if a.player.ended { a.playing = true }
-            a.open()
+            a.open(0.0)
         }
         .Next => {
-            if a.player.queue.peek_next() is .Some(_) {
-                let _ = a.player.queue.next()
-                a.open()
-            }
+            if a.player.skip() { a.open(0.0) }
         }
         .SeekTo { seconds } => a.seek(seconds)
         .Skip { by } => a.seek(a.at + by)
@@ -133,7 +322,67 @@ pub fn on(mut a: App, m: Msg) {
             a.going = false
             a.at = seconds
         }
+        .Add { paths, play } => a.find(paths, play)
+        .Found { found } => a.take(found)
+        .Desk { event } => match event {
+            .Drop { paths, .. } => a.find(in_order(paths), false)
+            .Picked { paths } => a.find(in_order(paths), false)
+            .NotPicked { why } => if why != "" { a.say(why) }
+            _ => ()
+        }
+        .Play { id } => {
+            if !a.player.order.play(id) { return }
+            a.playing = true
+            a.open(0.0)
+        }
+        .Remove { ids } => {
+            a.player.list.remove(ids)
+            a.replan()
+        }
+        .Move { ids, at } => {
+            a.player.list.move_to(ids, at)
+            a.replan()
+        }
+        .Undo => {
+            if a.lookups.len() > 0 {
+                // What is still to come would only spoil it. When nothing came yet, this is all there is to undo.
+                let some = false
+                for l in a.lookups { if l.added > 0 { some = true } }
+                a.lookups.clear()
+                a.asks.push(.Stop)
+                if !some { return }
+            }
+            if a.player.list.undo() { a.replan() }
+        }
+        .Shuffle => {
+            a.player.order.set_shuffle(!a.player.order.shuffles())
+            a.replan()
+        }
+        .Repeat => {
+            a.player.order.set_repeat(match a.player.order.repeats() { .Off => .All, .All => .One, .One => .Off })
+            a.replan()
+        }
+        .Size { w, h } => {
+            if w == a.width && h == a.height { return }
+            a.width = w
+            a.height = h
+            a.changed()
+        }
     }
+}
+
+/// The system gives them in the order they were clicked, or in none.
+fn in_order(paths: [str]) -> Vec<str> {
+    let out = std.slice.to_vec(paths)
+    out.sort_by(|a: str, b: str| core.natural(a, b))
+    out
+}
+
+priv fn App.find(mut a: App, paths: [str], play: bool) {
+    if paths.len() == 0 { return }
+    a.rounds += 1
+    a.lookups.push(Lookup { round: a.rounds, play })
+    a.asks.push(.Find { round: a.rounds, paths: std.slice.to_vec(paths) })
 }
 
 /// 0:05, 1:05 or 1:02:05.
@@ -189,7 +438,10 @@ fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
 pub fn App.note(a: App) -> str {
     if !a.output { return "There is nothing to play sound through. Waiting for a device." }
     if a.message != "" { return a.message.clone() }
-    "${(a.player.queue.current() ?? 0) + 1} of ${a.player.files.len()}"
+    let len = a.player.list.len()
+    if len == 0 && a.lookups.len() > 0 { return "Looking for music…" }
+    let .Some(t) = a.player.now() else { return "Drop music files or a folder here." }
+    if a.player.list.index_of(t.id) is .Some(i) { "${i + 1} of ${len}" } else { "No longer in the list" }
 }
 
 /// A bar that is filled up to `ratio` and can be clicked and dragged. It takes no keys, so that the
