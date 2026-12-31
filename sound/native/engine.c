@@ -44,6 +44,13 @@ static float toward(float from, float to, float step) {
     return from - to <= step ? to : from - step;
 }
 
+// Keeps the gain low enough at frame `r` for a smooth fade to silence at `end`. If it is far too loud for that
+// already, the song's own end is near: a sudden fade would only add a click to it.
+static float ending(float g, uint64_t end, uint64_t r, float step) {
+    float left = (float)(end - r - 1) * step;
+    return g < left || g > left + 4 * step ? g : left;
+}
+
 static void put(float *dst, uint64_t frame, float g) {
     uint64_t at = frame % FRAMES * 2;
     dst[0] = ring[at] * g * loudness;
@@ -65,9 +72,8 @@ void render(float *dst, uint32_t n, uint64_t heard_ns) {
     if (r < drop) {
         uint64_t from = r;
         for (; i < n && r < drop && gain > 0; i++, r++) {
-            gain = toward(gain, 0, step);
-            float left = (float)(drop - r - 1) * step;
-            put(dst + i * 2, r, gain < left ? gain : left);
+            gain = ending(toward(gain, 0, step), drop, r, step);
+            put(dst + i * 2, r, gain);
         }
         if (i) note(from, heard_ns, i);
         if (gain == 0 || r == drop) {
@@ -79,14 +85,16 @@ void render(float *dst, uint32_t n, uint64_t heard_ns) {
     if (r >= drop) {
         uint64_t from = r, have = w - r;
         uint32_t start = i, want = n - i;
-        if (!flowing && have && (have >= want || last)) flowing = 1, starved = 0;
+        // Not before there is enough to go on, or it would run dry again at once.
+        if (!flowing && have && (have >= want + rate * 3 / 100 || last)) flowing = 1, starved = 0;
         uint32_t take = !flowing ? 0 : have < want ? (uint32_t)have : want;
         uint32_t dry = flowing && have <= want && !last;
         for (; i < start + take && (on || gain > 0); i++, r++) {
             gain = toward(gain, on ? 1.f : 0.f, step);
+            // Always ready to run dry: the last 5 ms in the buffer are a fade, unless more comes in time.
+            if (!last) gain = ending(gain, w, r, step);
             loudness = toward(loudness, loud, step);
-            float left = (float)(start + take - i - 1) * step;
-            put(dst + i * 2, r, dry && left < gain ? left : gain);
+            put(dst + i * 2, r, gain);
         }
         if (r == w && flowing) {
             flowing = 0;
