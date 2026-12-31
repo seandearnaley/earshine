@@ -1,0 +1,202 @@
+/// Decoding real files. `tools/make_testdata.py` says what is in each one.
+namespace sound
+
+fn data(name: str) -> str { "sound/testdata/${name}" }
+
+struct Song { rate: u32, frames: u64, samples: Vec<f32> }
+
+/// Reads up to `most` frames from where the file stands.
+fn read_on(src: u64, most: u64) -> Vec<f32> needs { Source } {
+    let out: Vec<f32> = []
+    let buf: Vec<f32> = Vec.filled(4096, 0.0)
+    while out.len() < most * 2 {
+        let n = Source.read(src, mut buf)
+        if n == 0 { break }
+        for i in 0..n * 2 { if out.len() < most * 2 { out.push(buf[i]) } }
+    }
+    out
+}
+
+fn decode(path: str) -> Song needs { Source } {
+    let rate: u32 = 0
+    let frames: u64 = 0
+    let src = Source.open(std.bytes.of_str(path), mut rate, mut frames)
+    if src == 0 { return Song { rate: 0, frames: 0, samples: [] } }
+    let samples = read_on(src, 100000000)
+    Source.close(src)
+    Song { rate, frames, samples }
+}
+
+fn biggest_difference(a: [f32], b: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for i in 0..a.len() {
+        let d = a[i] - b[i]
+        let size = if d < 0.0 { 0.0 - d } else { d }
+        if size > most { most = size }
+    }
+    most
+}
+
+/// The pitch of the left channel up to `frames`, from its upward zero crossings. The start is left out: a decoder
+/// may ring there.
+fn pitch(s: Song, frames: u64) -> f64 {
+    let first: f64 = -1.0
+    let last: f64 = 0.0
+    let count: f64 = 0.0
+    for i in 3000..frames {
+        let a = s.samples[i * 2 - 2].to_f64()
+        let b = s.samples[i * 2].to_f64()
+        if a < 0.0 && b >= 0.0 {
+            last = (i - 1).to_f64() + a / (a - b)
+            if first < 0.0 { first = last } else { count += 1.0 }
+        }
+    }
+    count * s.rate.to_f64() / (last - first)
+}
+
+/// How many frames late `s` is against `truth`, judged around the note change at one second.
+fn lateness(s: Song, truth: Song) -> i64 {
+    let best: i64 = 0
+    let least: f64 = 1.0e30
+    for off in -1300i64..1301 {
+        let sum: f64 = 0.0
+        for i in 42000i64..46000 {
+            let d = (s.samples[((i + off) * 2).to_u64()] - truth.samples[(i * 2).to_u64()]).to_f64()
+            sum += d * d
+        }
+        if sum < least { least = sum; best = off }
+    }
+    best
+}
+
+test "every format has its exact length" {
+    provide { Source } {
+        for name in ["a.wav", "a.flac", "a.mp3", "a.m4a", "apple.m4a"] {
+            let s = decode(data(name))
+            std.test.assert_eq(name, s.samples.len(), 132300 * 2)
+            std.test.assert_eq(name, s.frames, 132300)
+        }
+        for name in ["odd.mp3", "odd.m4a"] {
+            let s = decode(data(name))
+            std.test.assert_eq(name, s.samples.len(), 100003 * 2)
+            std.test.assert_eq(name, s.frames, 100003)
+        }
+    }
+}
+
+test "lossless files are exact" {
+    provide { Source } {
+        let a = decode(data("a.wav"))
+        let b = decode(data("a.flac"))
+        assert a.rate == 44100
+        assert a.samples.len() == b.samples.len()
+        assert biggest_difference(a.samples, b.samples) == 0.0
+    }
+}
+
+test "lossy files line up" {
+    provide { Source } {
+        let truth = decode(data("a.wav"))
+        for name in ["a.mp3", "a.m4a", "apple.m4a", "odd.mp3", "odd.m4a"] {
+            std.test.assert_eq(name, lateness(decode(data(name)), truth), 0)
+        }
+    }
+}
+
+test "seeking is exact" {
+    provide { Source } {
+        for name in ["whole.wav", "whole.flac", "whole.mp3", "whole.m4a"] {
+            let straight = decode(data(name))
+            let limit: f32 = if name == "whole.wav" || name == "whole.flac" { 0.0 } else { 0.001 }
+            let rate: u32 = 0
+            let frames: u64 = 0
+            let src = Source.open(std.bytes.of_str(data(name)), mut rate, mut frames)
+            for at in [132300u64, 1000, 264000, 0] {
+                assert Source.seek(src, at) == 1
+                let got = read_on(src, 4410)
+                let want = if frames - at < 4410 { frames - at } else { 4410 }
+                std.test.assert_eq(name, got.len(), want * 2)
+                let off = biggest_difference(got, straight.samples[at * 2..(at + want) * 2])
+                if off > limit { std.test.assert_eq("${name} at ${at}", off, limit) }
+            }
+            Source.close(src)
+        }
+    }
+}
+
+test "odd files keep their pitch" {
+    provide { Source } {
+        for (name, rate) in [("mono.wav", 44100u32), ("hires.flac", 96000), ("surround.wav", 48000)] {
+            let s = decode(data(name))
+            std.test.assert_eq(name, s.rate, rate)
+            std.test.assert_eq(name, s.samples.len(), rate.to_u64() * 2)
+            let hz = pitch(s, 40000)
+            assert hz > 439.0 && hz < 441.0
+            assert s.samples[2001] == s.samples[2000]
+            assert loudest(s.samples) > 0.1
+        }
+        assert loudest(decode(data("mono.wav")).samples) > 0.39
+    }
+}
+
+test "a song that changes format midway keeps playing" {
+    provide { Source } {
+        let s = decode(data("changes.mp3"))
+        assert s.rate == 44100
+        assert s.samples.len() >= 130000 * 2
+        let hz = pitch(s, 40000)
+        assert hz > 439.0 && hz < 441.0
+        assert loudest(s.samples) < 1.0
+    }
+}
+
+/// Copies a song to a path of more than 300 letters under `base` and counts its samples there.
+fn far_down(base: str) -> u64 needs { Source, std.sys.Fs } fails { std.sys.IoError } {
+    let path = base.clone()
+    for _ in 0..6 { path = "${path}/a folder with a name that is about fifty letters long" }
+    std.sys.Fs.make_dir_all(path)?
+    path = "${path}/Żółć.wav"
+    std.sys.Fs.write(path, std.sys.Fs.read(data("mono.wav"))?)?
+    if path.len() <= 300 { return 0 }
+    decode(path).samples.len()
+}
+
+test "any file name opens" {
+    provide { Source, std.sys.Host } {
+        assert decode(data("Żółć – 日本 🎵.wav")).samples.len() == 132300 * 2
+        let dir = std.r#test.TempDir.new()?
+        let samples = far_down(dir.path()) ?? 0
+        std.r#test.TempDir.close(move dir)?
+        assert samples == 44100 * 2
+    }
+}
+
+test "bad files say why" {
+    provide { Source } {
+        let rate: u32 = 0
+        let frames: u64 = 0
+        for (name, why) in [
+            ("empty.mp3", "The file is empty."),
+            ("notes.mp3", "This is not a sound file Earshine can read."),
+            ("nowhere.mp3", "The file is not there any more."),
+            ("", "This is a folder, not a file."),
+        ] {
+            assert Source.open(std.bytes.of_str(data(name)), mut rate, mut frames) == 0
+            std.test.assert_eq(name, source_error(), why)
+        }
+        let cut = decode(data("cut.flac"))
+        assert cut.samples.len() > 44100 * 2
+        assert cut.samples.len() < 264600 * 2
+        assert loudest(cut.samples) < 0.5
+    }
+}
+
+test "a closed or made-up handle is harmless" {
+    provide { Source } {
+        let buf: Vec<f32> = Vec.filled(64, 0.0)
+        assert Source.read(0, mut buf) == 0
+        assert Source.read(99, mut buf) == 0
+        assert Source.seek(99, 0) == 0
+        Source.close(99)
+    }
+}

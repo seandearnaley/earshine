@@ -19,8 +19,29 @@ uint64_t es_out_gaps(void);          // frames that were missing while playing
 uint64_t es_out_now(void);           // the clock used by es_out_heard
 uint64_t es_out_tape(float *stereo, size_t floats);  // null output: frames "heard" since the last call, in order
 
+// Files, decoded to stereo at their own rate. One thread at a time.
+uint64_t es_src_open(const uint8_t *path, size_t len, uint32_t *rate, uint64_t *frames);  // 0 on failure
+uint64_t es_src_error(uint8_t *text, size_t cap);  // why the last open failed, as a sentence
+uint64_t es_src_read(uint64_t src, float *stereo, size_t floats);  // frames; 0 at the end
+uint32_t es_src_seek(uint64_t src, uint64_t frame);  // exact; 1 on success
+void es_src_close(uint64_t src);
+
 // Shared by the C files.
 uint64_t now_ns(void);  // the clock Blood's window uses for frame times
 // Fills `n` frames for the system's sound callback. The first one will be heard at `heard_ns`.
 // Takes no locks, requests no memory, touches no files.
 void render(float *dst, uint32_t n, uint64_t heard_ns);
+
+// One decoder per system. With `all` it gives the encoder padding too, unless it cannot and says `trimmed`;
+// without, it does whatever the system thinks best. Frames count from the first one it gives.
+typedef struct Dec Dec;
+typedef struct {
+    uint32_t rate, channels;  // interleaved; from three channels on in the order L R C LFE BL BR SL SR, less any missing
+    uint64_t frames;          // as the file tells it, or 0
+    uint32_t trimmed;
+    uint32_t dropped;         // frames of decoder delay it has already left out
+} DecInfo;
+Dec *dec_open(const char *path, int all, DecInfo *info);
+size_t dec_read(Dec *d, float *dst, size_t frames);
+int dec_seek(Dec *d, uint64_t frame);  // the next read starts exactly there
+void dec_close(Dec *d);

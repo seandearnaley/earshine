@@ -2,11 +2,24 @@
 Package {
     name: "sound"
     caps: [.Scheduler]
+    test_caps: [.Fs, .Env, .Clock, .Random]
     deps: [Dep { name: "audio", source: .Blood }]
     ffi: Ffi {
         symbols: ["es_*"]
-        macos: Link { c_sources: ["native/engine.c"], c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra"] }
-        linux: Link { c_sources: ["native/engine.c"], c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_GNU_SOURCE"] }
-        windows: Link { c_sources: ["native/engine.c"], c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra"] }
+        macos: Link {
+            c_sources: ["native/engine.c", "native/source.c", "native/mac.m"]
+            c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra"]
+            frameworks: ["CoreFoundation", "AudioToolbox"]
+        }
+        linux: Link {
+            c_sources: ["native/engine.c", "native/source.c", "native/linux.c"]
+            c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_GNU_SOURCE"]
+            libs: ["avformat", "avcodec", "swresample", "avutil"]
+        }
+        windows: Link {
+            c_sources: ["native/engine.c", "native/source.c", "native/win.c", "native/flac.c"]
+            c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_CRT_SECURE_NO_WARNINGS"]
+            libs: ["ole32", "mfplat", "mfreadwrite", "mfuuid", "wmcodecdspuuid"]
+        }
     }
 }

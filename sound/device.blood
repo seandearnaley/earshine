@@ -20,3 +20,22 @@ pub shareable extern service Out {
     fn now() -> u64 = "es_out_now"
     fn tape(mut stereo: [f32]) -> u64 = "es_out_tape"
 }
+
+/// Files, decoded to stereo at their own rate.
+pub shareable extern service Source {
+    /// 0 when the file cannot be played; `source_error` then says why.
+    fn open(path: [u8], mut rate: u32, mut frames: u64) -> u64 = "es_src_open"
+    fn error(mut text: [u8]) -> u64 = "es_src_error"
+    /// Frames read; 0 at the end.
+    fn read(src: u64, mut stereo: [f32]) -> u64 = "es_src_read"
+    /// The next read starts exactly at `frame`. 1 on success.
+    fn seek(src: u64, frame: u64) -> u32 = "es_src_seek"
+    fn close(src: u64) = "es_src_close"
+}
+
+/// Why the last `Source.open` failed, as a sentence.
+pub fn source_error() -> str needs { Source } {
+    let buf: Vec<u8> = Vec.filled(256, 0)
+    let n = Source.error(mut buf)
+    std.text.from_utf8_lossy(buf[0..n])
+}
