@@ -135,8 +135,8 @@ test "every visual follows the sound" {
             ready(id, v.wgsl, v)
             for at in [8.0f64, 12.42] {
                 let (a, b) = (Given.new(), Given.new())
-                let with = picture(mut a, h, pack_params(v), at, 2.0, 208, 116)
-                let without = picture(mut b, quiet, pack_params(v), at, 2.0, 208, 116)
+                let with = picture(mut a, h, pack_params(v), at, 6.0, 208, 116)
+                let without = picture(mut b, quiet, pack_params(v), at, 6.0, 208, 116)
                 let (x, _) = lights(with)
                 let (y, _) = lights(without)
                 // At least 5% of its brightness, wherever that is.
@@ -191,7 +191,7 @@ fn card(h: Heard, v: Visual) -> Shown needs { Gpu, std.tasks.Tasks } {
     let all = Shown { tag: 0, w: 208, h: 580, took: 0, rgba: [] }
     for at in MOMENTS {
         let g = Given.new()
-        let p = picture(mut g, h, pack_params(v), at, 2.0, 208, 116)
+        let p = picture(mut g, h, pack_params(v), at, 6.0, 208, 116)
         for b in p.rgba { all.rgba.push(b) }
     }
     all
