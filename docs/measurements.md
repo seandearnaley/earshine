@@ -138,5 +138,31 @@ milliseconds from the kick being heard to the first white picture being seen; be
 | Linux (Intel UHD 630) | 1920x1080, 60 Hz | after 4.0 s, 672x378 | stopped after 8.2 s, with the message. X brings Corona |
 | Windows PC | 2560x1440, 60 Hz | after 2.5 s, 896x504 | runs on |
 
-- Corona at full size is too much for the Intel chip in full screen: it needs about 18 ms at its full clock. It gets 960x540 there. On the glass it keeps its full size (3.9 ms).
+- Large pictures are too much for the Intel chip in full screen, also for Corona. They are drawn smaller there and enlarged. On the glass every visual keeps its full size.
 - 160 pictures a second on the Mac cost 64% of one processor core on the glass, 80 to 120 about 50%. That is why faster screens get every second picture.
+
+### Every visual, in use
+
+Corona and the four sketches, on 2026-12-31. 60 s each on the glass (window 880x600) and in full screen, with real MP3 files: every 1.9 s another song, a jump ahead, or
+another visual, 28 times in all. Volume 0.
+
+| | Mac (M1 Pro) | Linux (Intel UHD 630) | Windows PC |
+|---|---|---|---|
+| Gaps in the sound, glass / full screen / off | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| Memory in MB, glass / full screen / off | 72 / 170 / 63 | 76 / 107 / 58 | 110 / 118 / 60 |
+| Processor, % of one core, glass / full screen / off | 51 / 44 / 13 | 63 / 60 / 24 | 22 / 63 / 6 |
+| Pictures a second, glass / full screen | 115 / 100 | 60 / 55 | 60 / 59 |
+| First sound after | 0.24 to 0.40 s | 0.06 s | not measured: no sound device |
+| Program and graphics library | 8.3 MB, in one file | 3.9 and 7.5 MB | 4.1 and 5.4 MB |
+
+How long one picture takes the graphics chip, in ms, measured with `ES_LOOK` in `visual/all_tests.blood`. The limits are 6 on the Mac at 2200x1440 and 12 on the Intel chip at 1100x720.
+
+| | Mac, 2200x1440 | Intel, 1100x720 | Windows PC, 2200x1440 |
+|---|---|---|---|
+| Corona | 2.5 | 7.0 | 2.6 |
+| Ink | 2.1 | 5.4 | 1.9 |
+| Avenue | 1.1 | 4.1 | 1.3 |
+| Beam | 3.7 | 7.1 | 3.2 |
+| Stained | 6.1 | 11.7 | 4.7 |
+
+The same moments of Corona differ by 0.01 (Linux) and 0.03 (Windows) of 255 from the Mac's.

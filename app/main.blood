@@ -200,7 +200,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         let ran = (sound.Out.now() - begun).to_f64() / 1.0e9
         if pressed < o.presses.len() && ran >= o.presses[pressed].0 {
             let key = o.presses[pressed].1.clone()
-            if key == "k" { on(mut a, .Near { on: true }) } else { on(mut a, .Press { button: button_of(key), by: .Key }) }
+            if key == "k" { on(mut a, .Near { on: true }) } else if key == "j" { on(mut a, .Skip { by: SKIP }) } else { on(mut a, .Press { button: button_of(key), by: .Key }) }
             pressed += 1
         }
         if o.report {
@@ -286,6 +286,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
 
 fn button_of(key: str) -> Button {
     for (ch, button) in LETTERS { if key.byte(0).to_u32() == ch { return button } }
+    if key == "n" { return .Next }
     .Small
 }
 

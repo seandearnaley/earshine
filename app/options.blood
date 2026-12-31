@@ -18,7 +18,7 @@ pub struct Options {
     pub picture: str = ""
     /// Where the visual is instead of where it was, and which one, or empty.
     pub visual: Option<(str, str)> = .None
-    /// For trying out the real windows: seconds, and a key for the visual that is pressed then. e stands for Escape, and k for the pointer over the picture.
+    /// For trying out the real windows: seconds, and a key that is pressed then. e stands for Escape, k for the pointer over the picture, and j for a jump ahead.
     pub presses: Vec<(f64, str)> = []
     /// What is wrong with the command line, or empty.
     pub wrong: str = ""
@@ -68,10 +68,10 @@ pub fn parse(args: [str]) -> Options {
                 for one in args[i].split(",") {
                     let parts = one.split(":")
                     let at = number(parts, 0)
-                    if parts.len() == 2 && at >= 0.0 && parts[1].len == 1 && "fwxlcek".contains(parts[1]) { o.presses.push((at, parts[1].clone())) } else { ok = false }
+                    if parts.len() == 2 && at >= 0.0 && parts[1].len == 1 && "fwxlcnekj".contains(parts[1]) { o.presses.push((at, parts[1].clone())) } else { ok = false }
                 }
             }
-            if !ok { o.wrong = "--press needs seconds, a colon and a key (f, w, x, l, c, e, k), with commas between." }
+            if !ok { o.wrong = "--press needs seconds, a colon and a key (f, w, x, l, c, n, e, k, j), with commas between." }
             i += 1
         } else {
             o.wrong = "There is no option ${a}."
@@ -129,9 +129,9 @@ test "a visual can be asked for" {
 }
 
 test "keys can be pressed at set times" {
-    assert parse(["--press", "2:f,3.5:e,4:k"]).presses == [(2.0, "f"), (3.5, "e"), (4.0, "k")]
+    assert parse(["--press", "2:f,3.5:e,4:k,5:n,6:j"]).presses == [(2.0, "f"), (3.5, "e"), (4.0, "k"), (5.0, "n"), (6.0, "j")]
     assert parse([]).presses.is_empty()
-    let why = "--press needs seconds, a colon and a key (f, w, x, l, c, e, k), with commas between."
+    let why = "--press needs seconds, a colon and a key (f, w, x, l, c, n, e, k, j), with commas between."
     assert parse(["--press"]).wrong == why
     for bad in ["f", "x:f", "2:z", "2:f,"] { assert parse(["--press", bad.clone()]).wrong == why }
 }
