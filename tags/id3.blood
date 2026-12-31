@@ -1,0 +1,274 @@
+/// ID3 2.2, 2.3 and 2.4 at the start of a file, ID3 1 at its end, and the length of an MP3.
+namespace tags
+
+/// Reads on through a tag. In an unsynchronised one, a 00 after an FF does not count.
+struct Stream { at: u64, end: u64, unsync: bool, was_ff: bool = false }
+
+fn Stream.take(mut s: Stream, mut i: Input, n: u64) -> Vec<u8> needs { std.sys.Fs } { s.step(mut i, n, true) }
+fn Stream.skip(mut s: Stream, mut i: Input, n: u64) needs { std.sys.Fs } { let _ = s.step(mut i, n, false) }
+
+priv fn Stream.step(mut s: Stream, mut i: Input, n: u64, keep: bool) -> Vec<u8> needs { std.sys.Fs } {
+    if !s.unsync {
+        let m = smaller(n, s.end - s.at)
+        let out = if keep { i.get(s.at, m) } else { [] }
+        s.at += m
+        return out
+    }
+    let out: Vec<u8> = []
+    let count: u64 = 0
+    while count < n && s.at < s.end {
+        let piece = i.get(s.at, smaller(4096, s.end - s.at))
+        if piece.len() == 0 { s.at = s.end }
+        for b in piece {
+            if count == n && !(s.was_ff && b == 0) { break }
+            s.at += 1
+            if !(s.was_ff && b == 0) {
+                if keep { out.push(b) }
+                count += 1
+            }
+            s.was_ff = b == 0xFF
+        }
+    }
+    out
+}
+
+/// Reads the ID3 tags at the start. Gives where they end.
+fn skip_id3(mut i: Input, mut f: Found) -> u64 needs { std.sys.Fs } {
+    let at: u64 = 0
+    for _ in 0..4 {
+        let next = id3_at(mut i, mut f, at)
+        if next == at { break }
+        at = next
+    }
+    at
+}
+
+fn id3_at(mut i: Input, mut f: Found, at: u64) -> u64 needs { std.sys.Fs } {
+    let head = i.get(at, 10)
+    if head.len() < 10 || !letters(head, 0).starts_with("ID3") { return at }
+    let v = head[3]
+    let flags = head[5]
+    let end = at + 10 + sevens(head, 6)
+    let after = if v == 4 && flags & 0x10 != 0 { end + 10 } else { end }  // a copy of the header at the end
+    if v < 2 || v > 4 || v == 2 && flags & 0x40 != 0 { return after }     // 0x40 in 2.2: squeezed in a way no one defined
+    let s = Stream { at: at + 10, end: smaller(end, i.len()), unsync: v < 4 && flags & 0x80 != 0 }
+    if s.at >= s.end { return after }
+    if v > 2 && flags & 0x40 != 0 {
+        let size = s.take(mut i, 4)
+        s.skip(mut i, if v == 3 { word(size, 0) } else { let n = sevens(size, 0); if n > 4 { n - 4 } else { 0 } })
+    }
+    for _ in 0..MOST_PARTS { if !id3_frame(mut i, mut f, mut s, v, flags & 0x80 != 0) { break } }
+    after
+}
+
+/// Reads one frame. False when there are no more.
+priv fn id3_frame(mut i: Input, mut f: Found, mut s: Stream, v: u8, all_unsync: bool) -> bool needs { std.sys.Fs } {
+    let head = s.take(mut i, if v == 2 { 6 } else { 10 })
+    if head.len() < 6 || !is_name(head, 0) { return false }
+    let name = std.text.from_windows_1252(head[0..if v == 2 { 3 } else { 4 }])
+    let size = match v {
+        2 => at8(head, 3) * 65536 + half(head, 4)
+        3 => word(head, 4)
+        _ => size_24(mut i, s, head)
+    }
+    let marks = at8(head, 9)
+    let prefix: u64 = 0          // bytes before the content
+    let odd = false              // squeezed or locked
+    let unsync = false
+    if v == 3 {
+        odd = marks & 0xC0 != 0
+        if marks & 0x20 != 0 { prefix = 1 }
+    } else if v == 4 {
+        odd = marks & 0x0C != 0
+        if marks & 0x40 != 0 { prefix += 1 }
+        if marks & 0x01 != 0 { prefix += 4 }
+        unsync = all_unsync || marks & 0x02 != 0
+    }
+    let is_picture = name == "APIC" || name == "PIC"
+    let wanted = !odd && size > prefix && (name.starts_with("T") || is_picture && f.want_picture && size < BIGGEST_PICTURE + 65536)
+    if !wanted {
+        s.skip(mut i, size)
+        return true
+    }
+    s.skip(mut i, prefix)
+    let n = if is_picture { size - prefix } else { smaller(size - prefix, LONGEST_TEXT) }
+    let body = s.take(mut i, n)
+    s.skip(mut i, size - prefix - n)
+    if unsync { body = resync(body) }
+    if is_picture {
+        picture_frame(mut f, body, v)
+        return true
+    }
+    match name {
+        "TIT2" | "TT2" => f.info.title = text(body, false)
+        "TPE1" | "TP1" => f.info.artist = text(body, v == 4)
+        "TPE2" | "TP2" => f.album_artist = text(body, false)
+        "TALB" | "TAL" => f.info.album = text(body, false)
+        "TRCK" | "TRK" => f.info.number = leading_number(text(body, false))
+        _ => ()
+    }
+    true
+}
+
+/// Sizes in 2.4 have 7 bits to a byte, but some programs wrote all 8. The right one leads to another frame.
+priv fn size_24(mut i: Input, s: Stream, head: [u8]) -> u64 needs { std.sys.Fs } {
+    let right = sevens(head, 4)
+    let plain = word(head, 4)
+    if right == plain { return right }
+    if word(head, 4) & 0x80808080 != 0 { return plain }
+    if !leads_on(mut i, s, right) && leads_on(mut i, s, plain) { plain } else { right }
+}
+
+priv fn leads_on(mut i: Input, s: Stream, size: u64) -> bool needs { std.sys.Fs } {
+    if s.at + size >= s.end { return s.at + size == s.end }
+    let next = i.get(s.at + size, 4)
+    at8(next, 0) == 0 || is_name(next, 0)
+}
+
+priv fn is_name(b: [u8], i: u64) -> bool {
+    for k in i..i + 3 { if !(at8(b, k) >= 48 && at8(b, k) <= 57 || at8(b, k) >= 65 && at8(b, k) <= 90) { return false } }
+    true
+}
+
+priv fn sevens(b: [u8], i: u64) -> u64 {
+    (at8(b, i) & 127) << 21 | (at8(b, i + 1) & 127) << 14 | (at8(b, i + 2) & 127) << 7 | at8(b, i + 3) & 127
+}
+
+priv fn resync(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..b.len() { if !(b[i] == 0 && i > 0 && b[i - 1] == 0xFF) { out.push(b[i]) } }
+    out
+}
+
+/// A text frame: its encoding, then the text, or in 2.4 several with a zero between them.
+priv fn text(body: [u8], several: bool) -> str {
+    if body.len() < 2 { return "" }
+    let all = decode(body[0], body[1..body.len()])
+    let out = ""
+    for part in all.split("\u{0}") {
+        let one = clean(part)
+        if one == "" { continue }
+        if !several { return one }
+        out = if out == "" { one } else { "${out}, ${one}" }
+    }
+    out
+}
+
+priv fn decode(encoding: u8, b: [u8]) -> str {
+    if encoding != 1 && encoding != 2 { return std.text.from_utf8_slice(b) ?? if encoding == 3 { std.text.from_utf8_lossy(b) } else { std.text.from_windows_1252(b) } }
+    let marked = half(b, 0) == 0xFEFF || half(b, 0) == 0xFFFE
+    let big = half(b, 0) == 0xFEFF || encoding == 2 && !marked
+    let units: Vec<u16> = []
+    let i: u64 = if marked { 2 } else { 0 }
+    while i + 1 < b.len() {
+        units.push((if big { half(b, i) } else { half_le(b, i) }).to_u16())
+        i += 2
+    }
+    std.utf16.utf16_to_utf8_lossy(units)
+}
+
+/// Encoding, kind of file, what it shows, a description, then the picture.
+priv fn picture_frame(mut f: Found, body: [u8], v: u8) {
+    let i: u64 = 1
+    if v == 2 { i = 4 } else {
+        while i < body.len() && body[i] != 0 { i += 1 }
+        if std.text.from_windows_1252(body[1..smaller(i, body.len())]) == "-->" { return }  // only an address
+        i += 1
+    }
+    let shows = at8(body, i)
+    i += 1
+    let step: u64 = if at8(body, 0) == 1 || at8(body, 0) == 2 { 2 } else { 1 }
+    while i < body.len() && !(body[i] == 0 && (step == 1 || at8(body, i + 1) == 0)) { i += step }
+    i += step
+    if i < body.len() { f.offer(shows == 3, std.slice.to_vec(body[i..body.len()])) }
+}
+
+fn mp3(mut i: Input, mut f: Found, start: u64) needs { std.sys.Fs } {
+    f.info.seconds = mp3_seconds(mut i, start)
+    if f.info.title != "" && f.info.artist != "" && f.info.album != "" || i.len() < 128 { return }
+    let old = i.get(i.len() - 128, 128)
+    if !letters(old, 0).starts_with("TAG") || old.len() < 128 { return }
+    if f.info.title == "" { f.info.title = guess(old[3..33]) }
+    if f.info.artist == "" { f.info.artist = guess(old[33..63]) }
+    if f.info.album == "" { f.info.album = guess(old[63..93]) }
+    if f.info.number == 0 && old[125] == 0 { f.info.number = old[126].to_u32() }
+}
+
+/// What the four bytes before each block of an MP3 say.
+@derive(Copy)
+struct Block { size: u64, seconds: f64, samples: f64, rate: f64, kind: u64, side: u64 }
+
+priv const RATES_1: [u64; 16] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
+priv const RATES_2: [u64; 16] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0]
+
+priv fn block(b: [u8], i: u64) -> Option<Block> {
+    let h = word(b, i)
+    if i + 4 > b.len() || h >> 21 != 0x7FF { return .None }
+    let version = h >> 19 & 3  // 3: 1, 2: 2, 0: 2.5
+    let rate: u64 = match h >> 10 & 3 { 0 => 44100, 1 => 48000, 2 => 32000, _ => 0 }
+    let bits = if version == 3 { RATES_1[h >> 12 & 15] } else { RATES_2[h >> 12 & 15] }
+    if version == 1 || h >> 17 & 3 != 1 || rate == 0 || bits == 0 { return .None }  // layer 3 only
+    if version == 2 { rate = rate / 2 } else if version == 0 { rate = rate / 4 }
+    let samples = if version == 3 { 1152 } else { 576 }
+    let mono = h >> 6 & 3 == 3
+    .Some(Block {
+        size: samples / 8 * bits * 1000 / rate + (h >> 9 & 1)
+        seconds: samples.to_f64() / rate.to_f64()
+        samples: samples.to_f64()
+        rate: rate.to_f64()
+        kind: h & 0xFFFE0C00
+        side: if version == 3 { if mono { 17 } else { 32 } } else if mono { 9 } else { 17 }
+    })
+}
+
+/// The first place from `i` where a block starts and another of its kind follows.
+priv fn first_block(b: [u8], from: u64) -> Option<u64> {
+    for i in from..b.len() {
+        if b[i] != 0xFF { continue }
+        if block(b, i) is .Some(x) { if block(b, i + x.size) is .Some(y) { if y.kind == x.kind { return .Some(i) } } }
+    }
+    .None
+}
+
+priv fn mp3_seconds(mut i: Input, start: u64) -> f64 needs { std.sys.Fs } {
+    let near = i.get(start, 65536)
+    let at = first_block(near, 0) ?? near.len()
+    let first = match block(near, at) { .Some(b) => b, .None => return 0.0 }
+    let index = at + 4 + first.side
+    let blocks: u64 = 0
+    let cut: u64 = 0  // samples the encoder added at both ends
+    if letters(near, index) == "Xing" || letters(near, index) == "Info" {
+        let has = word(near, index + 4)
+        if has & 1 != 0 { blocks = word(near, index + 8) }
+        let by = index + 8 + (has & 1) * 4 + (has >> 1 & 1) * 4 + (has >> 2 & 1) * 100 + (has >> 3 & 1) * 4
+        if letters(near, by) == "LAME" || letters(near, by) == "Lavc" || letters(near, by) == "Lavf" {
+            cut = at8(near, by + 21) * 16 + at8(near, by + 22) / 16 + (at8(near, by + 22) & 15) * 256 + at8(near, by + 23)
+        }
+    } else if letters(near, at + 36) == "VBRI" { blocks = word(near, at + 50) }
+    let sound = i.len() - smaller(start + at, i.len())
+    // An index that promises more blocks than fit is a lie.
+    if blocks > 0 && blocks <= sound / 24 + 1 {
+        let all = blocks.to_f64() * first.samples
+        return if all > cut.to_f64() { (all - cut.to_f64()) / first.rate } else { 0.0 }
+    }
+    // No index. Look at some evenly spread places. The mean of seconds per byte is right where the mean bit rate is not:
+    // places picked by bytes fall more often where the bit rate is high.
+    let sum: f64 = 0.0
+    let places: f64 = 0.0
+    for k in 0..12 {
+        let piece = i.get(start + at + sound / 12 * k, 4096)
+        let p = first_block(piece, 0) ?? piece.len()
+        let bytes: u64 = 0
+        let seconds: f64 = 0.0
+        while block(piece, p) is .Some(b) && b.kind == first.kind {
+            bytes += b.size
+            seconds += b.seconds
+            p += b.size
+        }
+        if bytes > 0 {
+            sum += seconds / bytes.to_f64()
+            places += 1.0
+        }
+    }
+    if places > 0.0 { sum / places * sound.to_f64() } else { 0.0 }
+}

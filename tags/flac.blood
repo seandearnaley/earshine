@@ -1,0 +1,60 @@
+/// FLAC: blocks of notes before the sound.
+namespace tags
+
+fn flac(mut i: Input, mut f: Found, start: u64) needs { std.sys.Fs } {
+    let at = start
+    for _ in 0..MOST_PARTS {
+        let head = i.get(at, 4)
+        if head.len() < 4 { return }
+        let from = at + 4
+        let size = word(head, 0) & 0xFFFFFF
+        match head[0] & 127 {
+            0 => {
+                let b = i.get(from, 18)
+                let rate = word(b, 10) >> 12
+                let samples = (at8(b, 13) & 15) * 4294967296 + word(b, 14)
+                if rate > 0 { f.info.seconds = samples.to_f64() / rate.to_f64() }
+            }
+            4 => comments(mut i, mut f, from, smaller(from + size, i.len()))
+            6 => if f.want_picture { flac_picture(mut i, mut f, from, smaller(from + size, i.len())) }
+            _ => ()
+        }
+        if head[0] >= 128 { return }
+        at = from + size
+    }
+}
+
+/// `NAME=value` in UTF-8. A name may come several times.
+priv fn comments(mut i: Input, mut f: Found, from: u64, end: u64) needs { std.sys.Fs } {
+    let at = from + 4 + word_le(i.get(from, 4), 0)
+    let count = word_le(i.get(at, 4), 0)
+    at += 4
+    let artists = ""
+    for _ in 0..smaller(count, MOST_PARTS) {
+        let size = word_le(i.get(at, 4), 0)
+        if at + 4 + size > end { break }
+        let line = std.text.from_utf8_lossy(i.get(at + 4, smaller(size, LONGEST_TEXT)))
+        at += 4 + size
+        let eq = line.find("=") ?? continue
+        let value = clean(line[eq + 1..line.len()])
+        if value == "" { continue }
+        let key = std.text.ascii_upper_str(line[0..eq].clone())
+        match key {
+            "TITLE" => if f.info.title == "" { f.info.title = value }
+            "ARTIST" => artists = if artists == "" { value } else { "${artists}, ${value}" }
+            "ALBUMARTIST" | "ALBUM ARTIST" => f.album_artist = value
+            "ALBUM" => if f.info.album == "" { f.info.album = value }
+            "TRACKNUMBER" => f.info.number = leading_number(value)
+            _ => ()
+        }
+    }
+    if artists != "" { f.info.artist = artists }
+}
+
+priv fn flac_picture(mut i: Input, mut f: Found, from: u64, end: u64) needs { std.sys.Fs } {
+    let head = i.get(from, 8)
+    let at = from + 8 + word(head, 4)          // past the kind of file
+    at += 4 + word(i.get(at, 4), 0) + 16       // past the description, the size and the colours
+    let size = word(i.get(at, 4), 0)
+    if at + 4 + size <= end && size <= BIGGEST_PICTURE { f.offer(word(head, 0) == 3, i.get(at + 4, size)) }
+}

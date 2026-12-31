@@ -1,0 +1,48 @@
+/// WAV: pieces one after another. Names are in a LIST piece, or in an ID3 tag that was put into one.
+namespace tags
+
+fn wav(mut i: Input, mut f: Found, start: u64) needs { std.sys.Fs } {
+    let at = start
+    let bytes_a_second: u64 = 0
+    let list = Found {}
+    for _ in 0..MOST_PARTS {
+        let head = i.get(at, 8)
+        if head.len() < 8 { break }
+        let from = at + 8
+        // The size is wrong when a recording was broken off, or longer than 4 GB: then the sound goes to the end.
+        let size = smaller(word_le(head, 4), i.len() - from)
+        match letters(head, 0) {
+            "fmt " => bytes_a_second = word_le(i.get(from, 12), 8)
+            "data" => {
+                if word_le(head, 4) == 0 { size = i.len() - from }
+                if bytes_a_second > 0 { f.info.seconds = size.to_f64() / bytes_a_second.to_f64() }
+            }
+            "LIST" => if letters(i.get(from, 4), 0) == "INFO" { list_names(mut i, mut list, from + 4, from + size) }
+            "id3 " | "ID3 " => { let _ = id3_at(mut i, mut f, from) }
+            _ => ()
+        }
+        at = from + size + size % 2
+    }
+    if f.info.title == "" { f.info.title = list.info.title }
+    if f.info.artist == "" { f.info.artist = list.info.artist }
+    if f.info.album == "" { f.info.album = list.info.album }
+    if f.info.number == 0 { f.info.number = list.info.number }
+}
+
+priv fn list_names(mut i: Input, mut f: Found, from: u64, end: u64) needs { std.sys.Fs } {
+    let at = from
+    for _ in 0..MOST_PARTS {
+        let head = i.get(at, 8)
+        if at + 8 > end || head.len() < 8 { return }
+        let size = smaller(word_le(head, 4), end - at - 8)
+        let body = i.get(at + 8, smaller(size, LONGEST_TEXT))
+        match letters(head, 0) {
+            "INAM" => f.info.title = guess(body)
+            "IART" => f.info.artist = guess(body)
+            "IPRD" => f.info.album = guess(body)
+            "ITRK" | "IPRT" => f.info.number = leading_number(guess(body))
+            _ => ()
+        }
+        at += 8 + size + size % 2
+    }
+}

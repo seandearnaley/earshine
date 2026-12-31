@@ -1,0 +1,272 @@
+/// `tools/make_tagdata.py` made the files. The broken ones are built here.
+namespace tags
+
+fn data(name: str) -> str { "tags/testdata/${name}" }
+
+fn ascii(s: str) -> Vec<u8> { std.slice.to_vec(std.bytes.of_str(s)) }
+
+fn number(n: u64, width: u64, bits: u64, little: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..width {
+        let shift = (if little { i } else { width - 1 - i }) * bits
+        out.push(((n >> shift) & ((1 << bits) - 1)).to_u8())
+    }
+    out
+}
+fn be(n: u64) -> Vec<u8> { number(n, 4, 8, false) }
+fn le(n: u64) -> Vec<u8> { number(n, 4, 8, true) }
+fn join(parts: [Vec<u8>]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts { out.push_bytes(p) }
+    out
+}
+
+/// An ID3 tag of version `v` around finished frames.
+fn id3(v: u8, flags: u8, frames: [u8]) -> Vec<u8> {
+    join([ascii("ID3"), [v, 0, flags], number(frames.len(), 4, 7, false), std.slice.to_vec(frames)])
+}
+fn frame(v: u8, name: str, body: [u8]) -> Vec<u8> {
+    let size = match v { 2 => number(body.len(), 3, 8, false), 3 => be(body.len()), _ => number(body.len(), 4, 7, false) }
+    join([ascii(name), size, if v == 2 { [] } else { [0, 0] }, std.slice.to_vec(body)])
+}
+
+/// Reads bytes as a file would be read. A failure to read shows as names no test expects.
+fn names_in(dir: std.r#test.TempDir, bytes: [u8]) -> core.Info needs { std.sys.Fs } {
+    let path = "${dir.path()}/song"
+    try {
+        std.sys.Fs.write(path, std.slice.to_vec(bytes))?
+        read(path)?
+    } catch { _ => core.Info { title: "it failed" } }
+}
+fn cover_in(dir: std.r#test.TempDir, bytes: [u8]) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let path = "${dir.path()}/song"
+    try {
+        std.sys.Fs.write(path, std.slice.to_vec(bytes))?
+        cover(path)?
+    } catch { _ => .Some([0]) }
+}
+
+test "every format gives the same names" {
+    provide { std.sys.Host } {
+        for file in ["tagged.mp3", "v24.mp3", "tagged.m4a", "tagged.flac", "tagged.wav"] {
+            let i = read(data(file))?
+            assert i.title == "Żółć – 日本 🎵"
+            assert i.artist == "Zoë & the Ferrymen"
+            assert i.album == "Ünder Wasser"
+            assert i.number == 7
+            assert (i.seconds - 1.0).abs() < 0.1
+        }
+    }
+}
+test "a file without names gives none, and a missing file fails" {
+    provide { std.sys.Host } {
+        let i = read(data("plain.wav"))?
+        assert i.title == "" && i.artist == "" && i.album == "" && i.number == 0
+        assert (i.seconds - 1.0).abs() < 0.001
+        let failed = try {
+            let _ = read(data("nothing.mp3"))?
+            false
+        } catch { std.sys.IoError { .. } => true }
+        assert failed
+    }
+}
+test "old encodings read right" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let cases: Vec<Vec<u8>> = [
+            [0, 0x43, 0x61, 0x66, 0xE9]                                  // Latin-1
+            [0, 0x43, 0x61, 0x66, 0xE9, 0, 0x78]                         // and something after its end
+            [0, 0x43, 0x61, 0x66, 0xC3, 0xA9]                            // UTF-8 that says it is Latin-1
+            [1, 0xFF, 0xFE, 0x43, 0, 0x61, 0, 0x66, 0, 0xE9, 0, 0, 0]    // UTF-16, little end first
+            [1, 0xFE, 0xFF, 0, 0x43, 0, 0x61, 0, 0x66, 0, 0xE9]          // UTF-16, big end first
+            [1, 0x43, 0, 0x61, 0, 0x66, 0, 0xE9, 0]                      // UTF-16 without its mark
+            [2, 0, 0x43, 0, 0x61, 0, 0x66, 0, 0xE9]                      // UTF-16BE
+            [3, 0x43, 0x61, 0x66, 0xC3, 0xA9, 0]                         // UTF-8
+        ]
+        for body in cases {
+            assert names_in(dir, id3(2, 0, frame(2, "TT2", body))).title == "Café"
+            assert names_in(dir, id3(3, 0, frame(3, "TIT2", body))).title == "Café"
+            assert names_in(dir, id3(4, 0, frame(4, "TIT2", body))).title == "Café"
+        }
+        std.r#test.TempDir.close(move dir)?
+    }
+}
+test "unsynchronised tags read right" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        // On disk every FF is followed by a 00 that does not count. The sizes of 2.3 do not count it either.
+        let v3 = join([ascii("TIT2"), be(7), [0, 0], [1, 0xFF, 0, 0xFE, 0x43, 0, 0xFF, 0, 0], frame(3, "TALB", ascii("\u{0}Two"))])
+        let i = names_in(dir, id3(3, 0x80, v3))
+        assert i.title == "Cÿ" && i.album == "Two"
+        let v4 = join([ascii("TIT2"), number(9, 4, 7, false), [0, 2], [1, 0xFF, 0, 0xFE, 0x43, 0, 0xFF, 0, 0], frame(4, "TALB", ascii("\u{3}Two"))])
+        i = names_in(dir, id3(4, 0x80, v4))
+        assert i.title == "Cÿ" && i.album == "Two"
+        std.r#test.TempDir.close(move dir)?
+    }
+}
+test "sizes that old iTunes wrote wrongly are understood" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let long = ascii("\u{3}${"x".repeat(299)}")
+        let plain = join([ascii("TIT2"), be(300), [0, 0], long.clone()])
+        for title in [plain, frame(4, "TIT2", long)] {
+            let i = names_in(dir, id3(4, 0, join([title.clone(), frame(4, "TALB", ascii("\u{3}Two"))])))
+            assert i.title.len() == 299 && i.album == "Two"
+        }
+        std.r#test.TempDir.close(move dir)?
+    }
+}
+test "several artists, and the album's artist when there is no other" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        assert names_in(dir, id3(4, 0, frame(4, "TPE1", ascii("\u{3}Ann\u{0}Bob")))).artist == "Ann, Bob"
+        assert names_in(dir, id3(3, 0, frame(3, "TPE2", ascii("\u{0}Various")))).artist == "Various"
+        std.r#test.TempDir.close(move dir)?
+    }
+}
+test "the short tag at the end fills what is missing" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let old: Vec<u8> = Vec.filled(128, 0)
+        let parts: Vec<(u64, str)> = [(0, "TAG"), (3, "Old title"), (33, "Old artist"), (63, "Old album   ")]
+        for x in parts {
+            let b = ascii(x.1)
+            for k in 0..b.len() { old[x.0 + k] = b[k] }
+        }
+        old[126] = 9
+        let i = names_in(dir, join([id3(3, 0, frame(3, "TIT2", ascii("\u{0}New title"))), Vec.filled(500, 1), old]))
+        assert i.title == "New title" && i.artist == "Old artist" && i.album == "Old album" && i.number == 9
+        std.r#test.TempDir.close(move dir)?
+    }
+}
+test "lengths are close" {
+    provide { std.sys.Host } {
+        for end in ["wav", "flac", "mp3", "m4a"] {
+            let i = read("sound/testdata/whole.${end}")?
+            assert (i.seconds - 6.0).abs() < 0.1
+        }
+        assert (read(data("varying.mp3"))?.seconds - 20.0).abs() < 2.0
+    }
+}
+test "covers come out unchanged" {
+    provide { std.sys.Host } {
+        let front = std.sys.Fs.read(data("front.png"))?
+        for file in ["tagged.mp3", "tagged.m4a", "tagged.flac"] {
+            let got = cover(data(file))? ?? []
+            assert got == std.slice.to_vec(front)
+        }
+        assert cover(data("plain.wav"))? == .None && cover(data("v24.mp3"))? == .None
+    }
+}
+test "a huge cover is left out" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let sizes: Vec<u64> = [BIGGEST_PICTURE + 1, 5]
+        for size in sizes {
+            let body = join([ascii("\u{0}image/png\u{0}\u{3}\u{0}"), Vec.filled(size, 7)])
+            let song = id3(3, 0, join([frame(3, "APIC", body), frame(3, "TIT2", ascii("\u{0}After it"))]))
+            assert (cover_in(dir, song) == .None) == (size > 5)
+            assert names_in(dir, song).title == "After it"
+        }
+        std.r#test.TempDir.close(move dir)?
+    }
+}
+test "a WAV whose recording was broken off has the length of what is there" {
+    provide { std.sys.Host } {
+        let good = std.slice.to_vec(std.sys.Fs.read(data("plain.wav"))?)
+        let dir = std.r#test.TempDir.new()?
+        let lengths: Vec<f64> = []
+        for size in [le(0), le(0xFFFFFFFF)] {
+            let bad = good.clone()
+            for k in 0..4 { bad[40 + k] = size[k] }
+            lengths.push(names_in(dir, bad).seconds)
+        }
+        std.r#test.TempDir.close(move dir)?
+        let whole = read(data("plain.wav"))?.seconds
+        assert whole > 0.4
+        assert lengths == [whole, whole]
+    }
+}
+
+test "an MP3 that lies does no harm" { provide { std.sys.Host } { lies("tagged.mp3")? } }
+test "an MP3 with ID3 2.4 that lies does no harm" { provide { std.sys.Host } { lies("v24.mp3")? } }
+test "an M4A that lies does no harm" { provide { std.sys.Host } { lies("tagged.m4a")? } }
+test "a FLAC that lies does no harm" { provide { std.sys.Host } { lies("tagged.flac")? } }
+test "a WAV that lies does no harm" { provide { std.sys.Host } { lies("tagged.wav")? } }
+
+/// Every place where a size could be is set to nothing, to a lot, and to everything, and the file is cut short everywhere.
+/// In memory, because a virus scanner looks at every new file and there are thousands here.
+fn lies(file: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let good = std.slice.to_vec(std.sys.Fs.read(data(file))?)
+    provide { std.sys.MemFs } { lies_about(good)? }
+}
+fn lies_about(good: [u8]) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let n = good.len()
+    let count: u64 = 0
+    let worst: u64 = 0
+    let slowest: u64 = 0
+    let bad = std.slice.to_vec(good)
+    for at in 0..n - 3 {
+        // The sound itself has no sizes that matter. The index of the M4A is the last 1,197 bytes.
+        if at > 420 && at + 1300 < n { continue }
+        // In an M4A a size of 1 means that a longer one follows, and one of 4 is smaller than the header it is in.
+        for lie in [be(0), be(1), be(4), be(0x7FFFFFFF), be(0xFFFFFFFF), le(0x7FFFFFFF)] {
+            for k in 0..4 { bad[at + k] = lie[k] }
+            let cost = try_out(bad)?
+            if cost.0 > worst { worst = cost.0 }
+            if cost.1 > slowest { slowest = cost.1 }
+            count += 1
+        }
+        for k in 0..4 { bad[at + k] = good[at + k] }
+    }
+    let cut: u64 = 0
+    while cut < n {
+        let cost = try_out(good[0..cut])?
+        if cost.0 > worst { worst = cost.0 }
+        if cost.1 > slowest { slowest = cost.1 }
+        cut += 97
+    }
+    assert count > 1000 && worst < 1000000
+    assert slowest < 1000000000
+}
+/// Reads the names and the cover. Gives the bytes the names took, and the nanoseconds for all of it.
+fn try_out(song: [u8]) -> (u64, u64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.write("/song", std.slice.to_vec(song))?
+    let from = std.sys.Clock.now()
+    let used = names_used("/song").1
+    let _ = cover("/song") ?? .None
+    (used, std.sys.Clock.now() - from)
+}
+/// The title of a file, and how many bytes the names took. A failure counts as a lot.
+fn names_used(path: str) -> (str, u64) needs { std.sys.Fs } {
+    try {
+        let i = Input.open(path)?
+        let found = names(mut i, false)
+        let used = i.used()
+        i.close()?
+        (found.info.title, used)
+    } catch { _ => ("it failed", 1000000000) }
+}
+test "only the needed part is read" {
+    provide { std.sys.Host } {
+        let song = std.slice.to_vec(std.sys.Fs.read(data("tagged.m4a"))?)
+        let dir = std.r#test.TempDir.new()?
+        let path = "${dir.path()}/song"
+        let written = long_song(path, song) ?? false
+        let got = names_used(path)
+        std.r#test.TempDir.close(move dir)?
+        assert written && got.0 == "Żółć – 日本 🎵" && got.1 < 1000000
+    }
+}
+/// `song` again, with 200 MB of sound before its index.
+fn long_song(path: str, song: [u8]) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let moov: u64 = 0
+    while letters(song, moov + 4) != "moov" { moov += word(song, moov) }
+    let size: u64 = 200000000
+    let head = join([std.slice.to_vec(song[0..word(song, 0)]), be(size), ascii("mdat")])
+    let fd = std.sys.Fs.open(path, .ReadWriteCreate)?
+    let n = std.sys.Fs.write_at(fd, 0, head) ?? 0
+    n += std.sys.Fs.write_at(fd, head.len() - 8 + size, song[moov..moov + word(song, moov)]) ?? 0
+    std.sys.Fs.close(move fd)?
+    n == head.len() + word(song, moov)
+}

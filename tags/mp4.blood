@@ -1,0 +1,70 @@
+/// M4A: boxes in boxes. The names are in moov/udta/meta/ilst.
+namespace tags
+
+struct Box { name: str, from: u64, end: u64 }
+
+/// The box at `at`, or `.None` when nothing sensible is there.
+priv fn box_at(mut i: Input, at: u64, end: u64) -> Option<Box> needs { std.sys.Fs } {
+    let head = i.get(at, 16)
+    if at + 8 > end || head.len() < 8 { return .None }
+    let size = word(head, 0)
+    let from = at + 8
+    if size == 1 {
+        size = long(head, 8)
+        from = at + 16
+    } else if size == 0 { size = end - at }
+    if size < from - at || size > end - at { return .None }
+    .Some(Box { name: letters(head, 4), from, end: at + size })
+}
+
+fn mp4(mut i: Input, mut f: Found) needs { std.sys.Fs } {
+    let end = i.len()
+    boxes(mut i, mut f, 0, end, "")
+}
+
+priv fn boxes(mut i: Input, mut f: Found, from: u64, end: u64, inside: str) needs { std.sys.Fs } {
+    let at = from
+    for _ in 0..MOST_PARTS {
+        let b = match box_at(mut i, at, end) { .Some(b) => b, .None => return }
+        at = b.end
+        match "${inside}/${b.name}" {
+            "/moov" => boxes(mut i, mut f, b.from, b.end, "moov")
+            "moov/udta" => boxes(mut i, mut f, b.from, b.end, "udta")
+            "udta/meta" => {
+                // A version comes first, though some files leave it out.
+                let bare = letters(i.get(b.from, 8), 4) == "hdlr"
+                boxes(mut i, mut f, if bare { b.from } else { b.from + 4 }, b.end, "meta")
+            }
+            "meta/ilst" => boxes(mut i, mut f, b.from, b.end, "ilst")
+            "moov/mvhd" => {
+                let h = i.get(b.from, 32)
+                let new = at8(h, 0) == 1
+                let scale = word(h, if new { 20 } else { 12 })
+                let length = if new { long(h, 24) } else { word(h, 16) }
+                if scale > 0 && length != 0xFFFFFFFF { f.info.seconds = length.to_f64() / scale.to_f64() }
+            }
+            _ => if inside == "ilst" { item(mut i, mut f, b) }
+        }
+    }
+}
+
+priv fn item(mut i: Input, mut f: Found, b: Box) needs { std.sys.Fs } {
+    let is_picture = b.name == "covr"
+    if is_picture && !f.want_picture { return }
+    let d = match box_at(mut i, b.from, b.end) { .Some(d) => d, .None => return }
+    if d.name != "data" || d.end < d.from + 8 { return }
+    let n = d.end - d.from - 8
+    if is_picture {
+        if n <= BIGGEST_PICTURE { f.offer(true, i.get(d.from + 8, n)) }
+        return
+    }
+    let body = i.get(d.from + 8, smaller(n, LONGEST_TEXT))
+    match b.name {
+        "©nam" => f.info.title = guess(body)
+        "©ART" => f.info.artist = guess(body)
+        "aART" => f.album_artist = guess(body)
+        "©alb" => f.info.album = guess(body)
+        "trkn" => f.info.number = half(body, 2).to_u32()
+        _ => ()
+    }
+}

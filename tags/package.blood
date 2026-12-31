@@ -1,0 +1,7 @@
+/// Names, lengths and covers from music files. Reads files, never writes them, and never trusts a size it finds.
+Package {
+    name: "tags"
+    caps: [.Fs]
+    test_caps: [.Env, .Clock, .Random]
+    deps: [Dep { name: "core" }]
+}

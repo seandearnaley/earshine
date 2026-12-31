@@ -156,7 +156,7 @@ In Blood rather than each system's own reader: the three systems disagree about 
 Formats: ID3 2.2, 2.3, 2.4 and 1; MP4 `ilst`; FLAC and its picture block; WAV `LIST INFO` and `id3 `. Length: FLAC and WAV headers, MP4 `mvhd`, MP3's Xing or
 Info count, else size over bit rate. The decoder's exact length replaces it once a track plays.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -168,10 +168,10 @@ Info count, else size over bit rate. The decoder's exact length replaces it once
 | `"a huge cover is left out"` | a cover over 16 MB gives `.None` |
 | `"only the needed part is read"` | names from a 200 MB M4A with its index at the end read under 1 MB |
 
-- [ ] **Step 2:** Run `blood test tags`. Expected: refused, names not defined.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run `tools/check.sh` on all three systems. Expected: all pass.
-- [ ] **Step 5:** Commit `feat(tags): read names, lengths and covers`
+- [x] **Step 2:** Run `blood test tags`. Expected: refused, names not defined.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run `tools/check.sh` on all three systems. Expected: all pass.
+- [x] **Step 5:** Commit `feat(tags): read names, lengths and covers`
 
 ### Task 4: Change what follows
 
