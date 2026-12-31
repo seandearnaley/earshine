@@ -1,7 +1,7 @@
 /// What the command line asked for.
 namespace earshine
 
-pub const USAGE: str = "usage: earshine [FILE or FOLDER...] [--volume 0..1] [--session FOLDER or none] [--seconds N] [--report] [--picture FILE.png]"
+pub const USAGE: str = "usage: earshine [FILE or FOLDER...] [--volume 0..1] [--session FOLDER or none] [--seconds N] [--report] [--scroll] [--picture FILE.png]"
 
 pub struct Options {
     pub files: Vec<str> = []
@@ -12,6 +12,8 @@ pub struct Options {
     /// Stop after this long; 0 plays to the end.
     pub seconds: f64 = 0.0
     pub report: bool = false
+    /// Scrolls the list all the time, and reports how evenly.
+    pub scroll: bool = false
     /// Where to save a picture of the window when `seconds` are over, or empty.
     pub picture: str = ""
     /// What is wrong with the command line, or empty.
@@ -31,6 +33,8 @@ pub fn parse(args: [str]) -> Options {
             only_files = true
         } else if a == "--report" {
             o.report = true
+        } else if a == "--scroll" {
+            o.scroll = true
         } else if a == "--volume" {
             let v = number(args, i)
             o.volume = .Some(v)
@@ -67,9 +71,9 @@ test "files are kept in the order given" {
 }
 
 test "options may stand anywhere" {
-    let o = parse(["--volume", "0.25", "a.mp3", "--report", "b.mp3", "--seconds", "20"])
+    let o = parse(["--volume", "0.25", "a.mp3", "--report", "--scroll", "b.mp3", "--seconds", "20"])
     assert o.files == ["a.mp3", "b.mp3"]
-    assert o.volume == .Some(0.25) && o.seconds == 20.0 && o.report && o.wrong == ""
+    assert o.volume == .Some(0.25) && o.seconds == 20.0 && o.report && o.scroll && o.wrong == ""
 }
 
 test "without files the last list opens" {

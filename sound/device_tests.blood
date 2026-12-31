@@ -394,3 +394,43 @@ test "closing fades out" {
         Out.close()
     }
 }
+
+test "what is heard now can be looked at" {
+    provide { Out, std.tasks.PoolTasks } {
+        let _ = Out.open(OUT_NULL)
+        let song = noise(120000)
+        let look: Vec<f32> = Vec.filled(4096, 1.0)
+        assert Out.peek(mut look) == 0
+        let _ = Out.push(song[0..131072])
+        let tape = start()
+        hear(mut tape, 9600)
+        // A full buffer still holds what was just heard.
+        let sent = 131072 + Out.push(song[131072..song.len()]) * 2
+        assert Out.space() < 65536 && sent > 140000
+        let from = Out.heard(Out.now())
+        assert Out.peek(mut look) == 1
+        let to = Out.heard(Out.now())
+        assert from > 4000 && to >= from
+        let same = false
+        for end in from.to_u64()..to.to_u64() + 1 { if look[0..4096] == song[(end - 2048) * 2..end * 2] { same = true } }
+        assert same
+        // After a jump, what was skipped is not shown.
+        Out.drop()
+        wait_ms(150)
+        assert Out.peek(mut look) == 1 && loudest(look) == 0.0
+        Out.close()
+    }
+}
+
+/// Every sample differs from its neighbours.
+fn noise(frames: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let x: u64 = 88172645463325252
+    for _ in 0..frames * 2 {
+        x ^= x << 13
+        x ^= x >> 7
+        x ^= x << 17
+        out.push((x % 65536).to_f32() / 65536.0 - 0.5)
+    }
+    out
+}

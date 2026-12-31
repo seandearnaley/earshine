@@ -34,10 +34,12 @@ does all the glowing. The glass is the thing to remember. Everything around it s
 | `list` | `#eceff1` | the list |
 | `selected` | `#c9d3d9` | selected rows |
 | `playing` | `#0d2b2a`, selected `#1d4a47` | the playing row |
-| `focus` | `#0b5f66` | the ring around what the keyboard has reached |
 
 Contrast, computed: ink on the body 8.7 or more, on the list 13.7. Quiet on the list 6.7, on a selected row 5.1. Wrong 6.3 and 4.8.
-Glow on the glass 8.9, soft 7.0. Glow on the playing row 9.8, selected 6.4. The focus ring 4.1 or more. All text is above 4.5.
+Glow on the glass 8.9, soft 7.0. Glow on the playing row 9.8, selected 6.4. All text is above 4.5.
+
+Blood mixes see-through colours as light, not as numbers. A share of black looks weaker there than in a drawing program and a share of
+white much stronger. `black` in `look/look.blood` evens that out. White on the glass has to be chosen by eye.
 
 A lamp's two states also differ for someone who cannot tell the colours apart: on is a glow around it, and the icon says "1" when only
 one track repeats.
@@ -97,12 +99,15 @@ Wide from 700 pt of width and 480 of height, narrow below. The window opens at 8
 
 ## Shapes
 
-- **Glass:** radius 8, a shadow inside its upper edge, a light line under it, and one slanted sheen across it, white at 3.5%.
+- **Glass:** radius 8, a shadow inside its upper edge, a light line under it, and one slanted sheen across it, as bright as white at 3.5% in the picture.
 - **Key:** radius 5, a light line at its upper edge, a side of 3, a soft shadow. Pressed, it sinks by 2 and its side is 1.
 - **Knob:** radius 3, metal from left to right (`#e6eaec`, `#fbfcfc`, `#c3cacf`). Position 22x20, volume 16x26.
 - **Groove:** 6 high, radius 3, a shadow inside its upper edge.
 - **List:** radius 6, a shadow inside its upper edge.
-- **Focus ring:** 2 wide around the key, the bar or the list. Only after a key was used, never after a click.
+- **Level display:** 44 columns of 7 lights, 5 high and 3 apart, deep sounds on the left. A light is 6 dB. The top two are amber. It
+  shows the song itself, so the volume does not change it. After a stop it falls dark.
+- **Focus ring:** Blood's own, 1.5 wide in the colour of the text, 3.5 outside the key, the bar or the list. Only after a key was used,
+  never after a click.
 - **Landing line** while dragging: 2 high, `position` coloured, with a dot of 6 at its left end.
 
 ## Icons
@@ -119,7 +124,10 @@ They are in `look/icons.blood`. The same shapes on every system.
 | level display, falling | from full to nothing in 600 ms. It rises at once |
 | everything else | no motion |
 
-With "reduce motion" on, the cover appears at once.
+"Reduce motion" changes nothing here: nothing travels across the window, and a fade is no movement.
+
+The list goes along with the music: when the playing row was in view, the next one comes into view too, in the middle if it was outside.
+Whoever has scrolled elsewhere stays there. Previous and Next always bring the row into view.
 
 ## Words
 

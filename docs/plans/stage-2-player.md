@@ -294,7 +294,7 @@ position, previous, play/pause, stop, next, shuffle, repeat, volume, the list, i
 - Click selects, Shift extends, Cmd or Ctrl adds. Double-click plays. Dragging moves the selection; a line shows where it will land, and the list scrolls near its edges. Files from outside land at that line too.
 - Stop pauses and goes to the start of the track.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -306,11 +306,11 @@ position, previous, play/pause, stop, next, shuffle, repeat, volume, the list, i
 | `"nothing moves when a message comes"` | as in stage 1, in the new layout |
 | `"the window rests when nothing changes"` | paused: ten ticks redraw nothing |
 
-- [ ] **Step 2:** Run `blood test app -k "row"`. Expected: refused, names not defined.
-- [ ] **Step 3:** Implement. Draw again only when something shown has changed; the time changes once a second, the bar once a pixel.
-- [ ] **Step 4:** Compare a picture from each system with the chosen one, side by side, at both sizes. List every difference and fix or explain it.
-- [ ] **Step 5:** Measure scrolling through 10,000 tracks for 10 s on each system while music plays. Expected: 99 of 100 frames within 16.7 ms, `gaps 0`. If not, find out why before going on.
-- [ ] **Step 6:** Run `tools/check.sh` on all three systems. Commit `feat: the player's window`
+- [x] **Step 2:** Run `blood test app -k "row"`. Expected: refused, names not defined.
+- [x] **Step 3:** Implement. Draw again only when something shown has changed; the time changes once a second, the bar once a pixel.
+- [x] **Step 4:** Compare a picture from each system with the chosen one, side by side, at both sizes. List every difference and fix or explain it.
+- [x] **Step 5:** Measure scrolling through 10,000 tracks for 10 s on each system while music plays. Expected: 99 of 100 frames within 16.7 ms, `gaps 0`. If not, find out why before going on.
+- [x] **Step 6:** Run `tools/check.sh` on all three systems. Commit `feat: the player's window`
 
 ### Task 8: Keys, empty places and mistakes
 

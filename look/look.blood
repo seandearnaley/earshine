@@ -1,0 +1,92 @@
+/// The values of docs/look.md. When one changes, change both.
+namespace look
+
+pub fn body_top() -> ui.Color { hex(0xd8dde1) }
+pub fn body_low() -> ui.Color { hex(0xb9c1c7) }
+pub fn ink() -> ui.Color { hex(0x1b2429) }
+pub fn quiet() -> ui.Color { hex(0x48555c) }
+pub fn wrong() -> ui.Color { hex(0xa3271c) }
+pub fn glass_top() -> ui.Color { hex(0x0f3331) }
+pub fn glass_low() -> ui.Color { hex(0x08201f) }
+pub fn glow() -> ui.Color { hex(0xffc861) }
+pub fn glow_soft() -> ui.Color { hex(0xe3b25b) }
+pub fn level() -> ui.Color { hex(0x3fd0a9) }
+pub fn level_off() -> ui.Color { hex(0x17403d) }
+pub fn key_top() -> ui.Color { hex(0xf4f6f7) }
+pub fn key_low() -> ui.Color { hex(0xcfd5d9) }
+pub fn key_hover_top() -> ui.Color { hex(0xffffff) }
+pub fn key_hover_low() -> ui.Color { hex(0xdbe0e4) }
+pub fn key_down_top() -> ui.Color { hex(0xc3cacf) }
+pub fn key_down_low() -> ui.Color { hex(0xdde2e5) }
+pub fn key_side() -> ui.Color { hex(0x8d979e) }
+pub fn lamp_on() -> ui.Color { hex(0xff9d1c) }
+pub fn lamp_off() -> ui.Color { hex(0xa9b2b8) }
+pub fn slot() -> ui.Color { hex(0x7d888f) }
+pub fn position() -> ui.Color { hex(0xe08a1e) }
+pub fn list() -> ui.Color { hex(0xeceff1) }
+pub fn selected() -> ui.Color { hex(0xc9d3d9) }
+pub fn playing() -> ui.Color { hex(0x0d2b2a) }
+pub fn playing_selected() -> ui.Color { hex(0x1d4a47) }
+
+pub fn hex(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+/// As dark as the same share of black in a drawing program. Blood mixes light, not numbers: there it would look weaker.
+fn black(a: f32) -> ui.Color { ui.Color.from_rgb(0, 1.0 - std.f32.pow(1.0 - a, 2.2)) }
+fn white(a: f32) -> ui.Color { ui.Color.from_rgb(0xffffff, a) }
+
+/// The faces, and the files they are in.
+pub const DOTS: u8 = ui.FACE_USER
+pub const PLAIN: u8 = ui.FACE_USER + 1
+pub const STRONG: u8 = ui.FACE_USER + 2
+
+pub const FONTS: [(u8, str, u8); 3] = [
+    (DOTS, "Doto-Black.ttf", 3), (PLAIN, "BarlowSemiCondensed-Medium.ttf", 1), (STRONG, "BarlowSemiCondensed-SemiBold.ttf", 2)
+]
+
+pub fn font(face: u8, size: f32) -> ui.Font { ui.Font { face, size_pt: size, tabular_digits: true } }
+
+/// What differs between the wide window and the narrow one.
+@derive(Copy, Eq, Show)
+pub struct Sizes {
+    pub wide: bool
+    pub edge: f32
+    pub glass: f32
+    pub cover: f32
+    /// The position bar's knob stands out by 1 above the height docs/look.md gives the bar.
+    pub after_glass: f32
+    pub after_bar: f32
+    pub key_h: f32
+    pub key_w: f32
+    pub play_w: f32
+    pub before_shuffle: f32
+    pub volume: f32
+    pub after_keys: f32
+    pub bottom: f32
+    pub title: f32
+    pub title_h: f32
+    pub second: f32
+    pub second_h: f32
+    pub icon: f32
+}
+
+pub const WIDE: Sizes = Sizes {
+    wide: true, edge: 24.0, glass: 176.0, cover: 136.0, after_glass: 19.0, after_bar: 17.0, key_h: 42.0, key_w: 52.0, play_w: 92.0
+    before_shuffle: 16.0, volume: 150.0, after_keys: 18.0, bottom: 52.0, title: 38.0, title_h: 44.0, second: 18.0, second_h: 24.0, icon: 24.0
+}
+pub const NARROW: Sizes = Sizes {
+    wide: false, edge: 14.0, glass: 104.0, cover: 76.0, after_glass: 13.0, after_bar: 9.0, key_h: 34.0, key_w: 44.0, play_w: 77.0
+    before_shuffle: 6.0, volume: 96.0, after_keys: 14.0, bottom: 12.0, title: 27.0, title_h: 34.0, second: 15.0, second_h: 20.0, icon: 20.0
+}
+
+pub fn sizes(w: f32, h: f32) -> Sizes { if w >= 700.0 && h >= 480.0 { WIDE } else { NARROW } }
+
+/// Beside the cover, and from the glass's right edge.
+pub const COVER_GAP: f32 = 20.0
+pub const KEY_GAP: f32 = 4.0
+pub const BAR_H: f32 = 20.0
+pub const WORD_KEY_H: f32 = 30.0
+pub const ROW: f64 = 28.0
+pub const LIST_EDGE: f32 = 14.0
+pub const NUMBER_W: f32 = 24.0
+pub const TITLE_PART: f32 = 0.42
+pub const LENGTH_W: f32 = 60.0

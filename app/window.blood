@@ -28,7 +28,16 @@ pub enum Msg {
     Shuffle
     Repeat
     Size { w: f64, h: f64 }
+    /// Pauses and goes to the start of the track.
+    Stop
+    List { event: ListEvent }
+    /// By the scrollbar, whose handle was taken at `grip`.
+    ScrollTo { to: f64, grip: f64 }
+    Ask { dialog: Dialog }
 }
+
+@derive(Copy, Eq, Show)
+pub enum Dialog { Files, Folder, Save }
 
 pub const TICKS_PER_SECOND: u64 = 20
 pub const MESSAGE_TICKS: u64 = 8 * TICKS_PER_SECOND
@@ -53,9 +62,10 @@ pub struct App {
     pub message: str = ""
     /// False while the system has nothing to play sound through.
     pub output: bool = true
-    /// The rows on screen: the first, and how many. They are read before the others.
-    pub first_row: u64 = 0
-    pub rows: u64 = 0
+    pub list: List = List {}
+    pub art: Art = Art {}
+    /// A file dialog to open.
+    pub dialog: Option<Dialog> = .None
     /// The window's size, or 0 for the usual one.
     pub width: f64 = 0.0
     pub height: f64 = 0.0
@@ -72,16 +82,42 @@ pub struct App {
     priv lookups: Vec<Lookup> = []
     priv rounds: u64 = 0
     priv asked: Set<u64> = Set.new()  // tracks the finder was asked to read
+    /// The level display: how high each column is, 0 to 1.
+    pub bars: Vec<f32> = Vec.filled(sound.COLUMNS, 0.0)
     priv unread: u64 = 0              // no row before this one is still to be asked about
+    priv answering: Option<Dialog> = .None  // the dialog that is open
+    priv grip: f64 = 0.0
+    priv cover_of: u64 = 0            // the track whose cover was asked for
+    priv cover_left: u64 = 0          // so long the last cover may still stay
+    priv changes: u64 = 0
+    priv seen: Seen = Seen {}
 }
+
+/// The cover on the glass.
+pub struct Art {
+    /// 0 for none.
+    pub side: u64 = 0
+    pub rgba: Vec<u8> = []      // until the window took it
+    pub image: ui.ImageId = ui.ImageId.none()
+    /// Grows with every new picture.
+    pub number: u64 = 0
+    priv sum: u64 = 0
+}
+
+/// What was last drawn, as far as it changes by itself.
+@derive(Copy, Eq)
+struct Seen { changes: u64 = 0, second: u64 = 0, point: u64 = 0, output: bool = true }
 
 /// Files that are being found.
 struct Lookup {
     round: u64
-    after: Option<u64> = .None  // the track they go behind, or `.None` for the end
+    place: Place = .End
     added: u64 = 0
     play: bool
 }
+
+@derive(Copy, Eq)
+enum Place { End, Start, After(u64) }
 
 /// Where the last session was, paused. Nothing is opened yet.
 pub fn App.new(move s: Session, seed: u64) -> App {
@@ -101,6 +137,8 @@ pub fn App.new(move s: Session, seed: u64) -> App {
     if s.playing is .Some(i) { let _ = a.player.order.play(ids[i]) }
     a.player.order.set_repeat(s.repeat)
     a.player.order.set_shuffle(s.shuffle)
+    a.fit()
+    a.show_playing(true, .None)
     a
 }
 
@@ -145,8 +183,12 @@ priv fn App.open(mut a: App, at: f64) {
     a.changed()
 }
 
+/// After the window or the list became longer or shorter.
+priv fn App.fit(mut a: App) { let _ = a.list.on(.Fit { height: list_place(a.w(), a.h()).h.to_f64() }, a.player.list.ids()) }
+
 /// After any change to the list or the order.
 priv fn App.replan(mut a: App) {
+    a.fit()
     a.player.order.sync(a.player.list.ids())
     a.unread = 0
     a.changed()
@@ -175,10 +217,14 @@ priv fn App.take(mut a: App, found: Found) {
             let .Some(k) = a.lookup(round) else { return }  // it was stopped
             let look = a.lookups[k].clone()
             let at = a.player.list.len()
-            if look.after is .Some(id) { if a.player.list.index_of(id) is .Some(i) { at = i + 1 } }
+            match look.place {
+                .After(id) => if a.player.list.index_of(id) is .Some(i) { at = i + 1 }
+                .Start => at = 0
+                .End => ()
+            }
             let ids = if look.added == 0 { a.player.list.add(paths, at) } else { a.player.list.extend(paths, at) }
             a.lookups[k].added += ids.len()
-            a.lookups[k].after = .Some(ids[ids.len() - 1])
+            a.lookups[k].place = .After(ids[ids.len() - 1])
             a.lookups[k].play = false
             let unread = std.num.min(a.unread, at)
             a.replan()
@@ -210,7 +256,15 @@ priv fn App.take(mut a: App, found: Found) {
             if state == .Ready && t.state == .Broken { a.player.list.set(id, news, t.state, t.why) } else { a.player.list.set(id, news, state, why) }
             a.changed()
         }
-        .Cover { .. } => ()
+        .Cover { id, rgba, side } => {
+            if id != a.cover_of { return }
+            a.cover_left = 0
+            // The next track of the same record has the same picture.
+            let sum = std.hash.fnv1a(rgba)
+            if side == a.art.side && sum == a.art.sum { return }
+            a.art = Art { side, rgba: rgba.clone(), image: a.art.image, number: a.art.number + 1, sum }
+        }
+        .Written { name } => a.say("Saved as ${name}.")
         .Unsaved { why } => a.say(why)
     }
 }
@@ -225,12 +279,55 @@ priv fn App.read_on(mut a: App) {
     if a.asked.len() >= READS { return }
     if a.player.now() is .Some(t) { a.ask(t.id) }
     let len = a.player.list.len()
-    for i in a.first_row..std.num.min(a.first_row + a.rows, len) { a.ask(a.player.list.track(i).id) }
+    let (first, end) = a.list.rows(len)
+    for i in first..end { a.ask(a.player.list.track(i).id) }
     while a.unread < len && a.asked.len() < READS {
         a.ask(a.player.list.track(a.unread).id)
         a.unread += 1
     }
 }
+
+/// Asks for the playing track's cover. The last one stays for half a second: most often the new one is there by then.
+priv fn App.look_for_cover(mut a: App) {
+    let id = a.player.order.current() ?? 0
+    if id != a.cover_of {
+        a.cover_of = id
+        a.cover_left = TICKS_PER_SECOND / 2
+        if a.player.now() is .Some(t) { a.asks.push(.Cover { id, path: t.path }) }
+    } else if a.cover_left > 0 {
+        a.cover_left -= 1
+        if a.cover_left == 0 && a.art.side > 0 {
+            a.art = Art { image: a.art.image, number: a.art.number + 1 }
+            a.changes += 1
+        }
+    }
+}
+
+/// Whether something shown is no longer as it was drawn. Asking counts as drawing it.
+pub fn App.stale(mut a: App) -> bool {
+    let part = if a.player.seconds > 0.0 { a.at / a.player.seconds } else { 0.0 }
+    let way = a.w() - look.sizes(a.w(), a.h()).edge * 2.0 - look.PLACE_KNOB.w
+    let now = Seen { changes: a.changes, second: a.at.to_u64(), point: (part * way.to_f64()).to_u64(), output: a.output }
+    if now == a.seen { return false }
+    a.seen = now
+    true
+}
+
+/// What the level display is told after `seconds`. It rises at once and falls slowly.
+pub fn App.levels(mut a: App, now: [f32], seconds: f64) {
+    let fall = (seconds / LEVEL_FALL).to_f32()
+    for i in 0..a.bars.len() {
+        let was = a.bars[i]
+        a.bars[i] = std.f32.max(now[i], std.f32.max(0.0, was - fall))
+        if lit(a.bars[i]) != lit(was) { a.changes += 1 }
+    }
+}
+
+/// How many of a column's lights are on.
+pub fn lit(high: f32) -> u64 { std.f32.round(high * look.LIGHTS.to_f32()).to_u64() }
+
+/// Some light is still on.
+pub fn App.lively(a: App) -> bool { a.bars.any(|b| b > 0.0) }
 
 priv fn App.ask(mut a: App, id: u64) {
     let t = a.player.list.get(id)
@@ -278,11 +375,32 @@ priv fn App.hear(mut a: App, news: sound.News) {
 }
 
 pub fn on(mut a: App, m: Msg) {
+    let was = a.player.order.current()
+    let asked = m is .Next || m is .Previous
+    take(mut a, m)
+    // The list goes along with the music, unless the person looks at another part of it.
+    if a.player.order.current() != was && !a.list.held() { a.show_playing(asked, was) }
+}
+
+/// Brings the playing track's row into view when someone `asked`, or when `was` is there.
+priv fn App.show_playing(mut a: App, asked: bool, was: Option<u64>) {
+    let .Some(now) = a.player.order.current() else { return }
+    let .Some(i) = a.player.list.index_of(now) else { return }
+    let old: Option<u64> = if was is .Some(id) { a.player.list.index_of(id) } else { .None }
+    if asked || (old is .Some(k) && a.list.sees(k)) { a.list.show(i, a.player.list.len()) }
+}
+
+fn take(mut a: App, m: Msg) {
+    // These come all the time, and seldom change anything.
+    if !(m is .Tick || m is .Heard { .. } || m is .Size { .. }) { a.changes += 1 }
     match m {
         .Tick => {
             if a.message_left > 0 {
                 a.message_left -= 1
-                if a.message_left == 0 { a.message = "" }
+                if a.message_left == 0 {
+                    a.message = ""
+                    a.changes += 1
+                }
             }
             if a.going_left > 0 { a.going_left -= 1 }
             if a.save_left > 0 {
@@ -294,6 +412,29 @@ pub fn on(mut a: App, m: Msg) {
                 if a.place_left == 0 { a.due = true }
             }
             a.read_on()
+            a.look_for_cover()
+        }
+        .Stop => {
+            if a.player.now() == .None { return }
+            a.playing = false
+            if a.at > 0.0 { if a.player.seconds > 0.0 { a.seek(0.0) } else { a.open(0.0) } }
+            a.changed()
+        }
+        .List { event } => {
+            if a.list.on(event, a.player.list.ids()) is .Some(act) {
+                match act {
+                    .Play { id } => on(mut a, .Play { id })
+                    .Move { ids, at } => on(mut a, .Move { ids, at })
+                }
+            }
+        }
+        .ScrollTo { to, grip } => {
+            a.grip = grip
+            let _ = a.list.on(.Scroll { to }, a.player.list.ids())
+        }
+        .Ask { dialog } => if a.answering == .None {
+            a.answering = .Some(dialog)
+            a.dialog = .Some(dialog)
         }
         .Toggle => {
             if a.player.now() == .None { return }
@@ -322,13 +463,26 @@ pub fn on(mut a: App, m: Msg) {
             a.going = false
             a.at = seconds
         }
-        .Add { paths, play } => a.find(paths, play)
+        .Add { paths, play } => a.find(paths, play, .End)
         .Found { found } => a.take(found)
         .Desk { event } => match event {
-            .Drop { paths, .. } => a.find(in_order(paths), false)
-            .Picked { paths } => a.find(in_order(paths), false)
-            .NotPicked { why } => if why != "" { a.say(why) }
-            _ => ()
+            .Hover { y, .. } => a.hover(y)
+            .Leave => { let _ = a.list.on(.Away, a.player.list.ids()) }
+            .Drop { paths, y, .. } => {
+                a.hover(y)
+                let at = a.list.landing ?? a.player.list.len()
+                let _ = a.list.on(.Away, a.player.list.ids())
+                a.find(in_order(paths), false, if at >= a.player.list.len() { .End } else if at == 0 { .Start } else { .After(a.player.list.track(at - 1).id) })
+            }
+            .Picked { paths } => {
+                let was = a.answering
+                a.answering = .None
+                if was == .Some(.Save) { if paths.len() > 0 { a.write_list(paths[0]) } } else { a.find(in_order(paths), false, .End) }
+            }
+            .NotPicked { why } => {
+                a.answering = .None
+                if why != "" { a.say(why) }
+            }
         }
         .Play { id } => {
             if !a.player.order.play(id) { return }
@@ -366,7 +520,9 @@ pub fn on(mut a: App, m: Msg) {
             if w == a.width && h == a.height { return }
             a.width = w
             a.height = h
+            a.changes += 1
             a.changed()
+            a.fit()
         }
     }
 }
@@ -378,10 +534,28 @@ fn in_order(paths: [str]) -> Vec<str> {
     out
 }
 
-priv fn App.find(mut a: App, paths: [str], play: bool) {
+priv fn App.hover(mut a: App, y: f32) {
+    let _ = a.list.on(.Hover { y: (y - list_place(a.w(), a.h()).y).to_f64() }, a.player.list.ids())
+}
+
+/// Hands the list to the finder as a playlist file.
+priv fn App.write_list(mut a: App, path: str) {
+    let own = std.path.host_flavor()
+    let e = std.text.ascii_lower_str(std.path.extension_in(own, path) ?? "")
+    let to = if e == "m3u8" || e == "m3u" { path.clone() } else { "${path}.m3u8" }
+    let rows: Vec<core.m3u.Entry> = []
+    for i in 0..a.player.list.len() {
+        let t = a.player.list.track(i)
+        let title = if t.info.title == "" { title_of(t) } else if t.info.artist == "" { t.info.title.clone() } else { "${t.info.artist} - ${t.info.title}" }
+        rows.push(core.m3u.Entry { path: t.path.clone(), title, seconds: t.info.seconds })
+    }
+    a.asks.push(.Write { path: to, text: core.m3u.write(rows, std.path.parent_in(own, to) ?? "") })
+}
+
+priv fn App.find(mut a: App, paths: [str], play: bool, place: Place) {
     if paths.len() == 0 { return }
     a.rounds += 1
-    a.lookups.push(Lookup { round: a.rounds, play })
+    a.lookups.push(Lookup { round: a.rounds, place, play })
     a.asks.push(.Find { round: a.rounds, paths: std.slice.to_vec(paths) })
 }
 
@@ -391,13 +565,60 @@ pub fn clock(seconds: f64) -> str {
     if s < 3600 { "${s / 60}:${two(s % 60)}" } else { "${s / 3600}:${two(s / 60 % 60)}:${two(s % 60)}" }
 }
 
-pub const WIDTH: f32 = 560.0
-pub const HEIGHT: f32 = 204.0
-priv const EDGE: f32 = 24.0
-priv const VOLUME_W: f32 = 120.0
+/// Seconds from full to nothing.
+priv const LEVEL_FALL: f64 = 0.6
+
+/// The size the window opens with, and the smallest.
+pub const WIDTH: f32 = 880.0
+pub const HEIGHT: f32 = 600.0
+pub const LEAST_W: f32 = 560.0
+pub const LEAST_H: f32 = 360.0
+
+pub fn App.w(a: App) -> f32 { if a.width > 0.0 { a.width.to_f32() } else { WIDTH } }
+pub fn App.h(a: App) -> f32 { if a.height > 0.0 { a.height.to_f32() } else { HEIGHT } }
+
+/// Where the list is in a window of this size.
+pub fn list_place(w: f32, h: f32) -> ui.Rect {
+    let s = look.sizes(w, h)
+    let y = s.edge + s.glass + s.after_glass + look.BAR_H + s.after_bar + s.key_h + s.after_keys
+    ui.Rect.new(s.edge, y, std.num.max<f32>(w - s.edge * 2.0, 1.0), std.num.max<f32>(h - y - s.bottom, 1.0))
+}
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    keys(a, mut v)
+    let (w, h) = (v.width(), v.height())
+    let s = look.sizes(w, h)
+    let place = list_place(w, h)
+    let body = ui.Gradient { from: look.body_top(), to: look.body_low(), vertical: true }
+    v.col("root", ui.Box { h: .Fill, pad: ui.Insets { left: s.edge, right: s.edge, top: s.edge }, style: v.style(ui.Style { gradient: .Some(body) }) }) { mut v =>
+        v.stack("glass", ui.Box { h: .Fixed { pt: s.glass }, style: v.style(ui.Style { radius: 8.0 }) }) { mut v =>
+            look.glass(mut v, place.w, s.glass)
+            on_glass(a, mut v, s, place.w)
+            look.sheen(mut v, place.w, s.glass)
+        }
+        gap(mut v, "a", s.after_glass)
+        let seconds = a.player.seconds
+        look.bar(mut v, "place", "Position", if seconds > 0.0 { (a.at / seconds).to_f32() } else { 0.0 }, place.w, look.PLACE_KNOB) { r => .SeekTo { seconds: r.to_f64() * seconds } }
+        gap(mut v, "b", s.after_bar)
+        v.row("keys", ui.Box { h: .Fixed { pt: s.key_h + look.KEY_SIDE }, gap: look.KEY_GAP }) { mut v => buttons(a, mut v, s) }
+        gap(mut v, "c", s.after_keys - look.KEY_SIDE)
+        list_panel(a, mut v, place.w, place.h)
+        if s.wide {
+            gap(mut v, "d", 10.0)
+            v.row("words", ui.Box { h: .Fixed { pt: look.WORD_KEY_H + look.KEY_SIDE }, gap: 6.0 }) { mut v =>
+                look.word_button(mut v, "add files", "Add files", .Ask { dialog: .Files })
+                look.word_button(mut v, "add folder", "Add folder", .Ask { dialog: .Folder })
+                look.word_button(mut v, "save", "Save playlist", .Ask { dialog: .Save })
+                let plain = v.style(ui.Style { font: look.font(look.PLAIN, 15.0), color: .Some(look.ink()), text_align: .Some(.Right) })
+                v.text_box("count", a.summary(), .Fill, .Fixed { pt: look.WORD_KEY_H }, plain)
+            }
+        }
+    }
+}
+
+fn gap(mut v: ui.View<Msg>, key: str, pt: f32) { v.spacer(key, .Fill, .Fixed { pt }) }
+
+fn keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Space, ui.Mods {}, .Toggle)
     v.key(.Left, ui.Mods {}, .Skip { by: -5.0 })
     v.key(.Right, ui.Mods {}, .Skip { by: 5.0 })
@@ -409,54 +630,159 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     for ch in [112u32, 80u32] {  // p and P
         v.key(.Char { ch }, ui.Mods {}, .Previous)
     }
+    if a.list.held() { v.key(.Escape, ui.Mods {}, .List { event: .Cancel }) }
+}
 
-    let wide = std.num.max<f32>(v.width() - EDGE * 2.0, 1.0)
-    let quiet = v.style(ui.Style { color: .Some(t.subtle) })
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(EDGE) })
-    v.col("root", ui.Box { h: .Fill, gap: 14.0, style: root }) { mut v =>
-        v.text_box("name", ui.tokens.fit(a.name(), 48, .Right), .Fill, .Fixed { pt: 26.0 }, v.style(ui.Style { font: ui.Font { size_pt: 20.0 } }))
-        // Always room for two lines, so that a message moves nothing.
-        v.text_box("note", a.note(), .Fill, .Fixed { pt: 34.0 }, quiet)
-        let done = if a.player.seconds > 0.0 { (a.at / a.player.seconds).to_f32() } else { 0.0 }
-        let seconds = a.player.seconds
-        bar(mut v, "place", "Position", done, wide, t) { r => .SeekTo { seconds: r.to_f64() * seconds } }
-        v.row("controls", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.button("previous", "Previous", .Previous)
-            v.button("play", if a.playing { "Pause" } else { "Play" }, .Toggle)
-            v.button("next", "Next", .Next)
-            v.space()
-            v.text("time", "${clock(a.at)} / ${clock(a.player.seconds)}", quiet)
-            v.space()
-            bar(mut v, "volume", "Volume", a.volume.to_f32(), VOLUME_W, t) { r => .SetVolume { to: r.to_f64() } }
+fn on_glass(a: App, mut v: ui.View<Msg>, s: look.Sizes, w: f32) {
+    let big = look.font(look.DOTS, s.title)
+    let small = look.font(look.PLAIN, s.second)
+    let total = a.player.seconds
+    // As wide as the longest time of this track, so that no digit moves another.
+    let widest = zeros(clock(std.f64.max(total, a.at)))
+    let time_w = std.f32.ceil(v.measure_text(widest, big)) + 2.0
+    let of = if total > 0.0 { "of ${clock(total)}" } else { "" }
+    let of_w = std.f32.ceil(v.measure_text(of, small)) + 2.0
+    let text_w = w - s.cover - look.COVER_GAP * 3.0
+    let glow = Option.Some(look.glow())
+    let soft = Option.Some(look.glow_soft())
+    let told = a.note()
+    let deep = (s.glass - s.cover) / 2.0
+    v.row("on", ui.Box { h: .Fill, gap: look.COVER_GAP, pad: ui.Insets { left: look.COVER_GAP, right: look.COVER_GAP, top: deep } }) { mut v =>
+        let round = v.style(ui.Style { radius: 4.0, clip_children: true })
+        v.stack("cover", ui.Box { w: .Fixed { pt: s.cover }, h: .Fixed { pt: s.cover }, style: round }) { mut v =>
+            v.describe_label("Cover")
+            if a.art.side > 0 && !a.art.image.is_none() {
+                v.image_styled("picture ${a.art.number}", ui.Size { w: s.cover, h: s.cover }, a.art.image, v.style(ui.Style { fade_enter: true }))
+            } else {
+                look.no_cover(mut v, s.cover)
+            }
         }
-    }
-}
-
-fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
-
-/// The line under the name.
-pub fn App.note(a: App) -> str {
-    if !a.output { return "There is nothing to play sound through. Waiting for a device." }
-    if a.message != "" { return a.message.clone() }
-    let len = a.player.list.len()
-    if len == 0 && a.lookups.len() > 0 { return "Looking for music…" }
-    let .Some(t) = a.player.now() else { return "Drop music files or a folder here." }
-    if a.player.list.index_of(t.id) is .Some(i) { "${i + 1} of ${len}" } else { "No longer in the list" }
-}
-
-/// A bar that is filled up to `ratio` and can be clicked and dragged. It takes no keys, so that the
-/// arrow keys mean the same everywhere in the window.
-fn bar(mut v: ui.View<Msg>, key: str, label: str, ratio: f32, w: f32, t: ui.Theme, send: |f32| -> Msg) {
-    let r = ui.clamp01(ratio)
-    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 20.0 }, justify: .Center }) { mut v =>
-        v.on_drag { e: ui.DragEvent => if e.kind is .Cancel { .None } else { .Some(send(e.ratio_x())) } }
-        v.describe_label(label)
-        v.describe_range(r * 100.0, 0.0, 100.0, false, true)
-        v.col("lines", ui.Box { h: .Fill, justify: .Center }) { mut v =>
-            v.stack("line", ui.Box { h: .Fixed { pt: 4.0 } }) { mut v =>
-                v.rect("all", ui.Box { h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(t.subtle.with_alpha(0.32)), radius: 2.0 }) })
-                v.rect("done", ui.Box { w: .Fixed { pt: w * r }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(t.accent), radius: 2.0 }) })
+        v.col("text", ui.Box { w: .Fixed { pt: text_w }, h: .Fixed { pt: s.cover } }) { mut v =>
+            v.row("top", ui.Box { h: .Fixed { pt: s.title_h }, gap: 16.0 }) { mut v =>
+                let title = look.fit(mut v, a.name(), big, text_w - time_w - 16.0)
+                v.text_box("title", title, .Fill, .Fixed { pt: s.title_h }, v.style(ui.Style { font: big, color: glow }))
+                v.text_box("time", if a.player.now() == .None { "" } else { clock(a.at) }, .Fixed { pt: time_w }, .Fixed { pt: s.title_h }, v.style(ui.Style { font: big, color: glow, text_align: .Some(.Right) }))
+            }
+            if told != "" {
+                // Two lines, where the other text has one. Nothing else moves for it.
+                let f = look.font(look.PLAIN, 15.0)
+                let text = look.fit(mut v, told, f, text_w * 2.0 - 60.0)
+                v.text_box("note", text, .Fill, .Fixed { pt: 40.0 }, v.style(ui.Style { font: f, color: soft }))
+                v.describe_live_polite()
+            } else {
+                v.row("under", ui.Box { h: .Fixed { pt: s.second_h }, gap: 16.0 }) { mut v =>
+                    let from = look.fit(mut v, a.from(s.wide), small, text_w - of_w - 16.0)
+                    v.text_box("from", from, .Fill, .Fixed { pt: s.second_h }, v.style(ui.Style { font: small, color: soft }))
+                    v.text_box("of", of, .Fixed { pt: of_w }, .Fixed { pt: s.second_h }, v.style(ui.Style { font: small, color: soft, text_align: .Some(.Right) }))
+                }
+            }
+            if s.wide {
+                v.space()
+                look.level_display(mut v, "levels", text_w, [lit(b) for b in a.bars])
             }
         }
     }
 }
+
+fn buttons(a: App, mut v: ui.View<Msg>, s: look.Sizes) {
+    look.icon_button(mut v, "previous", "Previous", .Previous, s.icon, s.key_w, s.key_h, .None, .Previous)
+    look.icon_button(mut v, "play", if a.playing { "Pause" } else { "Play" }, if a.playing { .Pause } else { .Play }, s.icon, s.play_w, s.key_h, .None, .Toggle)
+    look.icon_button(mut v, "stop", "Stop", .Stop, s.icon, s.key_w, s.key_h, .None, .Stop)
+    look.icon_button(mut v, "next", "Next", .Next, s.icon, s.key_w, s.key_h, .None, .Next)
+    v.spacer("apart", .Fixed { pt: s.before_shuffle - look.KEY_GAP }, .Fixed { pt: 1.0 })
+    let order = a.player.order.clone()
+    let repeat = order.repeats()
+    look.icon_button(mut v, "shuffle", "Shuffle", .Shuffle, 20.0, s.key_w, s.key_h, .Some(order.shuffles()), .Shuffle)
+    look.icon_button(mut v, "repeat", match repeat { .Off => "Repeat, off", .All => "Repeat all", .One => "Repeat one" }, if repeat == .One { .RepeatOne } else { .Repeat }, 20.0, s.key_w, s.key_h, .Some(repeat != .Off), .Repeat)
+    v.space()
+    v.col("loud", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: s.key_h }, justify: .Center }) { mut v =>
+        look.icon(mut v, "it", if a.volume > 0.0 { .Volume } else { .VolumeOff }, 22.0, look.ink(), ui.StyleId.none())
+    }
+    v.col("loudness", ui.Box { w: .Fixed { pt: s.volume }, h: .Fixed { pt: s.key_h }, justify: .Center }) { mut v =>
+        look.bar(mut v, "volume", "Volume", a.volume.to_f32(), s.volume, look.VOLUME_KNOB) { r => .SetVolume { to: r.to_f64() } }
+    }
+}
+
+fn list_panel(a: App, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let count = a.player.list.len()
+    let (first, end) = a.list.rows(count)
+    let now = a.player.order.current() ?? 0
+    let row = look.ROW
+    v.stack("list", ui.Box { h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(look.list()), radius: 6.0, clip_children: true }) }) { mut v =>
+        v.describe_label("Tracks")
+        let at = ui.ListAt { first, end, anchor: first, top: (first.to_f64() * row - a.list.top).to_f32(), sticky: .None, count }
+        v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
+            for i in first..end {
+                let t = a.player.list.track(i)
+                let wrong = t.state == .Missing || t.state == .Broken
+                look.row(mut v, i, look.Row {
+                    number: "${i + 1}", title: title_of(t), wrong, playing: t.id == now, selected: a.list.chose(t.id)
+                    artist: match t.state { .Missing => "File not found", .Broken => "Cannot be played", _ => t.info.artist.clone() }
+                    length: if t.info.seconds > 0.0 { clock(t.info.seconds) } else { "" }
+                }, w)
+            }
+        }
+        look.inner_shade(mut v, "shade", w, h, 6.0, 3.0, 0.22)
+        if a.list.landing is .Some(i) {
+            let y = std.f64.max(0.0, std.f64.min(i.to_f64() * row - a.list.top - 1.0, h.to_f64() - 2.0))
+            look.landing(mut v, "landing", y.to_f32(), w)
+        }
+        let all = count.to_f64() * row
+        if all > h.to_f64() {
+            v.row("side", ui.Box { justify: .End }) { mut v =>
+                look.scrollbar(mut v, "scroll", h.to_f64(), a.list.top, all, a.grip) { to, grip => .ScrollTo { to, grip } }
+            }
+        }
+    }
+    let held = a.list.held()
+    v.on_input { move e =>
+        let event: Option<ListEvent> = match e.kind {
+            .Down { button: .Left, clicks } => .Some(.Down { y: e.y.to_f64(), clicks, shift: e.mods.shift, add: e.mods.cmd || e.mods.ctrl })
+            .Move => if held { .Some(.Move { y: e.y.to_f64() }) } else { .None }
+            .Up { button: .Left } => .Some(.Up)
+            .Cancel => .Some(.Cancel)
+            .Wheel { dy, .. } => .Some(.Wheel { by: dy.to_f64() })
+            _ => .None
+        }
+        if event is .Some(it) { .Send(.List { event: it }) } else { .Pass }
+    }
+}
+
+/// With 0 for every digit: they are all as wide.
+fn zeros(time: str) -> str { std.text.join([std.text.repeat("0", p.len()) for p in time.split(":")], ":") }
+
+fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+/// What the person should know now, in place of who plays. Empty when there is nothing to tell.
+pub fn App.note(a: App) -> str {
+    if !a.output { return "There is nothing to play sound through. Waiting for a device." }
+    if a.message != "" { return a.message.clone() }
+    if a.player.list.len() == 0 && a.lookups.len() > 0 { return "Looking for music…" }
+    if a.player.now() == .None { "Drop music files or a folder here." } else { "" }
+}
+
+/// Who plays, and from which record.
+fn App.from(a: App, record: bool) -> str {
+    let .Some(t) = a.player.now() else { return "" }
+    if !record || t.info.album == "" { t.info.artist } else if t.info.artist == "" { t.info.album } else { "${t.info.artist}, ${t.info.album}" }
+}
+
+fn App.summary(a: App) -> str {
+    let all: f64 = 0.0
+    for i in 0..a.player.list.len() { all += a.player.list.track(i).info.seconds }
+    summary(a.player.list.len(), all)
+}
+
+/// 20 tracks, 1 hour 26 minutes
+pub fn summary(count: u64, seconds: f64) -> str {
+    if count == 0 { return "" }
+    let tracks = if count >= 1000 { "${count / 1000},${three_of(count % 1000)} tracks" } else { some(count, "track") }
+    let s = std.f64.round(seconds).to_u64()
+    if s == 0 { return tracks }
+    if s < 60 { return "${tracks}, ${some(s, "second")}" }
+    let (h, m) = (s / 3600, s % 3600 / 60)
+    "${tracks}, ${if h == 0 { some(m, "minute") } else if m == 0 { some(h, "hour") } else { "${some(h, "hour")} ${some(m, "minute")}" }}"
+}
+
+fn some(n: u64, what: str) -> str { if n == 1 { "1 ${what}" } else { "${n} ${what}s" } }
+fn three_of(n: u64) -> str { if n < 10 { "00${n}" } else if n < 100 { "0${n}" } else { "${n}" } }

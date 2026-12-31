@@ -17,6 +17,7 @@ pub shareable extern service Out {
     fn drop() = "es_out_drop"
     fn finish() = "es_out_finish"
     fn heard(at_ns: u64) -> i64 = "es_out_heard"
+    fn peek(mut stereo: [f32]) -> u32 = "es_out_peek"
     fn gaps() -> u64 = "es_out_gaps"
     fn now() -> u64 = "es_out_now"
     fn changed() -> u32 = "es_out_changed"

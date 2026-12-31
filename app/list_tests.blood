@@ -1,0 +1,500 @@
+namespace earshine
+
+/// A list `height` points high.
+fn view(height: f64) -> List {
+    let l = List {}
+    let _ = l.on(.Fit { height }, [])
+    l
+}
+
+/// The middle of row `i` when nothing was scrolled.
+fn row(i: u64) -> f64 { (i.to_f64() + 0.5) * look.ROW }
+
+fn click(mut l: List, i: u64, ids: [u64]) -> Option<ListAct> { press_row(mut l, i, false, false, ids) }
+
+fn press_row(mut l: List, i: u64, shift: bool, add: bool, ids: [u64]) -> Option<ListAct> {
+    let act = l.on(.Down { y: row(i), clicks: 1, shift, add }, ids)
+    let up = l.on(.Up, ids)
+    if act is .None { up } else { act }
+}
+
+/// Takes the row `from` and lets it go at `y`.
+fn drag(mut l: List, from: u64, y: f64, ids: [u64]) -> Option<ListAct> {
+    let _ = l.on(.Down { y: row(from), clicks: 1, shift: false, add: false }, ids)
+    let _ = l.on(.Move { y }, ids)
+    l.on(.Up, ids)
+}
+
+const FIVE: [u64; 5] = [1, 2, 3, 4, 5]
+
+test "selecting rows works like everywhere" {
+    let l = view(400.0)
+    assert click(mut l, 1, FIVE) == .None && l.picked(FIVE) == [2]
+    // Shift takes everything between, in both directions, always from the last plain click.
+    let _ = press_row(mut l, 3, true, false, FIVE)
+    assert l.picked(FIVE) == [2, 3, 4]
+    let _ = press_row(mut l, 0, true, false, FIVE)
+    assert l.picked(FIVE) == [1, 2]
+    // Cmd or Ctrl adds one, and takes it away again.
+    let _ = press_row(mut l, 4, false, true, FIVE)
+    assert l.picked(FIVE) == [1, 2, 5]
+    let _ = press_row(mut l, 0, false, true, FIVE)
+    assert l.picked(FIVE) == [2, 5]
+    // Both together add a whole range.
+    let _ = click(mut l, 0, FIVE)
+    let _ = press_row(mut l, 2, false, true, FIVE)
+    let _ = press_row(mut l, 4, true, true, FIVE)
+    assert l.picked(FIVE) == [1, 3, 4, 5]
+    // A plain click on one of several chosen rows leaves only that one, but not before the button is up.
+    let _ = l.on(.Down { y: row(3), clicks: 1, shift: false, add: false }, FIVE)
+    assert l.picked(FIVE) == [1, 3, 4, 5]
+    let _ = l.on(.Up, FIVE)
+    assert l.picked(FIVE) == [4]
+    // Below the last row there is nothing.
+    let _ = click(mut l, 9, FIVE)
+    assert l.picked(FIVE).is_empty()
+}
+
+test "a selection follows its rows when they move" {
+    let l = view(400.0)
+    let _ = click(mut l, 1, FIVE)
+    let _ = press_row(mut l, 2, true, false, FIVE)
+    assert l.picked([5, 3, 4, 2, 1]) == [3, 2]
+    // Gone from the list is gone from the selection.
+    assert l.picked([5, 4, 2, 1]) == [2]
+}
+
+test "a double click plays that row" {
+    let l = view(400.0)
+    let _ = click(mut l, 2, FIVE)
+    assert l.on(.Down { y: row(2), clicks: 2, shift: false, add: false }, FIVE) == .Some(.Play { id: 3 })
+    assert l.on(.Up, FIVE) == .None
+    assert l.on(.Down { y: row(8), clicks: 2, shift: false, add: false }, FIVE) == .None
+}
+
+test "dragging lands where the line is" {
+    let l = view(400.0)
+    // Down: the line is between rows, at the nearer edge.
+    let _ = l.on(.Down { y: row(0), clicks: 1, shift: false, add: false }, FIVE)
+    assert l.landing == .None
+    let _ = l.on(.Move { y: row(0) + 3.0 }, FIVE)
+    assert l.landing == .None  // a hand is never quite still
+    let _ = l.on(.Move { y: row(2) + 5.0 }, FIVE)
+    assert l.landing == .Some(3)
+    let _ = l.on(.Move { y: row(2) - 5.0 }, FIVE)
+    assert l.landing == .Some(2)
+    assert l.on(.Up, FIVE) == .Some(.Move { ids: [1], at: 2 })
+    assert l.landing == .None
+    // Up, and past both ends.
+    assert drag(mut l, 3, row(1) - 5.0, FIVE) == .Some(.Move { ids: [4], at: 1 })
+    assert drag(mut l, 3, -500.0, FIVE) == .Some(.Move { ids: [4], at: 0 })
+    assert drag(mut l, 1, 5000.0, FIVE) == .Some(.Move { ids: [2], at: 5 })
+    // Several rows go together.
+    let _ = click(mut l, 0, FIVE)
+    let _ = press_row(mut l, 2, false, true, FIVE)
+    assert drag(mut l, 2, 5000.0, FIVE) == .Some(.Move { ids: [1, 3], at: 5 })
+    assert l.picked(FIVE) == [1, 3]
+    // Taking a row that was not chosen chooses it.
+    assert drag(mut l, 4, -9.0, FIVE) == .Some(.Move { ids: [5], at: 0 })
+}
+
+test "a row dropped onto itself changes nothing" {
+    let l = view(400.0)
+    assert drag(mut l, 2, row(2) + 8.0, FIVE) == .None
+    assert drag(mut l, 2, row(1) + 8.0, FIVE) == .None
+    let a = three()
+    on(mut a, .Move { ids: [1, 2], at: 1 })
+    on(mut a, .Undo)
+    assert a.player.list.ids() == [1, 2, 3]
+    on(mut a, .Remove { ids: [3] })
+    on(mut a, .Move { ids: [1], at: 0 })
+    on(mut a, .Undo)
+    assert a.player.list.ids() == [1, 2, 3]  // the move of nothing was not a step
+}
+
+test "a drag of rows can be given up" {
+    let l = view(400.0)
+    let _ = l.on(.Down { y: row(0), clicks: 1, shift: false, add: false }, FIVE)
+    let _ = l.on(.Move { y: row(3) }, FIVE)
+    assert l.landing != .None
+    let _ = l.on(.Cancel, FIVE)
+    assert l.landing == .None && !l.held()
+    assert l.on(.Up, FIVE) == .None
+    assert l.on(.Move { y: row(4) }, FIVE) == .None && l.landing == .None
+}
+
+fn many(n: u64) -> Vec<u64> { [i + 1 for i in 0..n] }
+
+test "the rows stay within the list" {
+    let l = view(10.0 * look.ROW)
+    let ids = many(100)
+    let most = 90.0 * look.ROW
+    let _ = l.on(.Wheel { by: 50.0 }, ids)
+    assert l.top == 50.0
+    let _ = l.on(.Wheel { by: -500.0 }, ids)
+    assert l.top == 0.0
+    let _ = l.on(.Scroll { to: 1.0e9 }, ids)
+    assert l.top == most
+    // A higher window, or a shorter list, leaves no hole at the end.
+    let _ = l.on(.Fit { height: 20.0 * look.ROW }, ids)
+    assert l.top == 80.0 * look.ROW
+    let _ = l.on(.Fit { height: 20.0 * look.ROW }, many(30))
+    assert l.top == 10.0 * look.ROW
+    let _ = l.on(.Fit { height: 20.0 * look.ROW }, many(3))
+    assert l.top == 0.0
+    let _ = l.on(.Wheel { by: 40.0 }, many(3))
+    assert l.top == 0.0
+}
+
+test "clicks find their row after scrolling" {
+    let l = view(10.0 * look.ROW)
+    let ids = many(100)
+    let _ = l.on(.Scroll { to: 40.5 * look.ROW }, ids)
+    let _ = l.on(.Down { y: 1.0, clicks: 1, shift: false, add: false }, ids)
+    assert l.picked(ids) == [41]
+}
+
+test "the rows scroll while something is held at the edge" {
+    let l = view(10.0 * look.ROW)
+    let ids = many(100)
+    let _ = l.on(.Down { y: row(5), clicks: 1, shift: false, add: false }, ids)
+    let _ = l.on(.Move { y: 10.0 * look.ROW - 2.0 }, ids)
+    let _ = l.on(.Pass { seconds: 0.5 }, ids)
+    assert l.top > look.ROW
+    // The line keeps up with the rows under the pointer.
+    let at = l.landing ?? 0
+    assert at > 11
+    let _ = l.on(.Move { y: 5.0 * look.ROW }, ids)
+    let top = l.top
+    let _ = l.on(.Pass { seconds: 0.5 }, ids)
+    assert l.top == top
+    let _ = l.on(.Cancel, ids)
+    let _ = l.on(.Pass { seconds: 0.5 }, ids)
+    assert l.top == top
+}
+
+test "files from outside show where they will land" {
+    let l = view(400.0)
+    let _ = l.on(.Hover { y: row(1) + 5.0 }, FIVE)
+    assert l.landing == .Some(2)
+    let _ = l.on(.Away, FIVE)
+    assert l.landing == .None
+    // Over the rest of the window they go to the end.
+    let _ = l.on(.Hover { y: -80.0 }, FIVE)
+    assert l.landing == .Some(5)
+}
+
+// ------------------------------------------------------------------ the whole window
+
+/// `n` tracks with short names, the first one playing.
+fn full(n: u64) -> App {
+    let s = Session {}
+    for i in 0..n {
+        s.tracks.push(core.Track {
+            id: 0, path: "/m/${i}.mp3", state: .Ready
+            info: core.Info { title: "Song ${i}", artist: "Band", album: "Record", seconds: 200.0 }
+        })
+    }
+    let a = App.new(move s, 1)
+    on(mut a, .Play { id: 1 })
+    started(mut a, now(a), 200.0)
+    a.out.clear()
+    a
+}
+
+const SIZES: [(f32, f32); 2] = [(880.0, 600.0), (560.0, 360.0)]
+
+fn shown(mut a: App, w: f32, h: f32) -> ui.Scene<Msg> {
+    on(mut a, .Size { w: w.to_f64(), h: h.to_f64() })
+    let s = ui.Scene.open<Msg>(1024, w, h)
+    let sh = ui.FakeShell {}
+    let _ = s.step_with(a, mut sh, ui.OutlineText {}, draw)
+    s
+}
+
+fn row_id(i: u64) -> ui.Id { ui.key("root").child("list").child("rows").index(i) }
+
+test "only visible rows are drawn" {
+    let a = full(10000)
+    let w = shown(mut a, 880.0, 600.0)
+    let n: u64 = 0
+    for i in 0..10000u64 { if w.rect_of(row_id(i)) is .Some(_) { n += 1 } }
+    assert n > 5 && n < 40
+}
+
+/// What must never move, by the way to it.
+const PLACES: [str; 14] = [
+    "glass", "glass on cover", "glass on text top title", "glass on text top time", "place", "keys previous", "keys play", "keys stop", "keys next"
+    "keys shuffle", "keys repeat", "keys loud", "keys loudness volume", "list"
+]
+
+fn at_way(way: str) -> ui.Id {
+    let id = ui.key("root")
+    for part in way.split(" ") { id = id.child(part) }
+    id
+}
+
+fn places_of(w: ui.Scene<Msg>) -> Vec<ui.Rect> needs { std.test.Asserts } {
+    let out: Vec<ui.Rect> = []
+    for name in PLACES {
+        let r = w.rect_of(at_way(name))
+        assert !(r is .None)
+        out.push(r ?? ui.Rect.zero())
+    }
+    out
+}
+
+test "long names never push anything in a row or on the glass" {
+    for (w, h) in SIZES {
+        let a = full(3)
+        let before = places_of(shown(mut a, w, h))
+        let long = std.text.repeat("Long ", 60)
+        a.player.list.set(1, core.Info { title: long.clone(), artist: long.clone(), album: long.clone(), seconds: 200.0 }, .Ready, "")
+        let s = shown(mut a, w, h)
+        assert places_of(s) == before
+        let r = s.rect_of(row_id(0)) ?? ui.Rect.zero()
+        assert r.h == look.ROW.to_f32()
+        for part in ["name", "artist", "length"] {
+            let p = s.rect_of(row_id(0).child(part)) ?? ui.Rect.zero()
+            assert p.w > 0.0 && p.x + p.w <= r.x + r.w && p.h <= r.h
+        }
+    }
+}
+
+test "everything is inside the window at both sizes" {
+    for (w, h) in SIZES {
+        let a = full(100)
+        for r in places_of(shown(mut a, w, h)) {
+            assert r.w > 0.0 && r.h > 0.0 && r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
+        }
+    }
+}
+
+test "nothing moves when a message comes" {
+    for (w, h) in SIZES {
+        let a = full(3)
+        let before = places_of(shown(mut a, w, h))
+        on(mut a, .News { news: .Failed { id: now(a), why: "This is not a sound file Earshine can read." } })
+        assert a.message != "" && places_of(shown(mut a, w, h)) == before
+        a.output = false
+        assert places_of(shown(mut a, w, h)) == before
+    }
+}
+
+test "the window rests when nothing changes" {
+    let a = full(100)
+    on(mut a, .Size { w: 880.0, h: 600.0 })
+    on(mut a, .Toggle)
+    on(mut a, .Heard { id: now(a), seconds: 10.0 })
+    assert a.stale() && !a.stale()
+    for _ in 0..10 {
+        on(mut a, .Tick)
+        assert !a.stale()
+    }
+    // Playing: the time once a second, the bar once a point.
+    on(mut a, .Toggle)
+    let _ = a.stale()
+    let frames: u64 = 0
+    for i in 0..200u64 {
+        on(mut a, .Heard { id: now(a), seconds: 10.0 + i.to_f64() * 0.05 })
+        on(mut a, .Tick)
+        if a.stale() { frames += 1 }
+    }
+    // 10 s are 10 steps of the clock and 40 points of the bar.
+    assert frames >= 40 && frames <= 52
+}
+
+test "stop goes to the start and stays there" {
+    let a = full(3)
+    on(mut a, .Heard { id: now(a), seconds: 50.0 })
+    on(mut a, .Stop)
+    assert !a.playing && a.at == 0.0 && a.name() == "Song 0"
+    assert a.out == [.Seek { seconds: 0.0 }]
+    a.out.clear()
+    on(mut a, .Toggle)
+    assert a.playing && a.at == 0.0 && a.out.is_empty()
+}
+
+test "a click in the window chooses a row, a second plays it" {
+    let a = full(10)
+    let w = shown(mut a, 880.0, 600.0)
+    let r = w.rect_of(row_id(2)) ?? ui.Rect.zero()
+    for input in [ui.Input.Down { x: r.x + 100.0, y: r.y + 9.0 }, ui.Input.Up { x: r.x + 100.0, y: r.y + 9.0 }] { send_input(mut a, mut w, input) }
+    assert a.list.picked(a.player.list.ids()) == [3] && a.name() == "Song 0"
+    for input in [ui.Input.Down { x: r.x + 100.0, y: r.y + 9.0 }, ui.Input.Up { x: r.x + 100.0, y: r.y + 9.0 }] { send_input(mut a, mut w, input) }
+    assert a.name() == "Song 2"
+}
+
+fn send_input(mut a: App, mut w: ui.Scene<Msg>, input: ui.Input) {
+    w.input_with(mut a, input, draw, { mut a, move m, move c =>
+        on(mut a, m)
+        move c
+    })
+}
+
+test "files dropped on a row land there" {
+    let a = full(3)
+    let w = shown(mut a, 880.0, 600.0)
+    let r = w.rect_of(row_id(1)) ?? ui.Rect.zero()
+    on(mut a, .Desk { event: .Drop { paths: ["/n/x.mp3", "/n/y.mp3"], x: r.x + 50.0, y: r.y + 3.0 } })
+    files(mut a, 1, ["/n/x.mp3"])
+    files(mut a, 1, ["/n/y.mp3"])
+    assert a.player.list.ids() == [1, 4, 5, 2, 3]
+    // Anywhere else in the window: the end. Before the first row: the start.
+    on(mut a, .Desk { event: .Drop { paths: ["/n/z.mp3"], x: 40.0, y: 40.0 } })
+    files(mut a, 2, ["/n/z.mp3"])
+    assert a.player.list.ids() == [1, 4, 5, 2, 3, 6]
+    let first = w.rect_of(row_id(0)) ?? ui.Rect.zero()
+    on(mut a, .Desk { event: .Drop { paths: ["/n/w.mp3"], x: first.x + 50.0, y: first.y + 2.0 } })
+    files(mut a, 3, ["/n/w.mp3"])
+    assert a.player.list.ids() == [7, 1, 4, 5, 2, 3, 6]
+}
+
+test "the count reads like a sentence" {
+    assert summary(0, 0.0) == ""
+    assert summary(1, 185.0) == "1 track, 3 minutes"
+    assert summary(20, 5160.0) == "20 tracks, 1 hour 26 minutes"
+    assert summary(2, 40.0) == "2 tracks, 40 seconds"
+    assert summary(3, 0.0) == "3 tracks"
+    assert summary(10000, 7200.0) == "10,000 tracks, 2 hours"
+    assert summary(2, 3661.0) == "2 tracks, 1 hour 1 minute"
+}
+
+test "the cover of the playing track is shown, and no other" {
+    let a = full(3)
+    on(mut a, .Tick)
+    assert a.asks.contains(.Cover { id: 1, path: "/m/0.mp3" })
+    a.asks.clear()
+    on(mut a, .Tick)
+    assert a.asks.is_empty()
+    on(mut a, .Found { found: .Cover { id: 2, rgba: [1, 2, 3, 4], side: 1 } })
+    assert a.art.side == 0
+    on(mut a, .Found { found: .Cover { id: 1, rgba: [1, 2, 3, 4], side: 1 } })
+    assert a.art.side == 1 && a.art.number == 1
+    // The same record: the picture stays, without a flicker.
+    on(mut a, .Next)
+    on(mut a, .Tick)
+    on(mut a, .Found { found: .Cover { id: 2, rgba: [1, 2, 3, 4], side: 1 } })
+    for _ in 0..TICKS_PER_SECOND { on(mut a, .Tick) }
+    assert a.art.side == 1 && a.art.number == 1
+    // A disk that is slow to answer does not keep a wrong picture up.
+    on(mut a, .Next)
+    on(mut a, .Tick)
+    assert a.art.side == 1
+    for _ in 0..TICKS_PER_SECOND { on(mut a, .Tick) }
+    assert a.art.side == 0
+}
+
+test "the list is saved where the person says" {
+    let a = full(2)
+    on(mut a, .Ask { dialog: .Save })
+    assert a.dialog == .Some(.Save)
+    // A second dialog cannot open, nor change what the first one is for.
+    a.dialog = .None
+    on(mut a, .Ask { dialog: .Files })
+    assert a.dialog == .None
+    on(mut a, .Desk { event: .Picked { paths: ["/m/evening"] } })
+    assert a.asks == [.Write { path: "/m/evening.m3u8", text: "#EXTM3U\n#EXTINF:200,Band - Song 0\n0.mp3\n#EXTINF:200,Band - Song 1\n1.mp3\n" }]
+    on(mut a, .Found { found: .Written { name: "evening.m3u8" } })
+    assert a.message == "Saved as evening.m3u8."
+    // The next dialog adds files again. A closed one leaves everything as it is.
+    a.asks.clear()
+    on(mut a, .Ask { dialog: .Files })
+    on(mut a, .Desk { event: .Picked { paths: ["/m/b.mp3"] } })
+    assert a.asks == [.Find { round: 1, paths: ["/m/b.mp3"] }]
+    on(mut a, .Ask { dialog: .Folder })
+    on(mut a, .Desk { event: .NotPicked { why: "" } })
+    a.dialog = .None
+    on(mut a, .Ask { dialog: .Folder })
+    assert a.dialog == .Some(.Folder)
+}
+
+test "a pressed knob stays where it is, and follows the hand" {
+    let a = full(3)
+    let w = shown(mut a, 880.0, 600.0)
+    let place = w.rect_of(at_way("place")) ?? ui.Rect.zero()
+    let knob = w.rect_of(at_way("place knob")) ?? ui.Rect.zero()
+    send_input(mut a, mut w, .Down { x: knob.x + 4.0, y: knob.y + 4.0 })
+    assert a.at == 0.0 && a.out.is_empty()
+    send_input(mut a, mut w, .Move { x: place.x + place.w / 2.0, y: knob.y + 40.0 })
+    assert std.f64.abs(a.at - 100.0) < 0.5
+    // The knob is under the hand, and never leaves the bar.
+    let mid = w.rect_of(at_way("place knob")) ?? ui.Rect.zero()
+    send_input(mut a, mut w, .Move { x: 5000.0, y: knob.y })
+    assert a.at == 200.0
+    let end = w.rect_of(at_way("place knob edge it")) ?? ui.Rect.zero()
+    assert end.x + end.w <= place.x + place.w + 0.01
+}
+
+test "the list's bar goes with the list" {
+    assert look.handle(280.0, 0.0, 2800.0) == (0.0, 28.0)
+    assert look.handle(280.0, 2520.0, 2800.0) == (252.0, 28.0)
+    // Never too short to take hold of.
+    assert look.handle(280.0, 279720.0, 280000.0) == (252.0, 28.0)
+    let a = full(1000)
+    let w = shown(mut a, 880.0, 600.0)
+    let bar = w.rect_of(at_way("list side scroll")) ?? ui.Rect.zero()
+    assert bar.w > 0.0
+    send_input(mut a, mut w, .Down { x: bar.x + 7.0, y: bar.y + 10.0 })
+    assert a.list.top == 0.0
+    send_input(mut a, mut w, .Move { x: bar.x + 7.0, y: bar.y + 900.0 })
+    send_input(mut a, mut w, .Up { x: bar.x + 7.0, y: bar.y + 900.0 })
+    assert a.list.top == a.list.most(1000) && a.list.picked(a.player.list.ids()).is_empty()
+}
+
+test "the levels rise at once and fall in 600 ms" {
+    let a = full(3)
+    let _ = shown(mut a, 880.0, 600.0)
+    let _ = a.stale()
+    let loud: Vec<f32> = Vec.filled(sound.COLUMNS, 1.0)
+    let quiet: Vec<f32> = Vec.filled(sound.COLUMNS, 0.0)
+    a.levels(loud, 0.033)
+    assert a.stale() && lit(a.bars[0]) == 7
+    a.levels(loud, 0.033)
+    assert !a.stale()
+    a.levels(quiet, 0.27)
+    assert a.stale() && std.f32.abs(a.bars[0] - 0.55) < 0.001
+    // Nothing is drawn for less than a whole light.
+    a.levels(quiet, 0.001)
+    assert !a.stale()
+    a.levels(quiet, 0.34)
+    assert a.stale() && lit(a.bars[0]) == 0 && !a.lively()
+}
+
+/// The row that is marked as playing, of those on screen.
+fn marked(w: ui.Scene<Msg>) -> Option<u64> {
+    for i in 0..200u64 { if w.rect_of(row_id(i).child("number").child("it")) is .Some(_) { return .Some(i) } }
+    .None
+}
+
+test "the list marks the track on the glass, and shows it" {
+    let s = Session { playing: .Some(60) }
+    for i in 0..200 { s.tracks.push(core.Track { id: 0, path: "/m/${i}.mp3", state: .Ready }) }
+    let a = App.new(move s, 1)
+    a.resume()
+    let w = shown(mut a, 880.0, 600.0)
+    assert a.name() == "60" && marked(w) == .Some(60)
+    on(mut a, .Tick)
+    assert a.asks.contains(.Cover { id: 61, path: "/m/60.mp3" })
+}
+
+test "the list goes along with the music, but not under your hand" {
+    let a = full(200)
+    let _ = shown(mut a, 880.0, 600.0)
+    // Down to the last whole row nothing scrolls. Then the next track comes to the middle.
+    for _ in 0..7 { on(mut a, .Next) }
+    assert a.list.top == 0.0
+    on(mut a, .Next)
+    let (first, end) = a.list.rows(200)
+    assert first > 0 && first < 8 && end > 8
+    // Whoever looks elsewhere stays there, until they press a key themselves.
+    on(mut a, .List { event: .Scroll { to: 3000.0 } })
+    on(mut a, .News { news: .Started { id: now(a), seconds: 200.0 } })
+    let before = a.player.order.current()
+    on(mut a, .News { news: .Wants { after: now(a) } })
+    let after = a.out[a.out.len() - 1].clone()
+    on(mut a, .News { news: .Started { id: match after { .Then { id, .. } => id, _ => 0 }, seconds: 200.0 } })
+    assert a.player.order.current() != before && a.list.top == 3000.0
+    on(mut a, .Next)
+    assert a.list.top < 1000.0
+}

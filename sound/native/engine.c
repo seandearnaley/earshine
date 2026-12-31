@@ -10,7 +10,8 @@
 #include <time.h>
 #endif
 
-#define FRAMES 65536u  // about 1.4 s
+#define ROOM 65536u          // frames to come: about 1.4 s
+#define FRAMES (2 * ROOM)    // and as many that were played, for es_out_peek
 #define BLOCKS 512u
 
 static float ring[FRAMES * 2];
@@ -337,7 +338,7 @@ void es_out_finish(void) { atomic_store_explicit(&finished, 1, memory_order_rele
 
 uint64_t es_out_space(void) {
     uint64_t w = atomic_load_explicit(&wr, memory_order_relaxed), r = atomic_load_explicit(&rd, memory_order_acquire);
-    return FRAMES - (w > r ? w - r : 0);
+    return ROOM - (w > r ? w - r : 0);
 }
 
 uint64_t es_out_push(const float *stereo, size_t floats) {
@@ -358,6 +359,21 @@ uint32_t es_out_unpush(uint64_t from) {
     atomic_store_explicit(&finished, 0, memory_order_release);
     atomic_store_explicit(&wr, from, memory_order_release);
     return 1;
+}
+
+uint32_t es_out_peek(float *stereo, size_t floats) {
+    int64_t heard = es_out_heard(now_ns());
+    uint64_t n = floats / 2;
+    if (heard < 0) return 0;
+    uint64_t end = (uint64_t)heard, skipped = atomic_load_explicit(&drop_to, memory_order_acquire);
+    for (uint64_t i = 0; i < n; i++) {
+        uint64_t back = n - i;
+        // Before the start there was nothing, and what was dropped was never heard.
+        if (back > end || (end >= skipped && end - back < skipped)) stereo[i * 2] = stereo[i * 2 + 1] = 0;
+        else memcpy(stereo + i * 2, ring + (end - back) % FRAMES * 2, 2 * sizeof *ring);
+    }
+    // Written over meanwhile? Only if this thread was held up for a second.
+    return atomic_load_explicit(&wr, memory_order_acquire) + n <= end + FRAMES;
 }
 
 void es_out_drop(void) {

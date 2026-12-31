@@ -150,14 +150,21 @@ fn whole_paths(paths: [str]) -> Vec<str> needs { std.sys.Fs } {
 }
 
 fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>) -> u8
-    needs { std.sys.Stdio, ui.WindowHost, sound.Out, desk.Desk }
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, ui.WindowHost, sound.Out, desk.Desk }
 {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
+    for f in fonts() { r.font(f.0, f.1, f.2) }
     let begun = sound.Out.now()
+    let ticked: u64 = 0
+    let passed = begun
     let scale: f32 = 0.0  // for which files can be dropped on the window; 0: not yet
+    let looked = begun
+    let heard: Vec<f32> = Vec.filled(sound.LOOK * 2, 0.0)
+    let frames: Vec<u64> = []
+    let down = true
+    let picture: u64 = 0  // the number of the cover the window has
     while r.next(mut a, shell, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut _c =>
-        if m is .Tick { listen(mut a, l, line) }
         on(mut a, m)
         pass_on(mut a, l)
     }) {
@@ -176,7 +183,43 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             if o.report { say("desk ${brief(e)}") }
             on(mut a, .Desk { event: move e })
         }
-        if o.seconds > 0.0 && (sound.Out.now() - begun).to_f64() / 1.0e9 >= o.seconds {
+        let now = sound.Out.now()
+        if now - ticked >= 1000000000 / TICKS_PER_SECOND {
+            ticked = now
+            listen(mut a, l, line)
+            on(mut a, .Tick)
+        }
+        // Thirty times a second is enough for the eye, and it rests when all is quiet.
+        let lively = look.sizes(a.w(), a.h()).wide && (a.playing || a.lively())
+        if lively && now - looked >= LOOK_NS {
+            let there = a.playing && sound.Out.peek(mut heard) == 1
+            let bars: Vec<f32> = if there { sound.levels(heard, sound.Out.rate()) } else { Vec.filled(sound.COLUMNS, 0.0) }
+            a.levels(bars, (now - looked).to_f64() / 1.0e9)
+            looked = now
+        }
+        if a.list.landing != .None { on(mut a, .List { event: .Pass { seconds: (now - passed).to_f64() / 1.0e9 } }) }
+        if o.scroll && now - begun > 1000000000 {
+            frames.push(now - passed)
+            let most = a.list.most(a.player.list.len())
+            if a.list.top >= most { down = false } else if a.list.top <= 0.0 { down = true }
+            let far = SCROLL_SPEED * (now - passed).to_f64() / 1.0e9
+            on(mut a, .List { event: .Wheel { by: if down { far } else { 0.0 - far } } })
+        }
+        passed = now
+        if a.dialog is .Some(d) {
+            a.dialog = .None
+            match d { .Files => desk.pick_files(), .Folder => desk.pick_folder(), .Save => desk.pick_save("Playlist") }
+        }
+        if a.art.number != picture {
+            picture = a.art.number
+            show_cover(mut r, mut a)
+        }
+        pass_on(mut a, l)
+        // Nothing is drawn while nothing shown has changed. What is dragged scrolls as smoothly as the screen can.
+        if a.stale() { r.invalidate(.Main) }
+        r.set_idle_wait_ms(if o.scroll { 1 } else if a.list.landing != .None { 8 } else if lively { 16 } else { 1000 / TICKS_PER_SECOND })
+        if o.seconds > 0.0 && (now - begun).to_f64() / 1.0e9 >= o.seconds {
+            if o.scroll { say(evenly(frames)) }
             if o.picture != "" {
                 let _ = r.with_window(.Main) { mut w =>
                     if !w.screenshot(o.picture) { std.sys.Stdio.eprintln("The picture could not be saved.") }
@@ -188,12 +231,46 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
     0
 }
 
+/// A strong flick, in points a second.
+priv const SCROLL_SPEED: f64 = 3000.0
+
+priv const LOOK_NS: u64 = 30000000
+
+/// Gives the window the cover, or takes the last one away.
+fn show_cover(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost } {
+    let rgba = std.mem.take(mut a.art.rgba)
+    let (side, old) = (a.art.side, a.art.image)
+    let new = ui.ImageId.none()
+    let _ = r.with_window(.Main) { mut w =>
+        if side > 0 { new = w.replace_image(old, rgba, side, side) } else { w.release_image(old) }
+    }
+    a.art.image = new
+    a.changes += 1
+}
+
+/// The faces, and where their files are: beside the program, or in the folder it was built from.
+fn fonts() -> Vec<(u8, str, u8)> needs { std.sys.Fs, std.sys.Process } {
+    let out: Vec<(u8, str, u8)> = []
+    let own = std.path.host_flavor()
+    let folder = std.path.parent_in(own, std.sys.Process.self_path() ?? "") ?? ""
+    for (face, file, weight) in look.FONTS {
+        for way in ["fonts", "../Resources/fonts", "../look/fonts"] {
+            let path = std.path.normalize_in(own, std.path.join_in(own, std.path.join_in(own, folder, way), file))
+            if std.sys.Fs.exists(path) ?? false {
+                out.push((face, path, weight))
+                break
+            }
+        }
+    }
+    out
+}
+
 fn shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     // The size only counts when the window opens.
-    let w = std.f64.max(a.width, WIDTH.to_f64()).to_f32()
-    let h = std.f64.max(a.height, HEIGHT.to_f64()).to_f32()
-    sh.window(.Main, if a.name() == "Earshine" { "Earshine" } else { "${a.name()} – Earshine" }, w, h)
-    sh.every("tick", std.time.millis(1000 / TICKS_PER_SECOND.to_i64()), .Tick)
+    let size = ui.Size { w: std.num.max<f32>(a.w(), LEAST_W), h: std.num.max<f32>(a.h(), LEAST_H) }
+    sh.window_with(.Main, if a.name() == "Earshine" { "Earshine" } else { "${a.name()} – Earshine" }, ui.app.WindowSpec {
+        kind: .Standard { initial_size: size, min: .Some(ui.Size { w: LEAST_W, h: LEAST_H }) }, theme: .Light, capacity: 1024
+    })
 }
 
 /// Takes in what happened since the last tick.
@@ -232,6 +309,16 @@ fn send<T: std.Portable + std.Clone>(to: std.sync.Channel<T>, move items: Vec<T>
     if sent > 0 { items.drop_front(sent) }
     items
 }
+
+/// How long the frames took, in milliseconds.
+fn evenly(frames: [u64]) -> str {
+    let f = frames.to_vec()
+    f.sort()
+    if f.is_empty() { return "frames 0" }
+    "frames ${f.len()}, middle ${part_of(f, 0.5)} ms, 99 of 100 within ${part_of(f, 0.99)} ms, longest ${part_of(f, 1.0)} ms"
+}
+
+fn part_of(sorted: [u64], part: f64) -> f64 { std.f64.round(sorted[((sorted.len() - 1).to_f64() * part).to_u64()].to_f64() / 10000.0) / 100.0 }
 
 /// Prints what the run cost.
 fn report(begun: u64) needs { std.sys.Stdio, sound.Out, sound.Use } {

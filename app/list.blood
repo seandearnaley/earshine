@@ -1,0 +1,213 @@
+/// The list on screen: how far it is scrolled, what is chosen, and what is being dragged. Rows are known by their track,
+/// so a selection stays with its tracks when they move.
+namespace earshine
+
+/// All `y` are points below the list's upper edge, also when they are above it or past the end.
+@derive(Copy, Eq, Show)
+pub enum ListEvent {
+    /// `add` is Cmd on the Mac and Ctrl elsewhere.
+    Down { y: f64, clicks: u32, shift: bool, add: bool }
+    Move { y: f64 }
+    Up
+    /// Escape, or the pointer was lost.
+    Cancel
+    /// Files from outside are over the window.
+    Hover { y: f64 }
+    Away
+    Wheel { by: f64 }
+    Scroll { to: f64 }
+    Fit { height: f64 }
+    /// Time went by. Something held at an edge scrolls the rows.
+    Pass { seconds: f64 }
+}
+
+@derive(Eq, Show)
+pub enum ListAct {
+    Play { id: u64 }
+    Move { ids: Vec<u64>, at: u64 }
+}
+
+pub struct List {
+    /// Points scrolled away above.
+    pub top: f64 = 0.0
+    pub height: f64 = 0.0
+    /// What is held or hovers would land before this row.
+    pub landing: Option<u64> = .None
+    priv chosen: Set<u64> = Set.new()
+    priv anchor: u64 = 0          // where a Shift click starts from
+    priv press: Option<Press> = .None
+    priv y: f64 = 0.0             // of what is held
+}
+
+@derive(Copy, Eq)
+struct Press {
+    y: f64
+    moved: bool = false
+    /// The button went down on one of several chosen rows. If it goes up again without a drag, only that one stays.
+    only: u64 = 0
+}
+
+/// A hand is never quite still.
+priv const STILL: f64 = 4.0
+/// So near an edge, what is held scrolls the rows, faster the nearer.
+priv const EDGE_ROWS: f64 = 1.5
+priv const EDGE_SPEED: f64 = 700.0  // points a second at the edge itself
+
+/// `ids` are the list's tracks in order.
+pub fn List.on(mut l: List, e: ListEvent, ids: [u64]) -> Option<ListAct> {
+    match e {
+        .Down { y, clicks, shift, add } => return l.down(y, clicks, shift, add, ids)
+        .Move { y } => {
+            let .Some(p) = l.press else { return .None }
+            if !p.moved && std.f64.abs(y - p.y) < STILL { return .None }
+            l.press = .Some(Press { moved: true, ..p })
+            l.point(y, ids)
+        }
+        .Up => {
+            let .Some(p) = l.press else { return .None }
+            let at = l.landing
+            l.let_go()
+            if !p.moved {
+                if p.only != 0 { l.choose([p.only]) }
+                return .None
+            }
+            let picked = l.picked(ids)
+            let .Some(to) = at else { return .None }
+            if picked.is_empty() || same(ids, picked, to) { return .None }
+            return .Some(.Move { ids: move picked, at: to })
+        }
+        .Cancel => l.let_go()
+        .Hover { y } => {
+            if y < 0.0 || y > l.height {
+                l.y = l.height / 2.0
+                l.landing = .Some(ids.len())
+            } else {
+                l.point(y, ids)
+            }
+        }
+        .Away => if l.press == .None { l.landing = .None }
+        .Wheel { by } => l.scroll(l.top + by, ids)
+        .Scroll { to } => l.scroll(to, ids)
+        .Fit { height } => {
+            l.height = height
+            l.scroll(l.top, ids)
+        }
+        .Pass { seconds } => {
+            if l.landing == .None { return .None }
+            let reach = EDGE_ROWS * look.ROW
+            let near = if l.y < reach { l.y - reach } else { std.f64.max(0.0, l.y - (l.height - reach)) }
+            if near == 0.0 { return .None }
+            let part = std.f64.max(-1.0, std.f64.min(near / reach, 1.0))
+            l.scroll(l.top + part * EDGE_SPEED * seconds, ids)
+            l.point(l.y, ids)
+        }
+    }
+    .None
+}
+
+priv fn List.down(mut l: List, y: f64, clicks: u32, shift: bool, add: bool, ids: [u64]) -> Option<ListAct> {
+    l.let_go()
+    let .Some(i) = l.row_at(y, ids.len()) else {
+        if !shift && !add { l.choose([]) }
+        return .None
+    }
+    let id = ids[i]
+    if clicks == 2 && !shift && !add {
+        l.choose([id])
+        return .Some(.Play { id })
+    }
+    let only: u64 = 0
+    if shift {
+        let from = place_in(ids, l.anchor) ?? i
+        if !add { l.chosen = Set.new() }
+        for k in std.num.min(from, i)..std.num.max(from, i) + 1 { l.chosen.insert(ids[k]) }
+        if place_in(ids, l.anchor) is .None { l.anchor = id }
+    } else if add {
+        if l.chosen.contains(id) { l.chosen.remove(id) } else { l.chosen.insert(id) }
+        l.anchor = id
+    } else if l.chosen.contains(id) {
+        only = id
+    } else {
+        l.choose([id])
+    }
+    if l.chosen.contains(id) { l.press = .Some(Press { y, only }) }
+    .None
+}
+
+/// Makes these the only chosen ones.
+pub fn List.choose(mut l: List, ids: [u64]) {
+    l.chosen = Set.new()
+    for id in ids { l.chosen.insert(id) }
+    l.anchor = if ids.is_empty() { 0 } else { ids[0] }
+}
+
+pub fn List.chose(l: List, id: u64) -> bool { l.chosen.contains(id) }
+
+/// What is chosen, in the list's order.
+pub fn List.picked(l: List, ids: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for id in ids { if l.chosen.contains(id) { out.push(id) } }
+    out
+}
+
+/// Something is being dragged, or could be with the next movement.
+pub fn List.held(l: List) -> bool { l.press != .None }
+
+pub fn List.dragging(l: List) -> bool { if l.press is .Some(p) { p.moved } else { false } }
+
+/// The furthest it can be scrolled.
+pub fn List.most(l: List, count: u64) -> f64 { std.f64.max(0.0, count.to_f64() * look.ROW - l.height) }
+
+/// The first row to draw, and the one after the last.
+pub fn List.rows(l: List, count: u64) -> (u64, u64) {
+    let first = std.num.min((l.top / look.ROW).to_u64(), count)
+    (first, std.num.min(std.f64.ceil((l.top + l.height) / look.ROW).to_u64(), count))
+}
+
+/// The whole row is in view.
+pub fn List.sees(l: List, i: u64) -> bool {
+    let y = i.to_f64() * look.ROW - l.top
+    y >= 0.0 && y + look.ROW <= l.height
+}
+
+/// Brings a row into view: to the middle, so that its neighbours are seen too.
+pub fn List.show(mut l: List, i: u64, count: u64) {
+    if l.sees(i) { return }
+    let to = i.to_f64() * look.ROW - (l.height - look.ROW) / 2.0
+    l.top = std.f64.max(0.0, std.f64.min(to, l.most(count)))
+}
+
+priv fn List.row_at(l: List, y: f64, count: u64) -> Option<u64> {
+    if y < 0.0 || y > l.height { return .None }
+    let i = ((l.top + y) / look.ROW).to_u64()
+    if i < count { .Some(i) } else { .None }
+}
+
+priv fn List.point(mut l: List, y: f64, ids: [u64]) {
+    l.y = y
+    let at = std.f64.max(0.0, (l.top + std.f64.max(0.0, std.f64.min(y, l.height))) / look.ROW + 0.5).to_u64()
+    if y > l.height && l.top >= l.most(ids.len()) { at = ids.len() }
+    l.landing = .Some(std.num.min(at, ids.len()))
+}
+
+priv fn List.scroll(mut l: List, to: f64, ids: [u64]) {
+    l.top = std.f64.max(0.0, std.f64.min(to, l.most(ids.len())))
+}
+
+priv fn List.let_go(mut l: List) {
+    l.press = .None
+    l.landing = .None
+}
+
+fn place_in(ids: [u64], id: u64) -> Option<u64> {
+    for i in 0..ids.len() { if ids[i] == id { return .Some(i) } }
+    .None
+}
+
+/// These rows lie together, and `at` is one of their own edges.
+fn same(ids: [u64], picked: [u64], at: u64) -> bool {
+    let first = place_in(ids, picked[0]) ?? 0
+    if at < first || at > first + picked.len() { return false }
+    for i in 0..picked.len() { if ids[first + i] != picked[i] { return false } }
+    true
+}

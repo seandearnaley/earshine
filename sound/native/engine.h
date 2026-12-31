@@ -16,6 +16,7 @@ uint32_t es_out_unpush(uint64_t from);  // takes back frames from position `from
 void es_out_drop(void);              // fade 5 ms, then forget everything not yet heard
 void es_out_finish(void);            // nothing follows, so running empty is the end and not a gap
 int64_t es_out_heard(uint64_t at_ns);  // position heard at that time; holds while paused; -1 before the first sound
+uint32_t es_out_peek(float *stereo, size_t floats);  // the last frames heard, before volume and fades. 0 when there are none
 uint64_t es_out_gaps(void);          // frames that were missing while playing
 uint64_t es_out_now(void);           // the clock used by es_out_heard
 uint64_t es_out_tape(float *stereo, size_t floats);  // null output: frames "heard" since the last call, in order

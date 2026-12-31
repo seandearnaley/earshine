@@ -167,9 +167,6 @@ test "the volume moves in steps and stays in range" {
     assert a.volume == 0.3
 }
 
-const VW: f32 = 560.0
-const VH: f32 = 180.0
-
 fn press(mut a: App, mut w: ui.Scene<Msg>, key: ui.KeyIn) {
     w.input_with(mut a, .Key { key }, draw, { mut a, move m, move c =>
         on(mut a, m)
@@ -181,7 +178,7 @@ test "keys and buttons do what they say" {
     let a = three()
     started(mut a, now(a), 100.0)
     a.out.clear()
-    let w = ui.Scene.open<Msg>(64, VW, VH)
+    let w = ui.Scene.open<Msg>(1024, WIDTH, HEIGHT)
     let sh = ui.FakeShell {}
     let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
     press(mut a, mut w, .Space)
@@ -214,31 +211,31 @@ fn press_at(mut a: App, mut w: ui.Scene<Msg>, bar: ui.Id, part: f32) needs { std
 test "a click on a bar goes to that place" {
     let a = three()
     started(mut a, now(a), 100.0)
-    let w = ui.Scene.open<Msg>(64, VW, VH)
+    let w = ui.Scene.open<Msg>(1024, WIDTH, HEIGHT)
     let sh = ui.FakeShell {}
     let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
-    press_at(mut a, mut w, ui.key("root").child("place"), 0.25)
-    assert std.f64.abs(a.at - 25.0) < 0.5
-    press_at(mut a, mut w, ui.key("root").child("controls").child("volume"), 0.5)
+    press_at(mut a, mut w, ui.key("root").child("place"), 0.5)
+    assert std.f64.abs(a.at - 50.0) < 0.5
+    press_at(mut a, mut w, ui.key("root").child("keys").child("loudness").child("volume"), 0.5)
     assert std.f64.abs(a.volume - 0.5) < 0.02
     // The arrow keys still seek after a click on the volume.
     press(mut a, mut w, .Right)
-    assert std.f64.abs(a.at - 30.0) < 0.5
+    assert std.f64.abs(a.at - 55.0) < 0.5
 }
 
 test "without a sound device the window says so" {
     let a = three()
-    assert a.note() == "1 of 3"
+    assert a.note() == ""
     a.output = false
     assert a.note() == "There is nothing to play sound through. Waiting for a device."
 }
 
 /// Where the play button is in a window just drawn.
 fn play_at(a: App) -> ui.Rect {
-    let w = ui.Scene.open<Msg>(64, WIDTH, HEIGHT)
+    let w = ui.Scene.open<Msg>(1024, WIDTH, HEIGHT)
     let sh = ui.FakeShell {}
     let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
-    w.rect_of(ui.key("root").child("controls").child("play")) ?? ui.Rect.zero()
+    w.rect_of(ui.key("root").child("keys").child("play")) ?? ui.Rect.zero()
 }
 
 test "a long message leaves the buttons where they are" {
@@ -247,7 +244,7 @@ test "a long message leaves the buttons where they are" {
     on(mut a, .News { news: .Failed { id: now(a), why: "This is not a sound file Earshine can read." } })
     let after = play_at(a)
     assert before.h > 0.0 && before.y == after.y
-    assert after.y + after.h <= HEIGHT - 16.0
+    assert after.y + after.h <= HEIGHT - 24.0
     a.output = false
     assert play_at(a).y == before.y
 }
@@ -277,7 +274,7 @@ test "dropped files go to the end, and nothing starts by itself" {
     files(mut a, 1, ["/m/1.mp3", "/m/2.mp3"])
     files(mut a, 1, ["/m/3.mp3"])
     done(mut a, 1)
-    assert a.player.list.len() == 3 && !a.playing && a.out.is_empty() && a.name() == "1" && a.note() == "1 of 3"
+    assert a.player.list.len() == 3 && !a.playing && a.out.is_empty() && a.name() == "1" && a.note() == ""
     on(mut a, .Toggle)
     assert a.playing && a.out == [.Open { id: now(a), path: "/m/1.mp3", at: 0.0 }]
     // All of one drop goes with one undo.
@@ -322,12 +319,12 @@ test "the playing track is read first, then what is on screen" {
     for i in 0..500 { names.push("${i}.mp3") }
     let a = playing(names)
     on(mut a, .Play { id: 300 })
-    a.first_row = 100
-    a.rows = 20
+    let _ = a.list.on(.Fit { height: 20.0 * look.ROW }, a.player.list.ids())
+    let _ = a.list.on(.Scroll { to: 100.0 * look.ROW }, a.player.list.ids())
     let asked: Vec<u64> = []
     while a.player.list.track(499).state == .Unread && asked.len() < 1000 {
         on(mut a, .Tick)
-        assert a.asks.len() <= READS
+        assert a.asks.len() <= READS + 1  // and the cover
         let asks = std.mem.take(mut a.asks)
         for q in asks {
             if q is .Read { id, .. } {
@@ -419,7 +416,7 @@ test "an emptied list starts fresh" {
     started(mut a, one, 3.0)
     let _ = wants(mut a, one)
     on(mut a, .Remove { ids: [1] })
-    assert a.playing && a.name() == "a" && a.note() == "No longer in the list"
+    assert a.playing && a.name() == "a" && a.note() == ""
     on(mut a, .News { news: .Ended })
     assert !a.playing && a.name() == "Earshine" && a.at == 0.0
     on(mut a, .Add { paths: ["b.mp3"], play: false })
@@ -434,7 +431,7 @@ test "a drive that comes back brings its tracks back" {
     let s = Session { tracks: [core.Track { id: 1, path: "/drive/1.mp3", info: known.clone(), state: .Missing, why: sound.GONE }] }
     let a = App.new(s.clone(), 1)
     on(mut a, .Tick)
-    assert a.asks == [.Read { id: 1, path: "/drive/1.mp3" }]
+    assert a.asks == [.Read { id: 1, path: "/drive/1.mp3" }, .Cover { id: 1, path: "/drive/1.mp3" }]
     // Still away: the row keeps its names.
     on(mut a, .Found { found: .About { id: 1, info: core.Info {}, state: .Missing, why: sound.GONE } })
     assert a.player.list.track(0).info == known && a.player.list.track(0).state == .Missing && a.name() == "Two"

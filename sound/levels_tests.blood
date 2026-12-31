@@ -1,0 +1,56 @@
+/// What the level display is told.
+namespace sound
+
+fn sine(hz: f64, high: f64, rate: f64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..LOOK {
+        let v = (high * std.f64.sin(2.0 * std.f64.PI * hz * i.to_f64() / rate)).to_f32()
+        out.push(v)
+        out.push(v)
+    }
+    out
+}
+
+/// The highest column, and how high it is.
+fn top(bars: [f32]) -> (u64, f32) {
+    let best: (u64, f32) = (0, -1.0)
+    for i in 0..bars.len() { if bars[i] > best.1 { best = (i, bars[i]) } }
+    best
+}
+
+test "each note has its own column, whatever the rate" {
+    for rate in [44100u32, 48000, 96000] {
+        let last: u64 = 0
+        for hz in [100.0f64, 400.0, 1600.0, 6400.0] {
+            let bars = levels(sine(hz, 0.5, rate.to_f64()), rate)
+            assert bars.len() == COLUMNS
+            let (at, high) = top(bars)
+            // The lowest columns are narrower than what can be told apart.
+            assert high > 0.8 && at + 1 >= column_of(hz) && at <= column_of(hz) + 1 && at >= last
+            last = at
+            // Its far neighbours stay dark.
+            for i in 0..COLUMNS { if i + 8 < at || i > at + 8 { assert bars[i] < 0.15 } }
+        }
+    }
+}
+
+test "silence is dark, and louder is higher" {
+    let still: Vec<f32> = Vec.filled(LOOK * 2, 0.0)
+    assert top(levels(still, 48000)).1 == 0.0
+    let quiet = top(levels(sine(1000.0, 0.02, 48000.0), 48000)).1
+    let more = top(levels(sine(1000.0, 0.04, 48000.0), 48000)).1
+    let full = top(levels(sine(1000.0, 1.0, 48000.0), 48000)).1
+    // Twice as loud is one more light of seven.
+    assert std.f32.abs(more - quiet - 1.0 / 7.0) < 0.01
+    assert quiet > 0.0 && full == 1.0
+}
+
+test "one side alone, and both against each other, are seen too" {
+    let one = sine(1000.0, 0.5, 48000.0)
+    for i in 0..LOOK { one[i * 2 + 1] = 0.0 }
+    let against = sine(1000.0, 0.5, 48000.0)
+    for i in 0..LOOK { against[i * 2 + 1] = 0.0 - against[i * 2] }
+    let both = top(levels(sine(1000.0, 0.5, 48000.0), 48000)).1
+    assert top(levels(one, 48000)).1 > both - 0.15
+    assert std.f32.abs(top(levels(against, 48000)).1 - both) < 0.01
+}

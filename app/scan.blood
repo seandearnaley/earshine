@@ -7,6 +7,8 @@ pub enum Ask {
     Find { round: u64, paths: Vec<str> }
     Read { id: u64, path: str }
     Cover { id: u64, path: str }
+    /// Saves a playlist file.
+    Write { path: str, text: str }
     /// Forget everything that is still to be found.
     Stop
 }
@@ -19,11 +21,14 @@ pub enum Found {
     About { id: u64, info: core.Info, state: core.State, why: str }
     /// A square picture of at most COVER by COVER, four bytes a dot. Empty when there is none.
     Cover { id: u64, rgba: Vec<u8>, side: u64 }
-    /// The session could not be saved.
+    /// A playlist file was saved.
+    Written { name: str }
+    /// The session or a playlist file could not be saved.
     Unsaved { why: str }
 }
 
-pub const COVER: u32 = 512
+/// Twice the biggest cover on the glass, for screens with two dots to a point.
+pub const COVER: u32 = 272
 priv const MUSIC: [str; 7] = ["mp3", "m4a", "m4b", "aac", "flac", "wav", "wave"]
 priv const DEEPEST: u64 = 64
 
@@ -58,7 +63,7 @@ enum Kind { Named, File, Folder }
 struct Item { path: str, kind: Kind, depth: u64 = 0 }
 
 struct Search {
-    reads: Vec<Ask> = []         // `Read` and `Cover`: these go first
+    reads: Vec<Ask> = []         // all but `Find` and `Stop`: these go first
     wanted: Vec<Finding> = []
     // The one being worked on:
     round: Option<u64> = .None
@@ -193,6 +198,11 @@ fn answer_to(a: Ask) -> Found needs { std.sys.Fs } {
         .Cover { id, path } => {
             let (rgba, side) = square((tags.cover(path) ?? .None) ?? [])
             .Cover { id, rgba, side }
+        }
+        .Write { path, text } => {
+            let name = std.path.file_name_in(std.path.host_flavor(), path) ?? path.clone()
+            std.sys.Fs.write_durable(path, std.bytes.of_str(text), .Stable) catch { _ => return .Unsaved { why: "${name} could not be saved there. Try another folder." } }
+            .Written { name }
         }
         _ => .Done { round: 0, skipped: 0 }
     }

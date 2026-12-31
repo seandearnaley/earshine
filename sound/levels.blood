@@ -1,0 +1,63 @@
+/// How loud each part of the sound is, from deep to high: what the level display shows.
+namespace sound
+
+/// So many frames are looked at together.
+pub const LOOK: u64 = 2048
+pub const COLUMNS: u64 = 44
+
+priv const LOWEST: f64 = 40.0
+priv const HIGHEST: f64 = 16000.0
+// Seven lights of 6 dB each.
+priv const TOP_DB: f64 = -12.0
+priv const RANGE_DB: f64 = 42.14
+// High sounds are weaker in nearly all music. Without this the right half would stay dark.
+priv const DB_PER_OCTAVE: f64 = 3.0
+
+/// The column a note is in.
+pub fn column_of(hz: f64) -> u64 {
+    let part = std.f64.ln(std.f64.max(hz, LOWEST) / LOWEST) / std.f64.ln(HIGHEST / LOWEST)
+    std.num.min((part * COLUMNS.to_f64()).to_u64(), COLUMNS - 1)
+}
+
+/// Where column `i` begins.
+fn edge(i: u64) -> f64 { LOWEST * std.f64.pow(HIGHEST / LOWEST, i.to_f64() / COLUMNS.to_f64()) }
+
+/// 0 to 1 for each column. Takes the last `LOOK` stereo frames.
+pub fn levels(stereo: [f32], rate: u32) -> Vec<f32> {
+    let n = LOOK
+    if rate == 0 || stereo.len() < n * 2 { return Vec.filled(COLUMNS, 0.0) }
+    // Both sides in one go: left as the real part, right as the imaginary one.
+    let re: Vec<f32> = []
+    let im: Vec<f32> = []
+    for i in 0..n {
+        let soft = (0.5 - 0.5 * std.f64.cos(2.0 * std.f64.PI * i.to_f64() / n.to_f64())).to_f32()
+        re.push(stereo[i * 2] * soft)
+        im.push(stereo[i * 2 + 1] * soft)
+    }
+    audio.fft_radix2_inplace(mut re, mut im, n)
+    // The power at each step of frequency; 1 for a full sine on both sides.
+    let power: Vec<f64> = []
+    let whole = n.to_f64() * n.to_f64() / 16.0
+    for k in 0..n / 2 {
+        let m = (n - k) % n
+        let p = re[k] * re[k] + im[k] * im[k] + re[m] * re[m] + im[m] * im[m]
+        power.push(p.to_f64() / 4.0 / whole)
+    }
+    let out: Vec<f32> = []
+    for c in 0..COLUMNS {
+        let (from, to) = (edge(c), edge(c + 1))
+        let mid = std.f64.sqrt(from * to)
+        let step = rate.to_f64() / n.to_f64()
+        let at = mid / step
+        let k = at.to_u64()
+        let best: f64 = 0.0
+        // Deep columns lie between two steps, high ones have many.
+        if k + 1 < power.len() { best = power[k] + (power[k + 1] - power[k]) * (at - k.to_f64()) }
+        for i in std.f64.ceil(from / step).to_u64()..std.num.min(std.f64.ceil(to / step).to_u64(), power.len()) { best = std.f64.max(best, power[i]) }
+        let db = 10.0 * std.f64.log10(best + 1.0e-12) + DB_PER_OCTAVE * std.f64.log2(mid / 1000.0)
+        out.push(part_of_one((db - TOP_DB) / RANGE_DB + 1.0))
+    }
+    out
+}
+
+fn part_of_one(x: f64) -> f32 { std.f64.max(0.0, std.f64.min(1.0, x)).to_f32() }

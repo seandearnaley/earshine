@@ -172,7 +172,7 @@ test "reading a track tells its names, or that it is gone" {
                     if id == 2 { assert state == .Missing && why == sound.GONE }
                 }
                 .Cover { id, rgba, side } => {
-                    if id == 3 { assert side > 0 && side <= 512 && rgba.len() == side * side * 4 }
+                    if id == 3 { assert side > 0 && side <= 272 && rgba.len() == side * side * 4 }
                     if id == 4 { assert side == 0 && rgba.len() == 0 }
                 }
                 _ => assert false
@@ -188,10 +188,10 @@ test "a cover comes small and square" {
         for x in 0..1600 { for b in if x < 350 || x >= 1250 { [255u8, 0, 0, 255] } else { [0u8, 255, 0, 255] } { wide.pixels.push(b) } }
     }
     let (png, side) = square(image.png_encode(wide) ?? [])
-    assert side == 512 && png.len() == 512 * 512 * 4
+    assert side == 272 && png.len() == 272 * 272 * 4
     let (jpg, jpg_side) = square(image.jpeg_encode(wide, 90) ?? [])
-    assert jpg_side == 512 && jpg.len() == 512 * 512 * 4
-    for at in [40u64, 256 * 512 * 4 + 1024, 512 * 512 * 4 - 44] {
+    assert jpg_side == 272 && jpg.len() == 272 * 272 * 4
+    for at in [40u64, 136 * 272 * 4 + 544, 272 * 272 * 4 - 44] {
         assert png[at] < 40 && png[at + 1] > 215
         assert jpg[at] < 40 && jpg[at + 1] > 215
     }
