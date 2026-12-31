@@ -8,6 +8,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln(USAGE)
             return 64
         }
+        if o.trial != "" { return visual.try_out(o.trial, std.sys.Env.var_non_empty("ES_NO_RULES") is .None) }
         run(o)
     }
 }

@@ -26,9 +26,10 @@ pub fn load(id: str, text: str) -> Visual fails { Error } {
 
 /// `load` without the rules of `check`. Its code may end whoever compiles it.
 pub fn load_unchecked(id: str, text: str) -> Visual fails { Error } {
-    let made = shader.gpu_source(id, text) catch { e =>
-        fail Error { said: if e.line == 0 { e.msg.clone() } else { "Line ${e.line}: ${e.msg}" } }
-    }
+    let made = shader.gpu_source(id, text) catch { e => {
+        let what = if e.msg == "WGSL nesting limit exceeded" { "brackets are nested more than 64 deep" } else { e.msg.clone() }
+        fail Error { said: if e.line == 0 { what } else { "Line ${e.line}: ${what}" } }
+    } }
     let about = made.schema().meta
     let wgsl = made.wgsl().to_owned()
     wgsl.push(GIVEN)

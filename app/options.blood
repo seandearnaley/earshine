@@ -1,7 +1,7 @@
 /// What the command line asked for.
 namespace earshine
 
-pub const USAGE: str = "usage: earshine [FILE or FOLDER...] [--volume 0..1] [--session FOLDER or none] [--seconds N] [--report] [--scroll] [--picture FILE.png] [--visual off, glass, own or full, and :ID] [--press SECONDS:KEY,...]"
+pub const USAGE: str = "usage: earshine [FILE or FOLDER...] [--volume 0..1] [--session FOLDER or none] [--seconds N] [--report] [--scroll] [--picture FILE.png] [--visual off, glass, own or full, and :ID] [--press SECONDS:KEY,...] [--try-visual FOLDER]"
 
 pub struct Options {
     pub files: Vec<str> = []
@@ -20,6 +20,8 @@ pub struct Options {
     pub visual: Option<(str, str)> = .None
     /// For trying out the real windows: seconds, and a key that is pressed then. e stands for Escape, k for the pointer over the picture, and j for a jump ahead.
     pub presses: Vec<(f64, str)> = []
+    /// The folder of a visual that is only to be tried, or empty. Earshine starts itself with this.
+    pub trial: str = ""
     /// What is wrong with the command line, or empty.
     pub wrong: str = ""
 }
@@ -54,6 +56,10 @@ pub fn parse(args: [str]) -> Options {
             i += 1
         } else if a == "--picture" {
             if i < args.len() { o.picture = args[i].clone() } else { o.wrong = "--picture needs a file name." }
+            i += 1
+        } else if a == "--try-visual" {
+            if i < args.len() { o.trial = args[i].clone() }
+            if o.trial == "" { o.wrong = "--try-visual needs a visual's folder." }
             i += 1
         } else if a == "--visual" {
             let parts = if i < args.len() { args[i].split(":") } else { [] }
@@ -126,6 +132,11 @@ test "a visual can be asked for" {
     assert parse([]).visual == .None
     let why = "--visual needs off, glass, own or full, and after a colon which one."
     assert parse(["--visual"]).wrong == why && parse(["--visual", "there"]).wrong == why
+}
+
+test "a visual can be tried" {
+    assert parse(["--try-visual", "/v/a b"]).trial == "/v/a b" && parse([]).trial == ""
+    assert parse(["--try-visual"]).wrong == "--try-visual needs a visual's folder."
 }
 
 test "keys can be pressed at set times" {

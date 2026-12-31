@@ -97,6 +97,12 @@ test "a struct in a struct, again and again" {
     assert rule("struct A { b: B }\nstruct B { a: A }\n${SHADE} return vec4f(1.0); }").starts_with("Line 1: a struct can hold")
 }
 
+test "deep brackets" {
+    let said: str = ""
+    try { let _ = load("x", "\n${SHADE} return vec4f(${"(".repeat(70)}uv.x${")".repeat(70)}); }")? } catch { e => said = e.text() }
+    assert said == "Line 2: brackets are nested more than 64 deep"
+}
+
 test "comments and names are not mistaken" {
     let table = "const A = array<f32, 300>(${"-1.0, ".repeat(300)});"
     assert rule("// @compute x_ override\n/* @group(0) */\n${table}\nconst group = 1.0; const my_array = 2.0;\n${SHADE} _ = px; let a = uv; return vec4f(a.x * a.y * group); }") == ""

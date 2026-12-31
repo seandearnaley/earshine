@@ -17,6 +17,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <psapi.h>
 typedef HANDLE Thread;
 #define RUNS DWORD WINAPI
 static int thread_start(Thread *t, LPTHREAD_START_ROUTINE f) {
@@ -32,7 +33,14 @@ static uint64_t now_ns(void) {
 static void nap(void) { Sleep(1); }
 #else
 #include <pthread.h>
+#include <signal.h>
+#include <sys/resource.h>
 #include <time.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#else
+#include <sys/prctl.h>
+#endif
 typedef pthread_t Thread;
 #define RUNS void *
 static int thread_start(Thread *t, void *(*f)(void *)) {
@@ -59,6 +67,83 @@ static void nap(void) { nanosleep(&(struct timespec){0, 1000000}, NULL); }
 #define FLAT WGPUTextureFormat_RGBA8Unorm
 // The finish writes screen colours, as they are. The Mac's window takes plain bytes for light, unless the texture says this.
 #define SEEN WGPUTextureFormat_RGBA8UnormSrgb
+
+// ------------------------------------------------------------------ a process that may crash
+
+static int trial;
+static uint64_t trial_ends, trial_room;
+
+#ifdef _WIN32
+static LONG WINAPI crashed(EXCEPTION_POINTERS *e) {
+    (void)e;
+    TerminateProcess(GetCurrentProcess(), 77);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+static void trial_thread(void) { SetThreadStackGuarantee(&(ULONG){65536}); } // so that `crashed` can run with a full stack
+static uint64_t memory(void) {
+    PROCESS_MEMORY_COUNTERS_EX c = {.cb = sizeof c};
+    return K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&c, sizeof c) ? c.PrivateUsage : 0;
+}
+static void hush(void) {
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    SetUnhandledExceptionFilter(crashed);
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+}
+#else
+static void crashed(int s) { (void)s; _Exit(77); }
+static void trial_thread(void) {
+    size_t n = 65536;
+    stack_t own = {.ss_sp = malloc(n), .ss_size = n}; // the thread's own is full when it runs over
+    if (own.ss_sp) sigaltstack(&own, NULL);
+}
+static uint64_t memory(void) {
+#ifdef __APPLE__
+    task_vm_info_data_t i;
+    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    return task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&i, &n) == KERN_SUCCESS ? i.phys_footprint : 0;
+#else
+    unsigned long long all = 0, here = 0;
+    FILE *f = fopen("/proc/self/statm", "r");
+    if (f) { if (fscanf(f, "%llu %llu", &all, &here) != 2) here = 0; fclose(f); }
+    return here * 4096;
+#endif
+}
+static void hush(void) {
+    struct sigaction sa = {.sa_handler = crashed, .sa_flags = SA_ONSTACK};
+    int all[] = {SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGFPE, SIGTRAP};
+    for (int i = 0; i < 6; i++) sigaction(all[i], &sa, NULL);
+#ifdef __linux__
+    prctl(PR_SET_DUMPABLE, 0); // no report of a crash either way
+#endif
+    setpriority(PRIO_PROCESS, 0, 10);
+}
+#endif
+
+static void leave(int code) {
+#ifdef _WIN32
+    TerminateProcess(GetCurrentProcess(), (UINT)code); // without waiting for the graphics driver
+#else
+    _Exit(code);
+#endif
+}
+static RUNS trial_run(void *x) {
+    (void)x;
+    for (;;) {
+        if (now_ns() > trial_ends) leave(78);
+        if (memory() > trial_room) leave(79);
+        nap();
+    }
+    return 0;
+}
+void es_vis_trial(uint32_t seconds, uint32_t megabytes) {
+    static Thread t;
+    trial = 1;
+    trial_ends = now_ns() + (uint64_t)seconds * 1000000000u;
+    trial_room = (uint64_t)megabytes << 20;
+    hush();
+    trial_thread();
+    if (!thread_start(&t, trial_run)) leave(77);
+}
 
 enum { WORKING, DONE, FAILED };
 enum { FREE, BUSY, READY, SHOWN, RETIRED };
@@ -320,7 +405,7 @@ static void on_scope(WGPUPopErrorScopeStatus st, WGPUErrorType type, WGPUStringV
     *(int *)u = 1;
     say(m);
 }
-static WGPURenderPipeline pipe(WGPUShaderModule m, WGPUPipelineLayout l, const char *entry, WGPUTextureFormat f) {
+static WGPURenderPipeline render_pipe(WGPUShaderModule m, WGPUPipelineLayout l, const char *entry, WGPUTextureFormat f) {
     WGPUColorTargetState ct = WGPU_COLOR_TARGET_STATE_INIT;
     ct.format = f;
     WGPUFragmentState fs = WGPU_FRAGMENT_STATE_INIT;
@@ -351,6 +436,7 @@ static void drop_pipes(Pipes *p) {
 
 static RUNS load_run(void *x) {
     (void)x;
+    if (trial) trial_thread();
     int bad = 0;
     WGPUPopErrorScopeCallbackInfo done = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
     done.mode = WGPUCallbackMode_AllowSpontaneous;
@@ -365,9 +451,9 @@ static RUNS load_run(void *x) {
     wgpuDevicePopErrorScope(dev, done);
     if (!bad) {
         wgpuDevicePushErrorScope(dev, WGPUErrorFilter_Validation);
-        made.visual = pipe(m, look_pipes, "visual_fs", DEEP);
+        made.visual = render_pipe(m, look_pipes, "visual_fs", DEEP);
         made.guard = guard_pipe(m);
-        made.finish = pipe(m, finish_pipes, "finish_fs", FLAT);
+        made.finish = render_pipe(m, finish_pipes, "finish_fs", FLAT);
         wgpuDevicePopErrorScope(dev, done);
         if (bad) drop_pipes(&made);
     }

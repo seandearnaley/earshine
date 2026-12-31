@@ -1,0 +1,42 @@
+namespace earshine
+
+fn why(code: Option<u8>, line: str) -> str { match outcome(code, line) { .Fine => "fine", .Refused { why } => why.clone() } }
+
+test "each ending has its sentence" {
+    assert why(.Some(0), "fine\n") == "fine"
+    assert why(.Some(1), "Line 7: no definition in scope for `colr`\n") == "Line 7: no definition in scope for `colr`"
+    assert why(.Some(78), "") == "It takes too long to get ready." && why(.None, "") == "It takes too long to get ready."
+    assert why(.Some(79), "") == "It needs too much memory."
+    for code in [77u8, 139, 134, 255, 9] { assert why(.Some(code), "") == "It made its test run crash." }
+    assert why(.Some(0), "") == "It made its test run crash."
+}
+
+test "half a line is not an answer" {
+    assert why(.Some(0), "fine") == "It made its test run crash."
+    assert why(.Some(1), "Line 7: no def") == "It made its test run crash."
+}
+
+test "a newer wish replaces the one that waits" {
+    let t = Trials {}
+    t.ask("a", "/v/a", 1)
+    assert t.start() == .Some(Trial { id: "a", folder: "/v/a", stamp: 1 })
+    t.ask("b", "/v/b", 1)
+    t.ask("c", "/v/c", 1)
+    assert t.start() == .None
+    // The answer about `a` comes too late: something else is wanted.
+    assert t.next(Tried { it: Trial { id: "a", folder: "/v/a", stamp: 1 }, how: .Fine }) == .None
+    assert (t.start() ?? Trial { id: "", folder: "", stamp: 0 }).id == "c"
+    assert t.next(Tried { it: Trial { id: "c", folder: "/v/c", stamp: 1 }, how: .Fine }) == .Some(("c", 1u64, Outcome.Fine))
+    assert t.start() == .None
+}
+
+test "an answer to an old wish is not taken" {
+    let t = Trials {}
+    t.ask("a", "/v/a", 1)
+    let _ = t.start()
+    t.ask("a", "/v/a", 1)
+    assert t.waits == .None
+    t.ask("a", "/v/a", 2)
+    assert t.next(Tried { it: Trial { id: "a", folder: "/v/a", stamp: 1 }, how: .Refused { why: "x" } }) == .None
+    assert (t.start() ?? Trial { id: "", folder: "", stamp: 0 }).stamp == 2
+}

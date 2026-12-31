@@ -1,8 +1,8 @@
 /// Draws a visual with the graphics chip, for the moment it will be seen.
 Package {
     name: "visual"
-    caps: [.Fs]
-    test_caps: [.Clock, .Env, .Scheduler]
+    caps: [.Fs, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Env]
     deps: [
         Dep { name: "ears" }
         Dep { name: "shader", source: .Blood }

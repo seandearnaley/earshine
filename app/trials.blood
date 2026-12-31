@@ -1,0 +1,70 @@
+/// Tries other people's visuals in a process of its own before Earshine takes them. What crashes or never ends does it there.
+namespace earshine
+
+@derive(Eq, Show)
+pub struct Trial { pub id: str, pub folder: str, pub stamp: u64 }
+
+@derive(Eq, Show)
+pub enum Outcome { Fine, Refused { why: str } }
+
+pub struct Tried { pub it: Trial, pub how: Outcome }
+
+/// It ends itself after 5 s. This is for when even that does not work.
+priv const KILL_NS: u64 = 8000000000
+
+/// How a trial went, from the code it ended with, none when it was killed, and what it said. A crash can look like code 0 on
+/// Windows, so `fine` has to be said too.
+pub fn outcome(code: Option<u8>, line: str) -> Outcome {
+    let said = if line.ends_with("\n") { line.trim().clone() } else { "" }
+    let why = match code {
+        .Some(0) => { if said == visual.FINE { return .Fine }; "It made its test run crash." }
+        .Some(1) => if said != "" { said } else { "It made its test run crash." }
+        .Some(visual.TOO_LONG) | .None => "It takes too long to get ready."
+        .Some(visual.TOO_LARGE) => "It needs too much memory."
+        _ => "It made its test run crash."
+    }
+    .Refused { why }
+}
+
+/// One at a time, and only the newest wish waits.
+pub struct Trials {
+    priv waits: Option<Trial> = .None
+    priv runs: Option<Trial> = .None
+}
+
+pub fn Trials.ask(mut t: Trials, id: str, folder: str, stamp: u64) {
+    let new = Trial { id: id.clone(), folder: folder.clone(), stamp }
+    if t.runs is .Some(r) { if r == new { t.waits = .None; return } }
+    t.waits = .Some(move new)
+}
+
+/// The one to start now, if there is one.
+pub fn Trials.start(mut t: Trials) -> Option<Trial> {
+    if t.runs is .Some(_) { return .None }
+    t.runs = std.mem.replace(mut t.waits, .None)
+    t.runs.clone()
+}
+
+/// Takes in how it went. None when something newer is wanted by now.
+pub fn Trials.next(mut t: Trials, it: Tried) -> Option<(str, u64, Outcome)> {
+    t.runs = .None
+    if t.waits is .Some(_) { return .None }
+    .Some((it.it.id.clone(), it.it.stamp, it.how.clone()))
+}
+
+/// Works until `asks` is closed.
+pub fn try_them(asks: std.sync.Channel<Trial>, answers: std.sync.Channel<Tried>) needs { std.sys.Process } {
+    loop {
+        let it = asks.recv() catch { _ => return }
+        let cmd = std.sys.command(std.sys.Process.self_path() ?? "")
+        std.sys.arg(mut cmd, "--try-visual")
+        std.sys.arg(mut cmd, it.folder)
+        cmd.stderr = .Null
+        std.sys.timeout(mut cmd, KILL_NS)
+        let how = try {
+            let o = std.sys.Process.run(cmd)?
+            outcome(if o.timed_out { .None } else { match o.status { .Code { code } => .Some(code), .Signal { number } => .Some(128 + number % 100), .Unknown => .Some(255) } }, o.stdout)
+        } catch { _ => outcome(.None, "") }
+        if answers.send(Tried { it, how }) is .Err(_) { return }
+    }
+}

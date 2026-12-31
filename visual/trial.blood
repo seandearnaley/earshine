@@ -1,0 +1,90 @@
+/// Tries a visual that nobody knows. It may crash or hang whoever does this, so only a process that does nothing else should.
+namespace visual
+
+/// What `try_out` prints when all is well. Otherwise it prints why not.
+pub const FINE: str = "fine"
+/// The code it ends with when the visual crashed it, took too long, or needed too much memory.
+pub const CRASHED: u8 = 77
+pub const TOO_LONG: u8 = 78
+pub const TOO_LARGE: u8 = 79
+
+priv const SECONDS: u32 = 5
+priv const MEGABYTES: u32 = 700
+/// Of the graphics chip for 64x64 points. The smallest picture of a full screen has 110 times as many: that is a second.
+priv const TRIAL_NS: u64 = 9000000
+
+/// Loads the visual in `folder` and draws it small, first tiny, then a little larger. Without `rules` its text may be anything:
+/// that is for trying out this trial. The answer is one line, and the code 0 or 1.
+pub fn try_out(folder: str, rules: bool) -> u8 needs { Gpu, std.sys.Fs, std.tasks.Tasks, std.sys.Stdio } {
+    Gpu.trial(SECONDS, MEGABYTES)
+    let why = tried(folder, rules)
+    let line = if why == "" { FINE.clone() } else { std.text.join(why.split("\n"), " ") }
+    std.sys.Stdio.write_out("${line}\n") ?? ()
+    if why == "" { 0 } else { 1 }
+}
+
+fn tried(folder: str, rules: bool) -> str needs { Gpu, std.sys.Fs, std.tasks.Tasks } {
+    let text = std.sys.Fs.read_text("${folder}/visual.wgsl") catch { _ => return "Its file cannot be read." }
+    let v = try { if rules { load("x", text)? } else { load_unchecked("x", text)? } } catch { e => return e.text() }
+    loop {
+        match Gpu.open(1) { 0 => nap(), 1 => { break }, _ => { return "" } }      // no chip: that is not the visual's fault
+    }
+    while Gpu.load(std.bytes.of_str(v.wgsl)) == 0 { nap() }
+    let how = Gpu.loaded()
+    while how == WORKING { nap(); how = Gpu.loaded() }
+    if how == FAILED {
+        let said: Vec<u8> = Vec.filled(4096, 0)
+        let n = std.num.min(Gpu.error(mut said), said.len())
+        return v.complaint(std.text.from_utf8_lossy(said[0..n]))
+    }
+    let g = Given.new()
+    let params = pack_params(v)
+    let tag: u64 = 0
+    for (side, at, loud) in [(16u32, 0.0f64, true), (64, 0.0, true), (64, 1.0, false), (64, 10.0, true), (64, 100.0, true), (64, 1000.0, false), (64, 1000.1, true)] {
+        // The chip may have to wake up first, so a slow picture gets two more tries.
+        let best: u64 = std.u64.MAX
+        for _ in 0..3 {
+            tag += 1
+            let took = trial_picture(mut g, params, side, at, loud, tag)
+            if took == GONE { return "It made the graphics chip give up." }
+            best = std.num.min(best, took)
+            if best <= TRIAL_NS { break }
+        }
+        if best > TRIAL_NS { return "It is too much for this computer." }
+    }
+    ""
+}
+
+priv const GONE: u64 = 0xffffffffffffffff
+
+/// Draws one picture and waits for it. The chip's time for it.
+fn trial_picture(mut g: Given, params: [u8], side: u32, at: f64, loud: bool, tag: u64) -> u64 needs { Gpu, std.tasks.Tasks } {
+    g.next(if loud { all_at_once() } else { ears.Signals.new() }, at, false)
+    Gpu.sound(g.heard, g.past)
+    while Gpu.draw(side, side, pack_frame(side, side, at, 1.0), g.sound, params, tag) != 1 {
+        if Gpu.lost() == 1 { return GONE }
+        nap()
+    }
+    g.taken()
+    let (got, w, h, took) = (0u64, 0u32, 0u32, 0u64)
+    while Gpu.newest(mut got, mut w, mut h, mut took) == 0 || got != tag {
+        if Gpu.lost() == 1 { return GONE }
+        nap()
+    }
+    took
+}
+
+/// Everything that can be heard, as loud as it gets.
+fn all_at_once() -> ears.Signals {
+    let s = ears.Signals.new()
+    s.loud = 1.0; s.bass = 1.0; s.mid = 1.0; s.treble = 1.0; s.drums = 1.0; s.melody = 1.0
+    s.kick = ears.Hit { level: 1.0, since: 0.0, count: 1000 }
+    s.snare = ears.Hit { level: 1.0, since: 0.0, count: 1000 }
+    s.hat = ears.Hit { level: 1.0, since: 0.0, count: 1000 }
+    s.bpm = 180.0; s.sure = 1.0; s.beat = 0.0
+    for i in 0..ears.BANDS { s.bands[i] = 1.0 }
+    for i in 0..ears.WAVE { s.left[i] = if i % 2 == 0 { 1.0 } else { 0.0 - 1.0 }; s.right[i] = 0.0 - s.left[i] }
+    s
+}
+
+fn nap() needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(1)) ?? () }

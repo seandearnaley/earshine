@@ -23,6 +23,7 @@ pub extern service Gpu {
     fn newest(mut tag: u64, mut w: u32, mut h: u32, mut took_ns: u64) -> u64 = "es_vis_newest"
     fn pixels(mut rgba: [u8]) -> u64 = "es_vis_pixels"
     fn lost() -> u32 = "es_vis_lost"
+    fn trial(seconds: u32, megabytes: u32) = "es_vis_trial"
     fn library(path: [u8]) = "es_vis_library"
     fn fake_none(on: u32) = "es_vis_fake_none"
     fn fake_lost() = "es_vis_fake_lost"
