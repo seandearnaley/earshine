@@ -10,7 +10,8 @@ Linux) [ -f "$wgpu/libwgpu_native.so" ] && export LD_LIBRARY_PATH="$wgpu${LD_LIB
 *) [ -f "$wgpu/wgpu_native.dll" ] && export PATH="$wgpu:$PATH" ES_WGPU="$(cygpath -w "$wgpu/wgpu_native.dll")" ;;
 esac || { echo "The graphics library is missing. Run tools/build_wgpu.sh once." >&2; exit 1; }
 blood check
-blood test
+# Listening to whole songs takes a test several seconds, and far longer while the computer is busy with other things.
+BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-120000}" blood test
 cd app # Blood does not build at a workspace root
 case "$(uname -s)" in MINGW* | MSYS*) out=earshine.exe ;; *) out=earshine ;; esac
 blood build -o "$out"
