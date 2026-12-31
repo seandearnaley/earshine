@@ -210,7 +210,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
                 let at = sound.Out.heard(told)
                 if at >= 0 { say("clock ${told} ${at} ${sound.Out.rate()}") }
             }
-            let new = where_all_is(a, r)
+            let new = "${where_all_is(a, r)}; ${paint.notes.size()}"
             if new != state { say("${std.f64.floor(ran * 100.0) / 100.0} s: ${new}") }
             state = new
         }

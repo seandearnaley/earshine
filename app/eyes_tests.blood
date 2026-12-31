@@ -621,3 +621,23 @@ test "visual: a message is said in full screen only, where the player is hidden,
         assert first.x + first.w < key.x - 100.0 || low.y + low.h <= key.y
     }
 }
+
+test "visual: one that is too much gives the glass back, and X leads to another" {
+    let a = seeing()
+    a.eyes.offer(["corona", "tunnel"])
+    on(mut a, .Chip { news: .Ready { name: "Corona" } })
+    on(mut a, .Press { button: .Full, by: .Key })
+    on(mut a, .Chip { news: .TooMuch })
+    assert a.picture() == .None && a.eyes.spot == .Glass && !a.eyes.opens()
+    assert a.message == "Corona is too much for this computer. Press X for another visual."
+    on(mut a, .Press { button: .Another, by: .Key })
+    assert a.picture() == .Some(.Glass) && a.eyes.id == "tunnel" && a.eyes.why == ""
+}
+
+test "visual: when there is no other one, X is not spoken of" {
+    let a = seeing()
+    a.eyes.offer(["corona"])
+    on(mut a, .Chip { news: .Ready { name: "Corona" } })
+    on(mut a, .Chip { news: .TooMuch })
+    assert a.message == "Corona is too much for this computer."
+}

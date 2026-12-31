@@ -76,6 +76,13 @@ This looks at the whole picture. Small lights may flicker as they like.
 
 With **Calm** on, a hit takes 0.15 s to come up, and the whole picture never gets more than a tenth brighter within a third of a second.
 
+## Speed
+
+A picture may take the graphics chip 60% of the time until the next one: 10 ms at 60 pictures a second. A visual that needs more gets a smaller picture, down to about a third of
+each side, and Earshine enlarges it. If even that takes longer than two pictures, the visual is stopped, and the player says so. So `frame.resolution` can change at any time.
+
+Screens faster than 120 pictures a second get every second one. `earshine --report` says how long a picture takes and what was decided.
+
 ## When something is wrong
 
 Earshine names the line of your file: "Line 7: this ( is never closed". A picture that is not a number somewhere (0 divided by 0, the root of something below 0) is black there.

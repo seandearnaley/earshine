@@ -5,6 +5,11 @@ pub struct Notes {
     pub on: bool = false
     /// The place in the sound that the next picture is for, or -1. That is the middle of its time on the screen.
     pub at: i64 = -1
+    /// From one picture to the next, how large it is, and what was decided last about that.
+    pub each: u64 = 16666667
+    pub w: u32 = 0
+    pub h: u32 = 0
+    pub what: str = ""
     priv wait: Vec<Drawn> = []
     priv kicks: u32 = 0
     priv off: Vec<f64> = []   // ms from the sound it was for to the one heard in the middle of its time
@@ -38,7 +43,7 @@ fn Notes.compare(mut n: Notes, d: Drawn, heard: i64) {
     let off = (heard - d.at).to_f64() * 1000.0 / d.rate
     // A jump in between is none of the aim's business.
     if std.f64.abs(off) > 500.0 { return }
-    n.off.push(off + EACH_NS.to_f64() / 2.0e6)
+    n.off.push(off + n.each.to_f64() / 2.0e6)
     if d.kick >= 0 { n.late.push((heard - d.kick).to_f64() * 1000.0 / d.rate) }
 }
 
@@ -46,6 +51,8 @@ pub fn Notes.told(n: Notes) -> str {
     if n.off.is_empty() { return "nobody says when the pictures were seen" }
     "in the middle of their time, after the sound they are for: ${spread(n.off)}\nfirst picture of a kick after the kick: ${spread(n.late)}"
 }
+
+pub fn Notes.size(n: Notes) -> str { "pictures ${n.w}x${n.h} every ${tenth(n.each.to_f64() / 1.0e6)} ms${if n.what == "" { "" } else { " (${n.what})" }}" }
 
 /// Where most of them lie.
 fn spread(v: [f64]) -> str {

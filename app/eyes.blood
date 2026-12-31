@@ -14,6 +14,8 @@ pub enum Chip {
     Lost
     /// It does not take the visual.
     Refused { why: str }
+    /// It is too slow with it, even at the smallest size.
+    TooMuch
 }
 
 pub const NO_CHIP: str = "Visuals need a graphics card that Earshine can use. The music plays on."
@@ -167,6 +169,7 @@ fn Eyes.hear(mut e: Eyes, news: Chip) {
             e.turned = false
         }
         .Refused { why } => e.fail("${e.id} cannot be shown. ${why}")
+        .TooMuch => e.fail("${e.name} is too much for this computer.${if e.ids.len() > 1 { " Press X for another visual." } else { "" }}")
         .None | .Lost => {
             e.gone()
             if news is .None && e.tries == 0 || e.tries == WAITS.len() { return e.fail(NO_CHIP) }

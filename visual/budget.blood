@@ -1,0 +1,212 @@
+/// How large a visual's pictures may be, and how many, on this computer. It goes by what the graphics chip needs for them.
+namespace visual
+
+/// The whole of 2560x1440. The window makes a picture larger where it has to.
+priv const MOST_POINTS: f64 = 3686400.0
+/// Each side of the picture, step by step.
+priv const SIDES: [f64; 4] = [1.0, 0.75, 0.5, 0.35]
+/// It goes by the middle one of the last so many pictures, or of the last second when they are fewer.
+priv const KEPT_PICTURES: u64 = 60
+priv const KEPT_NS: u64 = 1000000000
+/// Of the time from one picture to the next.
+priv const TOO_MUCH: f64 = 0.6
+priv const LITTLE: f64 = 0.2
+/// So long it has to be so.
+priv const SLOW_NS: u64 = 1500000000
+priv const EASY_NS: u64 = 10000000000
+priv const HOPELESS_NS: u64 = 3000000000
+/// Half the pictures are enough when that still makes 55 a second. Fewer stutter, and a smaller picture looks better.
+priv const FAST_NS: u64 = 9100000
+
+@derive(Copy, Eq, Show)
+pub enum Verdict { Same, HalfRhythm, FullRhythm, Smaller, Larger, Stop }
+
+pub struct Budget {
+    priv step: u64 = 0
+    priv half: bool = false
+    priv last: Vec<u64> = []
+    priv slow: u64 = 0       // for so long
+    priv easy: u64 = 0
+    priv hopeless: u64 = 0
+    priv points: f64 = 0.0   // of the picture that is asked for
+    // What had to be taken back is not tried again: the largest step, and the full rhythm.
+    priv up: u64 = 0
+    priv barred: bool = false
+    priv rose: bool = false  // the last change was for the better
+}
+
+pub fn Budget.new() -> Budget { Budget {} }
+
+/// The size to draw for a place of `w` by `h` points of the screen.
+pub fn Budget.size(mut b: Budget, w: u32, h: u32) -> (u32, u32) {
+    let points = w.to_f64() * h.to_f64()
+    // What was learned holds for about this size.
+    if points > b.points * 1.5 || points < b.points / 1.5 { b = Budget { points } }
+    let k = std.f64.min(std.f64.sqrt(MOST_POINTS / std.f64.max(points, 1.0)), 1.0) * SIDES[b.step]
+    (side(w, k), side(h, k))
+}
+
+fn side(points: u32, k: f64) -> u32 { std.num.max<u32>(std.f64.floor(points.to_f64() * k + 0.001).to_u32(), 1) }
+
+/// Every how many of the screen's pictures is a new one.
+pub fn Budget.every(b: Budget) -> u64 { if b.half { 2 } else { 1 } }
+
+/// A picture took the graphics chip `ns`, on a screen that shows each for `frame_ns`.
+pub fn Budget.took(mut b: Budget, ns: u64, frame_ns: u64) -> Verdict {
+    let each = frame_ns * b.every()
+    b.last.push(ns)
+    let sum: u64 = 0
+    for x in b.last { sum += std.num.max(x, each) }
+    while b.last.len() > KEPT_PICTURES || b.last.len() > 3 && sum > KEPT_NS + each {
+        sum -= std.num.max(b.last[0], each)
+        b.last = b.last[1..b.last.len()].to_vec()
+    }
+    if b.last.len() < 3 { return .Same }
+    let sorted = b.last.clone()
+    sorted.sort()
+    let middle = sorted[sorted.len() / 2].to_f64()
+    let share = middle / each.to_f64()
+    let passed = std.num.max(ns, each)
+    b.slow = if share > TOO_MUCH { b.slow + passed } else { 0 }
+    b.easy = if share < LITTLE { b.easy + passed } else { 0 }
+    let smallest = SIDES.len() - 1
+    b.hopeless = if b.step == smallest && share > 2.0 { b.hopeless + passed } else { 0 }
+    if b.hopeless >= HOPELESS_NS { return .Stop }
+    if b.slow >= SLOW_NS {
+        if !b.half && frame_ns < FAST_NS {
+            b.barred = b.rose
+            b.half = true
+            return b.changed(false, .HalfRhythm)
+        }
+        if b.step < smallest {
+            // As far down as it takes, if the cost goes with the size.
+            let now = SIDES[b.step]
+            b.step += 1
+            while b.step < smallest && share * (SIDES[b.step] / now) * (SIDES[b.step] / now) > TOO_MUCH { b.step += 1 }
+            if b.rose { b.up = b.step }
+            return b.changed(false, .Smaller)
+        }
+    }
+    if b.easy >= EASY_NS {
+        if b.step > b.up {
+            b.step -= 1
+            return b.changed(true, .Larger)
+        }
+        if b.half && b.step == 0 && !b.barred {
+            b.half = false
+            return b.changed(true, .FullRhythm)
+        }
+    }
+    .Same
+}
+
+fn Budget.changed(mut b: Budget, rose: bool, v: Verdict) -> Verdict {
+    b.rose = rose
+    b.last = []
+    b.slow = 0
+    b.easy = 0
+    b.hopeless = 0
+    v
+}
+
+const HZ60: u64 = 16666667
+const HZ144: u64 = 6944444
+
+/// Draws for `seconds` on such a screen a visual that takes `ns` at full size, and returns what was decided.
+fn run(mut b: Budget, seconds: f64, frame: u64, cost: |f64| -> f64) -> Vec<Verdict> {
+    let (out, t): (Vec<Verdict>, f64) = ([], 0.0)
+    let i: u64 = 0
+    while t < seconds * 1.0e9 {
+        let (w, h) = b.size(1600, 900)
+        let took = cost(t / 1.0e9) * (w * h).to_f64() / 1440000.0 * (1.0 + 0.05 * std.f64.sin(i.to_f64()))
+        i += 1
+        let v = b.took(took.to_u64(), frame)
+        if v != .Same { out.push(v) }
+        if v == .Stop { return out }
+        t += std.f64.max(took, (frame * b.every()).to_f64())
+    }
+    out
+}
+
+test "a slow visual shrinks, then stops" {
+    // 30 ms are fine at half of each side.
+    let b = Budget.new()
+    assert run(mut b, 30.0, HZ60, { _ => 30.0e6 }) == [.Smaller]
+    assert b.size(1600, 900) == (800, 450)
+    // 1 s is too much at any size: 122 ms at the smallest.
+    b = Budget.new()
+    assert run(mut b, 60.0, HZ60, { _ => 1.0e9 }) == [.Smaller, .Stop]
+    assert b.size(1600, 900) == (560, 315)
+    // Soon enough for the person to see that something happens.
+    b = Budget.new()
+    assert run(mut b, 12.0, HZ60, { _ => 1.0e9 }).len() == 2
+    // At the smallest it is slow, but it runs.
+    b = Budget.new()
+    assert run(mut b, 60.0, HZ60, { _ => 200.0e6 }) == [.Smaller]
+}
+
+test "a fast visual stays sharp" {
+    let b = Budget.new()
+    assert run(mut b, 60.0, HZ60, { _ => 6.0e6 }).is_empty()
+    assert b.size(1600, 900) == (1600, 900) && b.every() == 1
+}
+
+test "a slow part of a song is not forever" {
+    let b = Budget.new()
+    assert run(mut b, 30.0, HZ60, { t => if t < 5.0 { 14.0e6 } else { 3.0e6 } }) == [.Smaller, .Larger]
+    assert b.size(1600, 900) == (1600, 900)
+}
+
+test "it does not swing back and forth when a visual is just too slow" {
+    for cost in [9.5e6f64, 10.0e6, 10.5e6, 3.2e6, 3.4e6] {
+        let b = Budget.new()
+        assert run(mut b, 60.0, HZ60, { _ => cost }).len() <= 2
+    }
+    // Its cost does not go with its size, so going back up is a mistake. It is made once.
+    let b = Budget.new()
+    let all: Vec<Verdict> = []
+    for _ in 0..12000 {
+        let (w, _) = b.size(1600, 900)
+        let v = b.took(if w == 1600 { 15000000 } else { 2000000 }, HZ60)
+        if v != .Same { all.push(v) }
+    }
+    assert all == [.Smaller, .Larger, .Smaller]
+}
+
+test "one slow second is forgiven" {
+    let b = Budget.new()
+    assert run(mut b, 30.0, HZ60, { t => if t > 10.0 && t < 11.0 { 25.0e6 } else { 5.0e6 } }).is_empty()
+}
+
+test "144 Hz halves its rhythm first when a visual is slow" {
+    let b = Budget.new()
+    assert run(mut b, 30.0, HZ144, { _ => 6.0e6 }) == [.HalfRhythm]
+    assert b.every() == 2 && b.size(1600, 900) == (1600, 900)
+    // Not enough.
+    b = Budget.new()
+    assert run(mut b, 30.0, HZ144, { _ => 12.0e6 }) == [.HalfRhythm, .Smaller]
+    // It gets easy: first the size comes back, then the rhythm.
+    b = Budget.new()
+    assert run(mut b, 60.0, HZ144, { t => if t < 6.0 { 12.0e6 } else { 1.5e6 } }) == [.HalfRhythm, .Smaller, .Larger, .FullRhythm]
+}
+
+test "a huge screen gets a picture of the same shape" {
+    let b = Budget.new()
+    assert b.size(5120, 2880) == (2560, 1440)
+    let (w, h) = b.size(3440, 1440)
+    assert w * h <= 3686400 && w * h > 3680000 && std.f64.abs(w.to_f64() / h.to_f64() - 3440.0 / 1440.0) < 0.002
+    assert b.size(880, 200) == (880, 200) && b.size(3, 1) == (3, 1)
+}
+
+test "another size starts anew, a little larger does not" {
+    let b = Budget.new()
+    let _ = run(mut b, 10.0, HZ60, { _ => 30.0e6 })
+    assert b.size(1700, 950) == (850, 475)
+    assert b.size(800, 300) == (800, 300)
+}
+
+test "a slow visual keeps its rhythm where half of it would stutter" {
+    // 80 a second: 40 would be worse than a smaller picture.
+    let b = Budget.new()
+    assert run(mut b, 30.0, 12500000, { _ => 10.0e6 }) == [.Smaller]
+}

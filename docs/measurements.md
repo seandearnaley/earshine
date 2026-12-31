@@ -127,3 +127,16 @@ milliseconds from the kick being heard to the first white picture being seen; be
 - At 60 Hz the recorder of the virtual screen misses about every third picture, so those numbers read a little too late.
 - **Windows** has no numbers yet: the computer had no sound device and nobody was signed in at its screen. `tools/win_watch.c` is ready for it.
 - No Linux or Windows computer's own screen has been watched yet.
+
+### When a visual is too slow
+
+`tools/heavy.wgsl` does as much as a visual may. It starts in full screen, 22 to 30 s, volume 0. No run had a gap in the sound, and the keys answered.
+
+| | Screen | First smaller picture | After that |
+|---|---|---|---|
+| Mac (M1 Pro) | 3440x1440, 160 Hz | after 3.6 s, 1038x434 | runs on |
+| Linux (Intel UHD 630) | 1920x1080, 60 Hz | after 4.0 s, 672x378 | stopped after 8.2 s, with the message. X brings Corona |
+| Windows PC | 2560x1440, 60 Hz | after 2.5 s, 896x504 | runs on |
+
+- Corona at full size is too much for the Intel chip in full screen: it needs about 18 ms at its full clock. It gets 960x540 there. On the glass it keeps its full size (3.9 ms).
+- 160 pictures a second on the Mac cost 64% of one processor core on the glass, 80 to 120 about 50%. That is why faster screens get every second picture.
