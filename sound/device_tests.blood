@@ -1,0 +1,217 @@
+/// The buffer, fades and clock, heard through the null output.
+namespace sound
+
+/// `frames` stereo frames of a sine at half level.
+fn tone(hz: f64, frames: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..frames {
+        let v = (0.5 * std.f64.sin(2.0 * std.f64.PI * hz * i.to_f64() / 48000.0)).to_f32()
+        out.push(v)
+        out.push(v)
+    }
+    out
+}
+
+fn wait_ms(ms: i64) needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(ms)) ?? () }
+
+/// Moves what the null output has played so far onto `tape`.
+fn collect(mut tape: Vec<f32>) needs { Out } {
+    let buf: Vec<f32> = Vec.filled(9600, 0.0)
+    loop {
+        let n = Out.tape(mut buf)
+        if n == 0 { return }
+        for i in 0..n * 2 { tape.push(buf[i]) }
+    }
+}
+
+/// Starts playing and returns the tape from the first frame of sound, which a sine begins with a zero.
+fn start() -> Vec<f32> needs { Out, std.tasks.Tasks } {
+    Out.play(1)
+    let tape: Vec<f32> = []
+    for _ in 0..2000 {
+        collect(mut tape)
+        for i in 2..tape.len() { if tape[i] != 0.0 { return tape[i / 2 * 2 - 2..tape.len()].to_vec() } }
+        wait_ms(2)
+    }
+    tape
+}
+
+/// Listens until `frames` frames were played, or gives up after 10 s.
+fn hear(mut tape: Vec<f32>, frames: u64) needs { Out, std.tasks.Tasks } {
+    for _ in 0..2000 {
+        collect(mut tape)
+        if tape.len() >= frames * 2 { return }
+        wait_ms(5)
+    }
+}
+
+/// The biggest step between neighbouring samples of one channel: a click is a big one.
+fn biggest_step(tape: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for i in 2..tape.len() {
+        let d = tape[i] - tape[i - 2]
+        let size = if d < 0.0 { 0.0 - d } else { d }
+        if size > most { most = size }
+    }
+    most
+}
+
+fn loudest(tape: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for v in tape {
+        let size = if v < 0.0 { 0.0 - v } else { v }
+        if size > most { most = size }
+    }
+    most
+}
+
+test "what is pushed is what is heard" {
+    provide { Out, std.tasks.PoolTasks } {
+        assert Out.open(OUT_NULL) == 48000
+        let song = tone(440.0, 24000)
+        assert Out.push(song) == 24000
+        Out.finish()
+        let tape = start()
+        hear(mut tape, 24000)
+        let wrong: u64 = 0
+        for i in 480..48000 { if tape[i] != song[i] { wrong += 1 } }
+        assert wrong == 0
+        assert Out.gaps() == 0
+        Out.close()
+    }
+}
+
+test "pause fades and holds the position" {
+    provide { Out, std.tasks.PoolTasks } {
+        assert Out.open(OUT_NULL) == 48000
+        assert Out.push(tone(440.0, 48000)) == 48000
+        let tape = start()
+        hear(mut tape, 9600)
+        Out.play(0)
+        wait_ms(60)
+        let held = Out.heard(Out.now())
+        wait_ms(100)
+        assert held > 9000
+        assert Out.heard(Out.now()) == held
+        collect(mut tape)
+        assert biggest_step(tape) < 0.06
+        assert loudest(tape[tape.len() - 960..tape.len()]) == 0.0
+        Out.play(1)
+        wait_ms(50)
+        assert Out.heard(Out.now()) > held
+        Out.close()
+    }
+}
+
+test "dropped sound is never heard" {
+    provide { Out, std.tasks.PoolTasks } {
+        assert Out.open(OUT_NULL) == 48000
+        assert Out.push(tone(440.0, 48000)) == 48000
+        let tape = start()
+        hear(mut tape, 9600)
+        Out.drop()
+        collect(mut tape)
+        let from = tape.len() + 1920
+        assert Out.pushed() == 48000
+        let quiet: Vec<f32> = Vec.filled(20000, 0.0)
+        assert Out.push(quiet) == 10000
+        Out.finish()
+        hear(mut tape, from / 2 + 14400)
+        assert loudest(tape[from..tape.len()]) == 0.0
+        assert biggest_step(tape) < 0.06
+        assert Out.gaps() == 0
+        assert Out.heard(Out.now()) == 58000
+        Out.close()
+    }
+}
+
+test "an empty buffer is counted" {
+    provide { Out, std.tasks.PoolTasks } {
+        assert Out.open(OUT_NULL) == 48000
+        assert Out.push(tone(440.0, 4800)) == 4800
+        Out.play(1)
+        wait_ms(250)
+        assert Out.gaps() > 0
+        Out.close()
+    }
+}
+
+test "running dry does not click" {
+    provide { Out, std.tasks.PoolTasks } {
+        assert Out.open(OUT_NULL) == 48000
+        assert Out.push(tone(440.0, 4900)) == 4900
+        let tape = start()
+        hear(mut tape, 9600)
+        assert biggest_step(tape) < 0.06
+        Out.close()
+    }
+}
+
+test "running empty at the end is not a gap" {
+    provide { Out, std.tasks.PoolTasks } {
+        assert Out.open(OUT_NULL) == 48000
+        Out.play(1)
+        assert Out.push(tone(440.0, 4800)) == 4800
+        Out.finish()
+        wait_ms(250)
+        assert Out.gaps() == 0
+        assert Out.heard(Out.now()) == 4800
+        Out.close()
+    }
+}
+
+test "volume changes smoothly" {
+    provide { Out, std.tasks.PoolTasks } {
+        assert Out.open(OUT_NULL) == 48000
+        assert Out.push(tone(440.0, 48000)) == 48000
+        let tape = start()
+        hear(mut tape, 9600)
+        Out.volume(0.5)
+        collect(mut tape)
+        let from = tape.len() + 1920
+        hear(mut tape, 24000)
+        assert biggest_step(tape) < 0.06
+        let now = loudest(tape[from..tape.len()])
+        assert now > 0.249 && now < 0.251
+        Out.close()
+    }
+}
+
+test "the clock follows the sound" {
+    provide { Out, std.tasks.PoolTasks } {
+        assert Out.open(OUT_NULL) == 48000
+        assert Out.heard(Out.now()) == -1
+        assert Out.push(tone(440.0, 48000)) == 48000
+        Out.play(1)
+        wait_ms(100)
+        let t1 = Out.now()
+        let h1 = Out.heard(t1)
+        wait_ms(200)
+        let t2 = Out.now()
+        let h2 = Out.heard(t2)
+        let should = (t2 - t1).to_f64() * 48000.0 / 1000000000.0
+        let off = (h2 - h1).to_f64() - should
+        assert off > -3.0 && off < 3.0
+        Out.close()
+    }
+}
+
+test "our clock is the clock Blood's window uses" {
+    provide { Out } {
+        let a = std.perf.now_ns()
+        let b = Out.now()
+        let c = std.perf.now_ns()
+        assert a <= b && b <= c
+    }
+}
+
+test "the buffer takes only what fits" {
+    provide { Out } {
+        assert Out.open(OUT_NULL) == 48000
+        assert Out.space() == 65536
+        assert Out.push(tone(440.0, 70000)) == 65536
+        assert Out.space() == 0
+        assert Out.push(tone(440.0, 10)) == 0
+        Out.close()
+    }
+}

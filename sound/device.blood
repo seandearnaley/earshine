@@ -1,0 +1,22 @@
+/// The sound output, as the C side offers it. `native/engine.h` says what each call does.
+namespace sound
+
+pub const OUT_SYSTEM: u32 = 0
+/// Plays into memory at 48,000 Hz, for tests.
+pub const OUT_NULL: u32 = 1
+
+pub shareable extern service Out {
+    fn open(kind: u32) -> u32 = "es_out_open"
+    fn close() = "es_out_close"
+    fn play(on: u32) = "es_out_play"
+    fn volume(v: f64) = "es_out_volume"
+    fn space() -> u64 = "es_out_space"
+    fn push(stereo: [f32]) -> u64 = "es_out_push"
+    fn pushed() -> u64 = "es_out_pushed"
+    fn drop() = "es_out_drop"
+    fn finish() = "es_out_finish"
+    fn heard(at_ns: u64) -> i64 = "es_out_heard"
+    fn gaps() -> u64 = "es_out_gaps"
+    fn now() -> u64 = "es_out_now"
+    fn tape(mut stereo: [f32]) -> u64 = "es_out_tape"
+}

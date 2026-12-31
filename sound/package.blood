@@ -3,4 +3,10 @@ Package {
     name: "sound"
     caps: [.Scheduler]
     deps: [Dep { name: "audio", source: .Blood }]
+    ffi: Ffi {
+        symbols: ["es_*"]
+        macos: Link { c_sources: ["native/engine.c"], c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra"] }
+        linux: Link { c_sources: ["native/engine.c"], c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-D_GNU_SOURCE"] }
+        windows: Link { c_sources: ["native/engine.c"], c_flags: ["-std=gnu23", "-O2", "-Wall", "-Wextra"] }
+    }
 }
