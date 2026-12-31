@@ -136,7 +136,7 @@ screen and speakers. On Linux it carries its own small FFmpeg, so it does not de
 
 ## Lightweight limits
 
-The owner confirmed two on 2026-12-31: 1 s to first sound, and 100 MB without a visual. The other two are proposals until they can
+The owner confirmed the first three on 2026-12-31, and 250 MB with a visual in full screen. The download size is a proposal until it can
 be measured. The last column is from the first test; [measurements.md](measurements.md) has the current numbers.
 
 | | Limit | Measured in the test (macOS / Linux / Windows) |

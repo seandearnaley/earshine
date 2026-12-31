@@ -142,6 +142,23 @@ test "no beat is claimed in noise" { no_beat(0.0) }
 test "no beat is claimed in rain" { no_beat(0.9) }
 test "no beat is claimed in a rumble" { no_beat(0.995) }
 
+test "a beat that is there is not dropped for a weak moment" {
+    provide { Songs } {
+        let s = make(FOUR, 4, 48000, 14).all
+        for x in noise(1, 0.0, 14) { s.push(x) }
+        let f = hear(s)
+        let (there, weak, gone): (bool, u64, u64) = (false, 0, 0)
+        for i in 0..f.sure.len() {
+            if f.sure[i] >= 0.3 { there = true }
+            if !there { assert f.bpm[i] == 0.0; continue }
+            if f.sure[i] < 0.15 { gone += 1; there = false; assert f.bpm[i] == 0.0; continue }
+            assert f.bpm[i] > 0.0
+            if f.sure[i] < 0.3 { weak += 1 }
+        }
+        assert weak > 0 && gone > 0
+    }
+}
+
 test "a seek forgets the old song" {
     provide { Songs } {
         let e = ears.Ears.new(48000)

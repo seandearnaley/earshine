@@ -16,9 +16,10 @@ struct Pulse {
     long: f64                     // looks in a beat; 0: there is none
     aim: f64                      // where in the beat it should be, going by the last 8 s
     sure: f32, want: f32          // `sure` goes towards `want`, so that nothing changes at once
+    there: bool                   // there is a beat
 }
 
-priv const NONE: Pulse = Pulse { at: 0.0, long: 0.0, aim: 0.0, sure: 0.0, want: 0.0 }
+priv const NONE: Pulse = Pulse { at: 0.0, long: 0.0, aim: 0.0, sure: 0.0, want: 0.0, there: false }
 
 struct Beats {
     looks: f64                    // in a second
@@ -36,8 +37,9 @@ fn Beats.new(looks: f64) -> Beats {
     }
 }
 
-/// At least this sure, or there is no beat.
+/// This sure, and there is a beat. It stays until it is less than `LOST`: many songs are near `SURE` all the time, noise is near 0.05.
 priv const SURE: f32 = 0.3
+priv const LOST: f32 = 0.15
 /// So many kicks or snares in 8 s tell all that they can.
 priv const ENOUGH: f64 = 8.0
 
@@ -70,6 +72,7 @@ fn Ears.follow(mut e: Ears) {
     let p = if i == 0 { NONE } else { e.beats.pulse[(i - 1) % ROWS] }
     let step = (1.0 / e.beats.looks).to_f32()
     p.sure = std.f32.max(std.f32.min(p.want, p.sure + step), p.sure - step)
+    p.there = p.long > 0.0 && p.sure >= (if p.there { LOST } else { SURE })
     if p.long > 0.0 {
         // Towards where it should be, by at most 5 ms in a beat.
         let off = p.aim - p.at
@@ -79,7 +82,7 @@ fn Ears.follow(mut e: Ears) {
         p.at = std.f64.fract(p.at + 1.0 / p.long + std.f64.max(std.f64.min(off * 0.02, most), 0.0 - most))
     }
     if (i + 1) % BLOCK == 0 { e.ask(i, mut p) }
-    if p.sure < SURE || p.long == 0.0 { p.at = p.aim }
+    if !p.there { p.at = p.aim }
     e.beats.pulse[i % ROWS] = p
 }
 
@@ -181,7 +184,7 @@ fn Ears.start_of(mut e: Ears, i: u64, p: Pulse) -> f64 {
     }
     let at: u64 = 0
     for k in 1..PLACES { if e.beats.around(k) > e.beats.around(at) { at = k } }
-    if p.sure >= SURE {
+    if p.there {
         // It stays where it is when that is nearly as good.
         let now = std.f64.round((1.0 - p.at) * PLACES.to_f64()).to_u64() + PLACES - 3
         let near = now
@@ -218,7 +221,7 @@ fn Ears.beat_at(e: Ears, place: f64, mut s: Signals) {
     if last - i >= ROWS { i = last - ROWS + 1 }
     let p = e.beats.pulse[i % ROWS]
     s.sure = p.sure
-    if p.sure < SURE || p.long == 0.0 { return }
+    if !p.there { return }
     s.beat = std.f64.fract(p.at + std.f64.max(place - i.to_f64(), 0.0) / p.long).to_f32()
     if s.beat >= 1.0 { s.beat = 0.0 }
     s.bpm = (60.0 * e.beats.looks / p.long).to_f32()

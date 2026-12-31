@@ -107,6 +107,16 @@ ran: from the window's own pixels on macOS and Windows, from a recording of a vi
 
 How well hits and the beat are found in made songs that the rules were not set with is in `songs/hits_tests.blood`.
 
+Real music was tried on 2026-12-31 with seven songs, seconds 60 to 85 of each, looking at the last 15 s. Whether the tempo named is the right one was not checked by ear.
+
+| | Before the review | Now |
+|---|---|---|
+| Songs that keep their beat all the time | 1 | 5 |
+| Songs that find it late, and keep it | 2 | 1 |
+| Songs in which it comes and goes | 3 | 0 |
+| Songs without one | 1 | 1 |
+| 15 noises of 25 s: how sure it was of a beat, in the middle (0.3 is one) | 0.31 to 0.34 | 0.02 to 0.04 |
+
 ### On the beat
 
 The visual `tools/flash.wgsl` is white for 50 ms on each kick. The song is made by `tools/beat_song.c`, which also writes down where its kicks are. Volume 0. Numbers are
@@ -143,17 +153,20 @@ milliseconds from the kick being heard to the first white picture being seen; be
 
 ### Every visual, in use
 
-Corona and the four sketches, on 2026-12-31. 60 s each on the glass (window 880x600) and in full screen, with real MP3 files: every 1.9 s another song, a jump ahead, or
+Corona, Beam and the three sketches, on 2026-12-31, after the review. 60 s each on the glass (window 880x600) and in full screen, with real MP3 files: every 1.9 s another song, a jump ahead, or
 another visual, 28 times in all. Volume 0.
 
 | | Mac (M1 Pro) | Linux (Intel UHD 630) | Windows PC |
 |---|---|---|---|
 | Gaps in the sound, glass / full screen / off | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
-| Memory in MB, glass / full screen / off | 72 / 170 / 63 | 76 / 107 / 58 | 110 / 118 / 60 |
-| Processor, % of one core, glass / full screen / off | 51 / 44 / 13 | 63 / 60 / 24 | 22 / 63 / 6 |
-| Pictures a second, glass / full screen | 115 / 100 | 60 / 55 | 60 / 59 |
-| First sound after | 0.24 to 0.40 s | 0.06 s | not measured: no sound device |
+| Memory in MB, glass / full screen / off | 73 / 179 / 63 | 76 / 110 / 59 | 102 / 116 / 61 |
+| Processor, % of one core, glass / full screen / off | 53 / 44 / 15 | 63 / 59 / 23 | 22 / 63 / 6 * |
+| Pictures a second, glass / full screen | 116 / 97 | 59 / 55 | 60 / 59 * |
+| First sound after | 0.24 to 0.43 s | 0.06 s | 0.15 to 0.25 s |
 | Program and graphics library | 8.3 MB, in one file | 3.9 and 7.5 MB | 4.1 and 5.4 MB |
+
+\* From the run before the review. In the one after it somebody was connected to the PC from afar, which gives 32 pictures a second.
+For the same reason it is still not known how well the pictures meet the beat on Windows: that needs the PC's own screen.
 
 How long one picture takes the graphics chip, in ms, measured with `ES_LOOK` in `visual/all_tests.blood`. The limits are 6 on the Mac at 2200x1440 and 12 on the Intel chip at 1100x720.
 
@@ -162,7 +175,7 @@ How long one picture takes the graphics chip, in ms, measured with `ES_LOOK` in 
 | Corona | 2.5 | 7.0 | 2.6 |
 | Ink | 2.1 | 5.4 | 1.9 |
 | Avenue | 1.1 | 4.1 | 1.3 |
-| Beam | 3.7 | 7.1 | 3.2 |
+| Beam | 3.8 | 7.4 | 3.3 |
 | Stained | 6.1 | 11.7 | 4.7 |
 
 The same moments of Corona differ by 0.01 (Linux) and 0.03 (Windows) of 255 from the Mac's.

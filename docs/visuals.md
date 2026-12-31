@@ -42,7 +42,7 @@ All of it belongs to the moment at which the picture is seen. Numbers go from 0 
 | `sound.kick_since` `sound.snare_since` `sound.hat_since` | seconds since the last one |
 | `sound.kick_count` | how many kicks so far: for "every fourth one is different" |
 | `sound.beat` | where in the beat we are: 0 on the beat, almost 1 just before the next |
-| `sound.bpm` `sound.sure` | beats a minute, and how sure that is. Below 0.3 there is no beat to speak of: then `beat` and `bpm` are 0 |
+| `sound.bpm` `sound.sure` | beats a minute, and how sure that is. At 0.3 there is a beat, until it falls below 0.15. Without one `beat` and `bpm` are 0 |
 | `band(x)` | how loud a pitch is: 0 is the lowest, 1 the highest |
 | `band_past(x, seconds)` | the same, up to 2.5 seconds ago |
 | `wave_left(x)` `wave_right(x)` | the wave itself, -1 to 1: 21 ms in 512 steps, `x` from 0 to 1. It starts at the same place of each swing, so a steady note stands still |

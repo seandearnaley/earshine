@@ -212,7 +212,7 @@ How it works:
   40 ms before, in the lows (30 to 130 Hz), the middle (1,500 to 6,000) and the highs (above 7,000). One moment can be a kick and a hat at once.
 - `level` is 1 on the hit and gone after 300 ms, `since` is seconds, `count` never goes down in a song.
 - Tempo: how well the last 8 s of growth match themselves one, two, three and four beats later, from 60 to 200 to the minute, leaning towards 120.
-  `beat` goes from 0 to 1 and is pulled towards the hits by at most 5 ms a beat, so it never jumps. `sure` falls below 0.3 when no tempo stands out, and `beat` then stands at 0.
+  `beat` goes from 0 to 1 and is pulled towards the hits by at most 5 ms a beat, so it never jumps. `sure` is below 0.3 when no tempo stands out, and `beat` then stands at 0. (Since the review: a beat that is there stays until `sure` is below 0.15.)
 
 - [ ] **Step 1: Write the failing tests**
 
