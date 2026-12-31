@@ -1,0 +1,80 @@
+/// Dropped files and file dialogs. All of it comes back as events, so that nothing here holds up the window.
+namespace desk
+
+pub extern service Desk {
+    fn attach(scale: f64) -> u32 = "es_desk_attach"
+    fn next(mut event: [u8]) -> u64 = "es_desk_next"
+    fn pick(kind: u32, name: [u8]) -> u32 = "es_desk_pick"
+    fn push(event: [u8]) = "es_desk_push"
+    fn fake_drop(paths: [u8]) = "es_desk_fake_drop"
+    fn fake_no_bus() = "es_desk_fake_no_bus"
+}
+
+/// Places are in window points from the top left.
+@derive(Eq, Show)
+pub enum Event {
+    /// Files are held over the window.
+    Hover { x: f32, y: f32 }
+    /// They were taken away again.
+    Leave
+    Drop { paths: Vec<str>, x: f32, y: f32 }
+    Picked { paths: Vec<str> }
+    /// `why` is empty when the person closed the dialog.
+    NotPicked { why: str }
+}
+
+/// Lets files be dropped on the window. Call it on the window's thread once it is open; again when its `scale` changes.
+/// False when they cannot be.
+pub fn attach(scale: f64) -> bool needs { Desk } { Desk.attach(scale) == 1 }
+
+/// Asks for music files, a folder, or where to save a playlist. The answer is an event. While a dialog is open this does nothing.
+pub fn pick_files() needs { Desk } { let _ = Desk.pick(0, []) }
+pub fn pick_folder() needs { Desk } { let _ = Desk.pick(1, []) }
+pub fn pick_save(name: str) needs { Desk } { let _ = Desk.pick(2, std.bytes.of_str(name)) }
+
+pub fn next() -> Option<Event> needs { Desk } {
+    let buf: Vec<u8> = Vec.filled(1024, 0)
+    let n = Desk.next(mut buf)
+    if n > buf.len() {
+        buf = Vec.filled(n, 0)
+        n = Desk.next(mut buf)
+    }
+    if n == 0 { return .None }
+    // A letter, x, y, then texts, with a zero after each.
+    let parts = std.text.from_utf8_lossy(buf[0..n - 1]).split("\u{0}")
+    let x = number(parts[1])
+    let y = number(parts[2])
+    let rest: Vec<str> = []
+    for i in 3..parts.len() { rest.push(parts[i].clone()) }
+    match parts[0] {
+        "H" => .Some(.Hover { x, y })
+        "L" => .Some(.Leave)
+        "D" => .Some(.Drop { paths: rest, x, y })
+        "U" => {
+            // Links can be dragged as well as files.
+            let paths = paths_in(rest[0])
+            .Some(if paths.len() > 0 { .Drop { paths, x, y } } else { .Leave })
+        }
+        "P" => .Some(.Picked { paths: rest })
+        "V" => {
+            let paths = paths_in(rest[0])
+            .Some(if paths.len() > 0 { .Picked { paths } } else { .NotPicked { why: "Only files on this computer can be added." } })
+        }
+        _ => .Some(.NotPicked { why: if rest.len() > 0 { rest[0].clone() } else { "" } })
+    }
+}
+
+priv fn number(s: str) -> f32 {
+    let minus = s.starts_with("-")
+    let n = (std.text.parse_u64(if minus { s[1..s.len()].clone() } else { s.clone() }) ?? 0).to_f32()
+    if minus { 0.0 - n } else { n }
+}
+
+/// The files in a list of addresses, one a line, as Linux programs hand them over.
+fn paths_in(list: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in list.replace("\r", "\n").split("\n") {
+        if core.m3u.path_of(line.trim().clone(), false) is .Some(path) { out.push(move path) }
+    }
+    out
+}

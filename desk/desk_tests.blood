@@ -1,0 +1,107 @@
+/// Without a window: a fake drop goes through the system's own drag data all the same.
+namespace desk
+
+fn fake(paths: [str]) needs { Desk } {
+    let out: Vec<u8> = []
+    for p in paths {
+        for b in std.bytes.of_str(p) { out.push(b) }
+        out.push(0)
+    }
+    Desk.fake_drop(out)
+}
+
+/// A path as this system writes it.
+fn here(name: str) -> str { if std.os.target() == .Windows { "C:\\Music\\${name}" } else { "/Music/${name}" } }
+
+test "dropped files arrive in order" {
+    provide { Desk } {
+        // No letter that macOS would take apart: it hands over `ż` as `z` and a dot, which names the same file.
+        let paths: Vec<str> = [here("b.mp3"), here("Ærø – 日本 🎵.wav"), here("a 100% #1.flac")]
+        fake(paths)
+        assert next() == .Some(.Drop { paths, x: 0.0, y: 0.0 })
+        assert next() == .None
+    }
+}
+
+test "many files arrive whole" {
+    provide { Desk } {
+        let paths: Vec<str> = []
+        for i in 0..10000 { paths.push(here("A folder with quite a long name/Song number ${i} – 日本.flac")) }
+        if std.os.target() == .Windows { for p in mut paths { p = p.replace("/", "\\") } }
+        fake(paths)
+        match next() {
+            .Some(.Drop { paths: got, .. }) => {
+                assert got.len() == 10000
+                assert got == paths
+            }
+            _ => { assert false }
+        }
+        assert next() == .None
+    }
+}
+
+test "a very long path arrives whole" {
+    provide { Desk } {
+        let path = here("x")
+        for _ in 0..12 { path = "${path} a name that is about fifty letters long, or more" }
+        fake([path.clone()])
+        assert next() == .Some(.Drop { paths: [path], x: 0.0, y: 0.0 })
+    }
+}
+
+test "events come out as they went in" {
+    provide { Desk } {
+        Desk.push(std.bytes.of_str("H\u{0}12\u{0}-7\u{0}"))
+        Desk.push(std.bytes.of_str("L\u{0}0\u{0}0\u{0}"))
+        Desk.push(std.bytes.of_str("P\u{0}0\u{0}0\u{0}/a.mp3\u{0}"))
+        Desk.push(std.bytes.of_str("N\u{0}0\u{0}0\u{0}\u{0}"))
+        assert next() == .Some(.Hover { x: 12.0, y: -7.0 })
+        assert next() == .Some(.Leave)
+        assert next() == .Some(.Picked { paths: ["/a.mp3"] })
+        assert next() == .Some(.NotPicked { why: "" })
+        assert next() == .None
+    }
+}
+
+test "only the last place of a drag is kept" {
+    provide { Desk } {
+        for i in 0..1000 { Desk.push(std.bytes.of_str("H\u{0}${i}\u{0}5\u{0}")) }
+        assert next() == .Some(.Hover { x: 999.0, y: 5.0 })
+        assert next() == .None
+    }
+}
+
+test "addresses become paths" {
+    let list = "# a comment\r\nfile:///m/a%20b.mp3\r\nhttps://example.com/c.mp3\r\nfile:///m/%C5%BB.wav\r\n"
+    assert paths_in(list) == ["/m/a b.mp3", "/m/Ż.wav"]
+    assert paths_in("file:///one.mp3") == ["/one.mp3"]
+    assert paths_in("").len() == 0
+}
+
+test "links are not files" {
+    provide { Desk } {
+        Desk.push(std.bytes.of_str("U\u{0}1\u{0}2\u{0}https://example.com/a.mp3\r\n\u{0}"))
+        Desk.push(std.bytes.of_str("V\u{0}0\u{0}0\u{0}sftp://host/a.mp3\n\u{0}"))
+        assert next() == .Some(.Leave)
+        assert next() == .Some(.NotPicked { why: "Only files on this computer can be added." })
+    }
+}
+
+test "without a window nothing can be attached" {
+    provide { Desk } { assert !attach(1.0) }
+}
+
+test "no desktop says so" {
+    if std.os.target() != .Linux { return }
+    provide { Desk, std.tasks.PoolTasks } {
+        Desk.fake_no_bus()
+        pick_files()
+        let got: Option<Event> = .None
+        for _ in 0..400 {
+            got = next()
+            if got != .None { break }
+            std.tasks.sleep(std.time.millis(5)) ?? ()
+        }
+        assert got == .Some(.NotPicked { why: "This desktop offers no file dialog." })
+    }
+}

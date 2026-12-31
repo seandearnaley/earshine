@@ -222,7 +222,7 @@ The picks give an event on every system, so that the window has one way to handl
 - **Linux, drops:** the XDND messages go to Blood's connection. Define `xcb_poll_for_event` and `xcb_wait_for_event` in our program, pass everything on to the real ones, and keep the drag messages.
 - **Linux, dialogs:** the desktop portal's `FileChooser` over D-Bus, on its own connection.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -231,11 +231,11 @@ The picks give an event on every system, so that the window has one way to handl
 | `"addresses become paths"` | Linux: `file:///m/a%20b.mp3` gives `/m/a b.mp3`; a web address is left out |
 | `"no desktop says so"` | Linux without a session bus: `NotPicked` with a reason, no hang |
 
-- [ ] **Step 2:** Run `blood test desk`. Expected: refused, names not defined.
-- [ ] **Step 3:** Implement. Nothing here may wait: a portal that does not answer must not hold up the window.
-- [ ] **Step 4:** Linux, on a virtual GNOME screen: the window has a title bar, a small X11 program drops two files on it and both arrive, and the picture does not freeze for 5 minutes. On macOS and Windows, `attach` returns 1 in the real app.
-- [ ] **Step 5:** If the Linux drop cannot be made to work in this way, leave it out, let the dialogs do the job there, and record it as a known gap. Do not copy Blood's window code into this repository.
-- [ ] **Step 6:** Run `tools/check.sh` on all three systems. Commit `feat(desk): accept dropped files, and frame the window on Linux`
+- [x] **Step 2:** Run `blood test desk`. Expected: refused, names not defined.
+- [x] **Step 3:** Implement. Nothing here may wait: a portal that does not answer must not hold up the window.
+- [x] **Step 4:** Linux, on a virtual GNOME screen: the window has a title bar, a small X11 program drops two files on it and both arrive, and the picture does not freeze for 5 minutes. On macOS and Windows, `attach` returns 1 in the real app.
+- [x] **Step 5:** If the Linux drop cannot be made to work in this way, leave it out, let the dialogs do the job there, and record it as a known gap. Do not copy Blood's window code into this repository.
+- [x] **Step 6:** Run `tools/check.sh` on all three systems. Commit `feat(desk): accept dropped files, and frame the window on Linux`
 
 ### Task 6: Find, read and remember
 

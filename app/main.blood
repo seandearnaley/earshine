@@ -1,7 +1,7 @@
 namespace earshine
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, sound.Out, sound.Source, sound.Use } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, sound.Out, sound.Source, sound.Use, desk.Desk } {
         let o = parse(std.os.args())
         if o.wrong != "" {
             std.sys.Stdio.eprintln(o.wrong)
@@ -14,7 +14,7 @@ pub fn main() -> u8 {
 
 /// The feeder works on its own task; this one only runs the window.
 fn run(o: Options) -> u8
-    needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, sound.Out, sound.Source, sound.Use }
+    needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, sound.Out, sound.Source, sound.Use, desk.Desk }
 {
     let begun = sound.Out.now()
     let found = sound.Out.open(sound.OUT_SYSTEM)
@@ -47,10 +47,11 @@ fn window(
     cmds: std.sync.Channel<sound.Cmd>,
     news: std.sync.Channel<sound.News>,
     line: std.sync.Mutex<sound.Timeline>,
-) -> u8 needs { std.sys.Stdio, ui.WindowHost, sound.Out } {
+) -> u8 needs { std.sys.Stdio, ui.WindowHost, sound.Out, desk.Desk } {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     let begun = sound.Out.now()
+    let scale: f32 = 0.0  // for which files can be dropped on the window; 0: not yet
     while r.next(mut a, shell, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut _c =>
         if m is .Tick { listen(mut a, news, line) }
         on(mut a, m)
@@ -60,6 +61,13 @@ fn window(
             std.sys.Stdio.eprintln("Earshine could not open its window.")
             return 2
         }
+        if r.window(.Main) is .Some(w) {
+            if w.scale != scale && desk.attach(w.scale.to_f64()) {
+                if o.report && scale == 0.0 { say("drops yes") }
+                scale = w.scale
+            }
+        }
+        while desk.next() is .Some(e) { if o.report { say("desk ${brief(e)}") } }
         if o.seconds > 0.0 && (sound.Out.now() - begun).to_f64() / 1.0e9 >= o.seconds {
             if o.picture != "" {
                 let _ = r.with_window(.Main) { mut w =>
@@ -109,6 +117,17 @@ fn report(begun: u64) needs { std.sys.Stdio, sound.Out, sound.Use } {
     say("first_sound_ms ${silent / 1000000}")
     say("memory_mb ${std.f64.round(sound.Use.memory().to_f64() / 104857.6) / 10.0}")
     say("cpu_percent ${std.f64.round(sound.Use.cpu().to_f64() / took * 1000.0) / 10.0}")
+}
+
+/// Until the list takes them in, what came from the desk is only told.
+fn brief(e: desk.Event) -> str {
+    match e {
+        .Hover { x, y } => "hover ${x} ${y}"
+        .Leave => "leave"
+        .Drop { paths, x, y } => "drop ${paths.len()} at ${x} ${y}: ${std.text.join(paths, " | ")}"
+        .Picked { paths } => "picked ${paths.len()}: ${std.text.join(paths, " | ")}"
+        .NotPicked { why } => "not picked: ${why}"
+    }
 }
 
 fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${text}\n") ?? () }

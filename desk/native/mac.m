@@ -1,0 +1,128 @@
+// macOS: drops land on Blood's own view, and dialogs are sheets.
+#include "desk.h"
+#import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <objc/runtime.h>
+
+static NSWindow *__weak window;
+
+static NSDictionary *files_only(void) { return @{NSPasteboardURLReadingFileURLsOnlyKey: @YES}; }
+
+static NSData *paths_of(NSArray<NSURL *> *urls) {
+    NSMutableData *out = [NSMutableData data];
+    for (NSURL *u in urls) {
+        const char *p = u.filePathURL.path.UTF8String;
+        if (p) [out appendBytes:p length:strlen(p) + 1];
+    }
+    return out;
+}
+
+static NSPoint place(NSView *v, NSPoint in_window) {
+    NSPoint p = [v convertPoint:in_window fromView:nil];
+    if (!v.isFlipped) p.y = v.bounds.size.height - p.y;
+    return p;
+}
+
+static BOOL take(NSPasteboard *board, NSPoint p) {
+    NSData *paths = paths_of([board readObjectsForClasses:@[NSURL.class] options:files_only()]);
+    if (paths.length) desk_event('D', (int)p.x, (int)p.y, paths.bytes, paths.length);
+    else desk_event('L', 0, 0, NULL, 0);
+    return paths.length > 0;
+}
+
+static NSDragOperation updated(NSView *self, SEL _cmd, id<NSDraggingInfo> info) {
+    (void)_cmd;
+    if (![info.draggingPasteboard canReadObjectForClasses:@[NSURL.class] options:files_only()]) return NSDragOperationNone;
+    NSPoint p = place(self, info.draggingLocation);
+    desk_event('H', (int)p.x, (int)p.y, NULL, 0);
+    return NSDragOperationCopy;
+}
+static void exited(NSView *self, SEL _cmd, id<NSDraggingInfo> info) {
+    (void)self, (void)_cmd, (void)info;
+    desk_event('L', 0, 0, NULL, 0);
+}
+static BOOL dropped(NSView *self, SEL _cmd, id<NSDraggingInfo> info) {
+    (void)_cmd;
+    return take(info.draggingPasteboard, place(self, info.draggingLocation));
+}
+
+static NSView *find(NSView *v, Class c) {
+    if ([v isKindOfClass:c]) return v;
+    for (NSView *s in v.subviews) {
+        NSView *f = find(s, c);
+        if (f) return f;
+    }
+    return nil;
+}
+
+uint32_t es_desk_attach(double scale) {
+    (void)scale;
+    Class c = NSClassFromString(@"UiMetalView");
+    if (!c || !NSApp) return 0;
+    for (NSWindow *w in NSApp.windows) {
+        NSView *v = w.contentView ? find(w.contentView, c) : nil;
+        if (!v) continue;
+        // False where the class has its own already: then Blood has learned it, and this file can go.
+        if (!window && !class_addMethod(c, @selector(performDragOperation:), (IMP)dropped, "c@:@")) return 0;
+        class_addMethod(c, @selector(draggingEntered:), (IMP)updated, "Q@:@");
+        class_addMethod(c, @selector(draggingUpdated:), (IMP)updated, "Q@:@");
+        class_addMethod(c, @selector(draggingExited:), (IMP)exited, "v@:@");
+        [v registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+        window = w;
+        return 1;
+    }
+    return 0;
+}
+
+static NSArray<UTType *> *types(NSArray<NSString *> *endings) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *e in endings) {
+        UTType *t = [UTType typeWithFilenameExtension:e];
+        if (t) [out addObject:t];
+    }
+    return out;
+}
+
+uint32_t es_desk_pick(uint32_t kind, const uint8_t *name, size_t len) {
+    if (!desk_open_dialog()) return 0;
+    if (!window) {
+        static const char why[] = "There is no window to ask in.";
+        desk_picked('N', why, sizeof why);
+        return 1;
+    }
+    NSSavePanel *panel;
+    if (kind == 2) {
+        panel = [NSSavePanel savePanel];
+        panel.nameFieldStringValue = [[NSString alloc] initWithBytes:name length:len encoding:NSUTF8StringEncoding] ?: @"";
+        panel.allowedContentTypes = types(@[@"m3u8"]);
+    } else {
+        NSOpenPanel *open = [NSOpenPanel openPanel];
+        open.canChooseFiles = kind == 0;
+        open.canChooseDirectories = kind == 1;
+        open.allowsMultipleSelection = YES;
+        open.prompt = @"Add";
+        if (kind == 0) open.allowedContentTypes = types(@[@"mp3", @"m4a", @"flac", @"wav", @"m3u", @"m3u8"]);
+        panel = open;
+    }
+    [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse r) {
+        NSData *paths = r != NSModalResponseOK ? nil : paths_of(kind == 2 ? @[panel.URL] : ((NSOpenPanel *)panel).URLs);
+        if (paths.length) desk_picked('P', paths.bytes, paths.length);
+        else desk_picked('N', "", 1);
+    }];
+    return 1;
+}
+
+void es_desk_fake_drop(const uint8_t *paths, size_t len) {
+    @autoreleasepool {
+        NSMutableArray *urls = [NSMutableArray array];
+        for (const char *p = (const char *)paths, *end = p + len; p < end; p += strlen(p) + 1)
+            [urls addObject:[NSURL fileURLWithPath:@(p) isDirectory:NO]];
+        NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+        [board clearContents];
+        [board writeObjects:urls];
+        take(board, NSZeroPoint);
+        [board releaseGlobally];
+    }
+}
+
+void es_desk_fake_no_bus(void) {}

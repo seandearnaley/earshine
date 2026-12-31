@@ -7,14 +7,9 @@ Package {
     deps: [
         Dep { name: "core" }
         Dep { name: "sound", caps: [.Scheduler], allow_ffi: true }
+        Dep { name: "desk", allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
     ]
-    ffi: Ffi {
-        linux: Link {
-            c_sources: ["native/linux.c"]
-            c_flags: ["-std=gnu23", "-O2", "-D_GNU_SOURCE"]
-        }
-    }
 }
