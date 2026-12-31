@@ -89,11 +89,11 @@ void     es_src_close(uint64_t src);
 **Produces:** packages `earshine` (in `app/`, entry `earshine.main`), `core` (`caps: []`), `sound` (`caps: [.Scheduler]`,
 `ffi` symbols `es_*`). `app` depends on `core` and on `sound` with `caps: [.Scheduler], allow_ffi: true`. `sound` depends on `audio`.
 
-- [ ] **Step 1:** Write the packages. `earshine.main` prints `usage: earshine FILE...` to stderr and returns 64 when given no files.
-- [ ] **Step 2:** Run `blood pkg lock`. Expected: `verified dependencies`.
-- [ ] **Step 3:** Write `tools/check.sh`: stop at the first failure; run `blood check`, `blood test`, then `blood build -o earshine` inside `app/` (Blood refuses to build at a workspace root).
-- [ ] **Step 4:** Run `tools/check.sh` on all three systems. Expected: it ends with `ok: built earshine.main`.
-- [ ] **Step 5:** Commit `chore: start the Earshine workspace`. The repository has no commits yet, so first commit PRODUCT.md, the plans and the spike as `docs: product brief, plan and first-sound test`.
+- [x] **Step 1:** Write the packages. `earshine.main` prints `usage: earshine FILE...` to stderr and returns 64 when given no files.
+- [x] **Step 2:** Run `blood pkg lock`. Expected: `verified dependencies`.
+- [x] **Step 3:** Write `tools/check.sh`: stop at the first failure; run `blood check`, `blood test`, then `blood build -o earshine` inside `app/` (Blood refuses to build at a workspace root).
+- [x] **Step 4:** Run `tools/check.sh` on all three systems. Expected: it ends with `ok: built earshine.main`.
+- [x] **Step 5:** Commit `chore: start the Earshine workspace`. The repository has no commits yet, so first commit PRODUCT.md, the plans and the spike as `docs: product brief, plan and first-sound test`.
 
 ### Task 2: The queue
 
@@ -104,7 +104,7 @@ void     es_src_close(uint64_t src);
 `Queue.next(mut q) -> Option<u64>`, `Queue.prev(mut q) -> Option<u64>`, `Queue.jump(mut q, i: u64) -> bool`.
 Values are track numbers from 0. Shuffle and repeat belong to stage 2.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```blood
 test "a queue walks forward and stops at the end" {
@@ -134,10 +134,10 @@ test "an empty queue has nothing, and jumping past the end changes nothing" {
 }
 ```
 
-- [ ] **Step 2:** Run `blood test core`. Expected: refused, `Queue` is not defined.
-- [ ] **Step 3:** Implement the functions above.
-- [ ] **Step 4:** Run `blood test core`. Expected: `passed=4 failed=0`.
-- [ ] **Step 5:** Commit `feat(core): add the queue`
+- [x] **Step 2:** Run `blood test core`. Expected: refused, `Queue` is not defined.
+- [x] **Step 3:** Implement the functions above.
+- [x] **Step 4:** Run `blood test core`. Expected: `passed=4 failed=0`.
+- [x] **Step 5:** Commit `feat(core): add the queue`
 
 ### Task 3: Buffer, clock and the null output
 
@@ -153,7 +153,7 @@ The null output runs at 48,000 Hz on its own thread, takes 480 frames every 10 m
 `engine.c` provides `now_ns` for all three systems, and `render(float *dst, uint32_t frames, uint64_t heard_ns)`, which the null output
 calls now and each real output calls from task 6. Until then `es_out_open(0)` returns 0. `now_ns` must be the clock Blood's window uses for frame times; the spike's README and `port.c` show which one that is on each system.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```blood
 test "a position is found in the right track" {
@@ -176,10 +176,10 @@ Then, in `sound/device_tests.blood`, each providing `Out`:
 | `"dropped sound is never heard"` | push 1 s of 440 Hz, `drop()`, push 1 s of silence: from 20 ms after the drop the tape is silent |
 | `"an empty buffer is counted"` | play with nothing pushed after the first 4,800 frames: `gaps() > 0` |
 
-- [ ] **Step 2:** Run `blood test sound`. Expected: refused, names not defined.
-- [ ] **Step 3:** Implement. One writer and one reader share the buffer through atomic counters. The clock is a sequence lock over (position, time), as in the spike's `ear_heard`.
-- [ ] **Step 4:** Run `blood test sound`. Expected: all pass. Run it 20 times; expected: no failures.
-- [ ] **Step 5:** Commit `feat(sound): add the buffer, clock and null output`
+- [x] **Step 2:** Run `blood test sound`. Expected: refused, names not defined.
+- [x] **Step 3:** Implement. One writer and one reader share the buffer through atomic counters. The clock is a sequence lock over (position, time), as in the spike's `ear_heard`.
+- [x] **Step 4:** Run `blood test sound`. Expected: all pass. Run it 20 times; expected: no failures.
+- [x] **Step 5:** Commit `feat(sound): add the buffer, clock and null output`
 
 ### Task 4: Decoding
 
@@ -193,7 +193,7 @@ Test files, all made from one generated 6 s, 44,100 Hz stereo piece (264,600 fra
 `mono.wav`, `hires.flac` (96 kHz, 24-bit), `surround.wav` (5.1); `empty.mp3` (0 bytes); `cut.flac` (first half of the bytes);
 `notes.mp3` (a text file); and a copy of `a.wav` named `Żółć – 日本 🎵.wav`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -205,10 +205,10 @@ Test files, all made from one generated 6 s, 44,100 Hz stereo piece (264,600 fra
 | `"any file name opens"` | the accented and emoji name opens, and so does a path over 260 characters built in a temp folder |
 | `"bad files say why"` | `empty.mp3`, `notes.mp3` and a missing file return 0 from `open`, each with a non-empty `source_error()`; `cut.flac` opens, plays what is there and ends |
 
-- [ ] **Step 2:** Run `blood test sound`. Expected: refused, `Source` is not defined.
-- [ ] **Step 3:** Implement with AudioToolbox, FFmpeg and Media Foundation. More than two channels fold down to stereo; mono goes to both sides. MP3 and AAC add silence at each end: remove it, reading the LAME and iTunSMPB notes ourselves on any system whose decoder does not. Windows paths use the `\\?\` form.
-- [ ] **Step 4:** Run `tools/check.sh` on all three systems. Expected: all pass on each.
-- [ ] **Step 5:** Commit `feat(sound): decode MP3, AAC, FLAC and WAV`
+- [x] **Step 2:** Run `blood test sound`. Expected: refused, `Source` is not defined.
+- [x] **Step 3:** Implement with AudioToolbox, FFmpeg and Media Foundation. More than two channels fold down to stereo; mono goes to both sides. MP3 and AAC add silence at each end: remove it, reading the LAME and iTunSMPB notes ourselves on any system whose decoder does not. Windows paths use the `\\?\` form.
+- [x] **Step 4:** Run `tools/check.sh` on all three systems. Expected: all pass on each.
+- [x] **Step 5:** Commit `feat(sound): decode MP3, AAC, FLAC and WAV`
 
 ### Task 5: The feeder
 
@@ -237,7 +237,7 @@ pub fn feed(
 The channels and the lock are separate parameters on purpose: Blood refuses to share a struct that holds them with a task.
 Callers use `Channel.new(16)` for commands and `Channel.new(64)` for news, and run it with `fork { sound.feed(...) ?? () }`.
 
-- [ ] **Step 1: Write the failing tests**, all on the null output
+- [x] **Step 1: Write the failing tests**, all on the null output
 
 | Test | Asserts |
 |---|---|
@@ -248,10 +248,10 @@ Callers use `Channel.new(16)` for commands and `Channel.new(64)` for news, and r
 | `"a bad file does not stop the music"` | `Open empty.mp3`, `Then a.wav`: news is `Failed` for the first with a reason, then `Started` for the second |
 | `"the end is announced once"` | after the last track: exactly one `Ended`, sent when the last sample is heard |
 
-- [ ] **Step 2:** Run `blood test sound -k feeder`. Expected: refused, `feed` is not defined.
-- [ ] **Step 3:** Implement. Each turn: take every waiting command (keeping only the last seek), then push up to 2,048 frames, or sleep 5 ms if they do not fit. Resample with two `audio.MonoResampler`s, and keep them across a join when both tracks have the same rate, so there is no seam. After a drop, start new marks at `Out.pushed()`.
-- [ ] **Step 4:** Run `tools/check.sh` on all three systems. Expected: all pass.
-- [ ] **Step 5:** Commit `feat(sound): feed the output from a background task`
+- [x] **Step 2:** Run `blood test sound -k feeder`. Expected: refused, `feed` is not defined.
+- [x] **Step 3:** Implement. Each turn: take every waiting command (keeping only the last seek), then push up to 2,048 frames, or sleep 5 ms if they do not fit. Resample with two `audio.MonoResampler`s, and keep them across a join when both tracks have the same rate, so there is no seam. After a drop, start new marks at `Out.pushed()`.
+- [x] **Step 4:** Run `tools/check.sh` on all three systems. Expected: all pass.
+- [x] **Step 5:** Commit `feat(sound): feed the output from a background task`
 
 ### Task 6: Real speakers
 
@@ -260,12 +260,12 @@ Callers use `Channel.new(16)` for commands and `Channel.new(64)` for news, and r
 **Consumes:** `feed`, `Out`, `Queue`. **Produces:** `earshine FILE... [--volume 0..1] [--seconds N] [--report]`. `--report` prints gaps, time to
 first sound, memory in use (on Windows the private working set, not commit), and CPU.
 
-- [ ] **Step 1: Write the failing test.** Add `es_out_fake_change(uint32_t rate)` to the null output, for tests only. `"a device change keeps the place"`: playing `whole.wav`, change to 44,100 Hz at 2 s; sound resumes within 500 ms, at the same second ± 0.1, at the right pitch.
-- [ ] **Step 2:** Run `blood test sound -k "device change"`. Expected: fails.
-- [ ] **Step 3:** Implement the feeder's side: when `Out.changed()` returns a rate, remember what was heard, drop, rebuild the resamplers and carry on from there.
-- [ ] **Step 4:** Implement output on each system: Core Audio's default output unit; PipeWire; WASAPI shared mode, reopening on `AUDCLNT_E_DEVICE_INVALIDATED` and when the default device changes.
-- [ ] **Step 5:** On each system, at volume 0, play all four formats for 20 s with `--report`. Expected: `gaps 0`.
-- [ ] **Step 6:** Commit `feat: play through the speakers on all three systems`
+- [x] **Step 1: Write the failing test.** Add `es_out_fake_change(uint32_t rate)` to the null output, for tests only. `"a device change keeps the place"`: playing `whole.wav`, change to 44,100 Hz at 2 s; sound resumes within 500 ms, at the same second ± 0.1, at the right pitch.
+- [x] **Step 2:** Run `blood test sound -k "device change"`. Expected: fails.
+- [x] **Step 3:** Implement the feeder's side: when `Out.changed()` returns a rate, remember what was heard, drop, rebuild the resamplers and carry on from there.
+- [x] **Step 4:** Implement output on each system: Core Audio's default output unit; PipeWire; WASAPI shared mode, reopening on `AUDCLNT_E_DEVICE_INVALIDATED` and when the default device changes.
+- [x] **Step 5:** On each system, at volume 0, play all four formats for 20 s with `--report`. Expected: `gaps 0`.
+- [x] **Step 6:** Commit `feat: play through the speakers on all three systems`
 
 ### Task 7: The plain window
 
@@ -277,7 +277,7 @@ N and P change track. Styling is stage 2's job; use Blood's defaults.
 
 `pub fn on(mut a: App, m: Msg)` and `pub fn clock(seconds: f64) -> str` hold all the logic, so they are tested without a window.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```blood
 test "times read like a player" {
@@ -291,10 +291,10 @@ Also: `"a track that ends moves on"` (after `Started` for track 2, `App` shows t
 `"a failed track says so and moves on"` (the message contains the file's name and the reason);
 `"names come from the file name"` (`/m/a.b.mp3` and `C:\m\a.b.mp3` both show `a.b`).
 
-- [ ] **Step 2:** Run `blood test app`. Expected: refused, names not defined.
-- [ ] **Step 3:** Implement. Set `MESA_VK_WSI_PRESENT_MODE=mailbox` before the window opens on Linux, with a comment pointing to the spike's README.
-- [ ] **Step 4:** Run `tools/check.sh` on all three systems, then open the app on each and save a picture of the window with Blood's own `screenshot`. Expected: the time moves and the controls work.
-- [ ] **Step 5:** Commit `feat: add the first window`
+- [x] **Step 2:** Run `blood test app`. Expected: refused, names not defined.
+- [x] **Step 3:** Implement. Set `MESA_VK_WSI_PRESENT_MODE=mailbox` before the window opens on Linux, with a comment pointing to the spike's README.
+- [x] **Step 4:** Run `tools/check.sh` on all three systems, then open the app on each and save a picture of the window with Blood's own `screenshot`. Expected: the time moves and the controls work.
+- [x] **Step 5:** Commit `feat: add the first window`
 
 ### Task 8: Measure, listen, decide
 
