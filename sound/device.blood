@@ -15,6 +15,14 @@ pub shareable extern service Out {
     fn pushed() -> u64 = "es_out_pushed"
     fn unpush(from: u64) -> u32 = "es_out_unpush"
     fn drop() = "es_out_drop"
+    /// Copies what was pushed from position `from` on, heard already or not. Gives the number of frames; 0 when that is no
+    /// longer, or not yet, there.
+    fn ahead(from: u64, mut stereo: [f32]) -> u64 = "es_out_ahead"
+    /// From where on pushed sound was replaced since the last question, or `u64.MAX`. Ask before `ahead`, and nothing old is
+    /// kept by mistake.
+    fn redone() -> u64 = "es_out_redone"
+    /// Where the sound goes on after the last `drop`: what lies before it is not heard any more.
+    fn dropped() -> u64 = "es_out_dropped"
     fn finish() = "es_out_finish"
     fn heard(at_ns: u64) -> i64 = "es_out_heard"
     fn peek(mut stereo: [f32]) -> u32 = "es_out_peek"

@@ -13,6 +13,9 @@ uint64_t es_out_space(void);    // frames that fit now
 uint64_t es_out_push(const float *stereo, size_t floats);  // frames taken
 uint64_t es_out_pushed(void);        // position the next pushed frame will get
 uint32_t es_out_unpush(uint64_t from);  // takes back frames from position `from` on. 0 when they are due too soon for that
+uint64_t es_out_ahead(uint64_t from, float *stereo, size_t floats);  // copies pushed frames, heard or not; how many. 0: not there
+uint64_t es_out_redone(void);        // from where on pushed frames were replaced since the last question, or UINT64_MAX
+uint64_t es_out_dropped(void);       // where the sound goes on after the last drop
 void es_out_drop(void);              // fade 5 ms, then forget everything not yet heard
 void es_out_finish(void);            // nothing follows, so running empty is the end and not a gap
 int64_t es_out_heard(uint64_t at_ns);  // position heard at that time; holds while paused; -1 before the first sound

@@ -17,6 +17,7 @@
 static float ring[FRAMES * 2];
 static _Atomic uint64_t wr, rd;    // positions: the next frame to push, the next to play
 static _Atomic uint64_t drop_to;   // everything before this is to be forgotten
+static _Atomic uint64_t redone = UINT64_MAX;  // from here on pushed sound was replaced, for es_out_redone
 static _Atomic uint32_t playing, finished;
 static _Atomic float volume = 1;
 static _Atomic uint64_t gaps;
@@ -251,6 +252,7 @@ uint32_t es_out_open(uint32_t k) {
     atomic_store(&wr, 0);
     atomic_store(&rd, 0);
     atomic_store(&drop_to, 0);
+    atomic_store(&redone, UINT64_MAX);
     atomic_store(&playing, 0);
     atomic_store(&finished, 0);
     atomic_store(&gaps, 0);
@@ -358,7 +360,25 @@ uint32_t es_out_unpush(uint64_t from) {
     if (from < (due > drop ? due : drop) + atomic_load(&rate) / 10) return 0;
     atomic_store_explicit(&finished, 0, memory_order_release);
     atomic_store_explicit(&wr, from, memory_order_release);
+    // Told only now: whoever hears of it earlier could read the old sound once more and keep it.
+    uint64_t was = atomic_load(&redone);
+    while (from < was && !atomic_compare_exchange_weak(&redone, &was, from)) {}
     return 1;
+}
+
+uint64_t es_out_redone(void) { return atomic_exchange(&redone, UINT64_MAX); }
+uint64_t es_out_dropped(void) { return atomic_load_explicit(&drop_to, memory_order_acquire); }
+
+uint64_t es_out_ahead(uint64_t from, float *stereo, size_t floats) {
+    uint64_t n = floats / 2, w = atomic_load_explicit(&wr, memory_order_acquire);
+    if (from >= w || w - from > FRAMES) return 0;
+    if (n > w - from) n = w - from;
+    for (uint64_t i = 0; i < n; i++) memcpy(stereo + i * 2, ring + (from + i) % FRAMES * 2, 2 * sizeof *ring);
+    // Written over meanwhile? A push may be under way: it writes first and raises `wr` after.
+    atomic_thread_fence(memory_order_acquire);
+    w = atomic_load_explicit(&wr, memory_order_relaxed);
+    uint64_t r = atomic_load_explicit(&rd, memory_order_relaxed), top = (w < r ? w : r) + ROOM;
+    return (top > w ? top : w) <= from + FRAMES ? n : 0;
 }
 
 uint32_t es_out_peek(float *stereo, size_t floats) {

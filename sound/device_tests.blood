@@ -434,3 +434,114 @@ fn noise(frames: u64) -> Vec<f32> {
     }
     out
 }
+
+/// Frame `i` of a sound in which no two frames are alike.
+fn ramp(from: u64, frames: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in from..from + frames {
+        out.push((i % 4096).to_f32() / 8192.0)
+        out.push(0.0 - (i / 4096 % 64).to_f32() / 128.0)
+    }
+    out
+}
+
+test "sound can be read before it is heard" {
+    provide { Out } {
+        assert Out.open(OUT_NULL) == 48000
+        defer Out.close()
+        assert Out.push(ramp(0, 30000)) == 30000
+        let got: Vec<f32> = Vec.filled(2 * 30000, 9.0)
+        assert Out.ahead(0, mut got) == 30000
+        assert got == ramp(0, 30000)
+        let some: Vec<f32> = Vec.filled(2 * 512, 9.0)
+        assert Out.ahead(12345, mut some) == 512
+        assert some == ramp(12345, 512)
+    }
+}
+
+test "what is not there is not made up" {
+    provide { Out, std.tasks.PoolTasks } {
+        assert Out.open(OUT_NULL) == 48000
+        defer Out.close()
+        let got: Vec<f32> = Vec.filled(2 * 512, 9.0)
+        assert Out.ahead(0, mut got) == 0
+        let _ = Out.push(ramp(0, 700))
+        assert Out.ahead(600, mut got) == 100
+        assert Out.ahead(700, mut got) == 0 && Out.ahead(5000, mut got) == 0
+        assert got[200] == 9.0
+        // Two buffers' worth later the beginning is long written over.
+        Out.play(1)
+        let sent: u64 = 700
+        while sent < 200000 {
+            sent += Out.push(ramp(sent, 4096))
+            if Out.space() == 0 { Out.drop() }
+            wait_ms(1)
+        }
+        assert Out.ahead(0, mut got) == 0
+        assert Out.ahead(sent - 512, mut got) == 512 && got == ramp(sent - 512, 512)
+    }
+}
+
+test "a changed end is told" {
+    provide { Out } {
+        assert Out.open(OUT_NULL) == 48000
+        defer Out.close()
+        assert Out.redone() == std.u64.MAX
+        let _ = Out.push(ramp(0, 20000))
+        assert Out.redone() == std.u64.MAX
+        assert Out.unpush(9000) == 1
+        let _ = Out.push(ramp(50000, 1000))
+        assert Out.unpush(9500) == 1  // the lowest of several counts
+        let _ = Out.push(ramp(60000, 100))
+        assert Out.redone() == 9000
+        assert Out.redone() == std.u64.MAX
+        let got: Vec<f32> = Vec.filled(2 * 1000, 0.0)
+        assert Out.ahead(9000, mut got) == 600
+        assert got[0..1000] == ramp(50000, 500)[0..1000]
+        assert got[1000..1200] == ramp(60000, 100)[0..200]
+        // Refused, so nothing changed.
+        assert Out.unpush(100) == 0 && Out.redone() == std.u64.MAX
+    }
+}
+
+test "a seek is told" {
+    provide { Out } {
+        assert Out.open(OUT_NULL) == 48000
+        defer Out.close()
+        assert Out.dropped() == 0
+        let _ = Out.push(ramp(0, 5000))
+        Out.drop()
+        assert Out.dropped() == 5000
+        let _ = Out.push(ramp(7, 300))
+        assert Out.dropped() == 5000
+        let got: Vec<f32> = Vec.filled(2 * 300, 0.0)
+        assert Out.ahead(5000, mut got) == 300 && got == ramp(7, 300)
+    }
+}
+
+test "reading while it plays" {
+    provide { Out, std.tasks.PoolTasks } {
+        assert Out.open(OUT_NULL) == 48000
+        defer Out.close()
+        let sent = Out.push(ramp(0, 4096))
+        let tape = start()
+        let song: Vec<f32> = []
+        let buf: Vec<f32> = Vec.filled(2 * 512, 0.0)
+        let until = Out.now() + 10000000000
+        while Out.now() < until {
+            sent += Out.push(ramp(sent, 2048))
+            for _ in 0..8 {
+                let n = Out.ahead(song.len() / 2, mut buf)
+                if n == 0 { break }
+                for i in 0..n * 2 { song.push(buf[i]) }
+            }
+            wait_ms(2)
+        }
+        collect(mut tape)
+        assert Out.gaps() == 0
+        let played = tape.len() / 2
+        assert played > 400000 && song.len() >= tape.len()
+        // The first 5 ms are a fade.
+        assert tape[300 * 2..played * 2] == song[300 * 2..played * 2]
+    }
+}
