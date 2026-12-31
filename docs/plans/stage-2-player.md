@@ -332,11 +332,11 @@ position, previous, play/pause, stop, next, shuffle, repeat, volume, the list, i
 - **Loading:** tracks appear as they are found, with a count and a way to stop. Names replace file names as they are read, without the rows moving.
 - **Mistakes:** a missing or broken track keeps a mark, and its reason is shown when it is selected. When nothing in the list can be played, that stays on screen, not for 8 seconds.
 
-- [ ] **Step 1: Write the failing tests:** one per row of the table; `"Space presses the button Tab reached"`; `"the bars work from the keyboard"`; one each for the empty, loading, missing, broken and nothing-plays states, asserting the exact words shown.
-- [ ] **Step 2:** Run `blood test app -k "key"`. Expected: fails.
-- [ ] **Step 3:** Implement. Write the texts in plain words that say what to do next.
-- [ ] **Step 4:** Use the whole app without a mouse, on each system. With VoiceOver on the Mac and Narrator on Windows, every control says its name and state.
-- [ ] **Step 5:** Run `tools/check.sh` on all three systems. Commit `feat: work from the keyboard, and say what is going on`
+- [x] **Step 1: Write the failing tests:** one per row of the table; `"Space presses the button Tab reached"`; `"the bars work from the keyboard"`; one each for the empty, loading, missing, broken and nothing-plays states, asserting the exact words shown.
+- [x] **Step 2:** Run `blood test app -k "key"`. Expected: fails.
+- [x] **Step 3:** Implement. Write the texts in plain words that say what to do next.
+- [x] **Step 4:** Use the whole app without a mouse, on each system. With VoiceOver on the Mac and Narrator on Windows, every control says its name and state. (Checked through what both read from the window, not by listening.)
+- [x] **Step 5:** Run `tools/check.sh` on all three systems. Commit `feat: work from the keyboard, and say what is going on`
 
 ### Task 9: Media keys
 

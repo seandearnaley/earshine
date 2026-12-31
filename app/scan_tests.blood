@@ -201,3 +201,18 @@ test "a cover comes small and square" {
     let (_, none) = square([1, 2, 3])
     assert none == 0
 }
+
+test "a playlist file is not replaced when its ending was added here" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let path = "${dir.path()}/evening.m3u8"
+        write_text(path, "old")
+        let no = answer_to(.Write { path: path.clone(), text: "new", fresh: true })
+        assert no is .Unsaved { why } && why == "evening.m3u8 is already there. Save again under that whole name to replace it."
+        assert text_of(path) == "old"
+        assert answer_to(.Write { path: path.clone(), text: "new", fresh: false }) is .Written { .. }
+        assert text_of(path) == "new"
+        assert answer_to(.Write { path: "${dir.path()}/night.m3u8", text: "x", fresh: true }) is .Written { name } && name == "night.m3u8"
+        std.r#test.TempDir.close(move dir)?
+    }
+}

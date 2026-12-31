@@ -164,8 +164,8 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
     let frames: Vec<u64> = []
     let down = true
     let picture: u64 = 0  // the number of the cover the window has
-    while r.next(mut a, shell, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut _c =>
-        on(mut a, m)
+    while r.next(mut a, shell, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut c =>
+        update(mut a, move m, mut c)
         pass_on(mut a, l)
     }) {
         if !r.is_open(.Main) {
@@ -209,6 +209,10 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         if a.dialog is .Some(d) {
             a.dialog = .None
             match d { .Files => desk.pick_files(), .Folder => desk.pick_folder(), .Save => desk.pick_save("Playlist") }
+        }
+        if a.aloud != "" {
+            let _ = r.with_window(.Main) { mut w => let _ = w.a11y_announce(a.aloud, false) }
+            a.aloud = ""
         }
         if a.art.number != picture {
             picture = a.art.number

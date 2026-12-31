@@ -169,7 +169,7 @@ test "the volume moves in steps and stays in range" {
 
 fn press(mut a: App, mut w: ui.Scene<Msg>, key: ui.KeyIn) {
     w.input_with(mut a, .Key { key }, draw, { mut a, move m, move c =>
-        on(mut a, m)
+        update(mut a, m, mut c)
         move c
     })
 }
@@ -187,8 +187,6 @@ test "keys and buttons do what they say" {
     assert a.at == 5.0
     press(mut a, mut w, .Left)
     assert a.at == 0.0
-    press(mut a, mut w, .Down)
-    assert std.f64.abs(a.volume - 0.95) < 0.000001
     press(mut a, mut w, .Char { ch: 'n' })
     assert a.name() == "two"
     press(mut a, mut w, .Char { ch: 'p' })
@@ -201,10 +199,7 @@ fn press_at(mut a: App, mut w: ui.Scene<Msg>, bar: ui.Id, part: f32) needs { std
     assert !(place is .None)
     let r = place ?? ui.Rect.zero()
     for input in [ui.Input.Down { x: r.x + r.w * part, y: r.y + r.h / 2.0 }, ui.Input.Up { x: r.x + r.w * part, y: r.y + r.h / 2.0 }] {
-        w.input_with(mut a, input, draw, { mut a, move m, move c =>
-            on(mut a, m)
-            move c
-        })
+        send_input(mut a, mut w, input)
     }
 }
 
@@ -261,7 +256,7 @@ test "nothing to play does nothing" {
     let a = App.new(Session {}, 1)
     for m in [Msg.Toggle, .Next, .Previous, .Skip { by: 5.0 }, .SeekTo { seconds: 3.0 }, .Shuffle, .Repeat, .Undo, .Tick, .Remove { ids: [1] }, .Play { id: 1 }] { on(mut a, m) }
     assert !a.playing && a.out.is_empty() && a.name() == "Earshine"
-    assert a.note() == "Drop music files or a folder here."
+    assert a.note() == ""
 }
 
 fn files(mut a: App, round: u64, paths: [str]) { on(mut a, .Found { found: .Files { round, paths: std.slice.to_vec(paths) } }) }
@@ -270,7 +265,7 @@ fn done(mut a: App, round: u64) { on(mut a, .Found { found: .Done { round, skipp
 test "dropped files go to the end, and nothing starts by itself" {
     let a = App.new(Session {}, 1)
     on(mut a, .Desk { event: .Drop { paths: ["/m"], x: 1.0, y: 1.0 } })
-    assert a.asks == [.Find { round: 1, paths: ["/m"] }] && a.note() == "Looking for music…"
+    assert a.asks == [.Find { round: 1, paths: ["/m"] }]
     files(mut a, 1, ["/m/1.mp3", "/m/2.mp3"])
     files(mut a, 1, ["/m/3.mp3"])
     done(mut a, 1)

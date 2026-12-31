@@ -325,11 +325,14 @@ test "a click in the window chooses a row, a second plays it" {
     assert a.name() == "Song 2"
 }
 
+/// The window draws again before the next input.
 fn send_input(mut a: App, mut w: ui.Scene<Msg>, input: ui.Input) {
     w.input_with(mut a, input, draw, { mut a, move m, move c =>
-        on(mut a, m)
+        update(mut a, m, mut c)
         move c
     })
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
 }
 
 test "files dropped on a row land there" {
@@ -394,7 +397,7 @@ test "the list is saved where the person says" {
     on(mut a, .Ask { dialog: .Files })
     assert a.dialog == .None
     on(mut a, .Desk { event: .Picked { paths: ["/m/evening"] } })
-    assert a.asks == [.Write { path: "/m/evening.m3u8", text: "#EXTM3U\n#EXTINF:200,Band - Song 0\n0.mp3\n#EXTINF:200,Band - Song 1\n1.mp3\n" }]
+    assert a.asks == [.Write { path: "/m/evening.m3u8", fresh: true, text: "#EXTM3U\n#EXTINF:200,Band - Song 0\n0.mp3\n#EXTINF:200,Band - Song 1\n1.mp3\n" }]
     on(mut a, .Found { found: .Written { name: "evening.m3u8" } })
     assert a.message == "Saved as evening.m3u8."
     // The next dialog adds files again. A closed one leaves everything as it is.

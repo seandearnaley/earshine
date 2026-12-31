@@ -7,8 +7,8 @@ pub enum Ask {
     Find { round: u64, paths: Vec<str> }
     Read { id: u64, path: str }
     Cover { id: u64, path: str }
-    /// Saves a playlist file.
-    Write { path: str, text: str }
+    /// Saves a playlist file. `fresh`: only when there is none of that name.
+    Write { path: str, text: str, fresh: bool }
     /// Forget everything that is still to be found.
     Stop
 }
@@ -199,8 +199,11 @@ fn answer_to(a: Ask) -> Found needs { std.sys.Fs } {
             let (rgba, side) = square((tags.cover(path) ?? .None) ?? [])
             .Cover { id, rgba, side }
         }
-        .Write { path, text } => {
+        .Write { path, text, fresh } => {
             let name = std.path.file_name_in(std.path.host_flavor(), path) ?? path.clone()
+            if fresh && (std.sys.Fs.exists(path) ?? false) {
+                return .Unsaved { why: "${name} is already there. Save again under that whole name to replace it." }
+            }
             std.sys.Fs.write_durable(path, std.bytes.of_str(text), .Stable) catch { _ => return .Unsaved { why: "${name} could not be saved there. Try another folder." } }
             .Written { name }
         }

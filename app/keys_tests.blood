@@ -1,0 +1,499 @@
+namespace earshine
+
+const NONE: ui.Mods = ui.Mods {}
+const SHIFT: ui.Mods = ui.Mods { shift: true }
+const CMD: ui.Mods = ui.Mods { cmd: true }
+const ALT: ui.Mods = ui.Mods { opt: true }
+
+fn strike(mut a: App, mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods) { send_input(mut a, mut w, .Key { key, mods }) }
+
+fn letter(mut a: App, mut w: ui.Scene<Msg>, ch: u32) { strike(mut a, mut w, .Char { ch }, NONE) }
+
+fn chosen(a: App) -> Vec<u64> { a.list.picked(a.player.list.ids()) }
+
+/// Presses Tab until this control has the keys. False when it never gets them.
+fn tab_to(mut a: App, mut w: ui.Scene<Msg>, way: str) -> bool {
+    for _ in 0..30 {
+        strike(mut a, mut w, .Tab, NONE)
+        if w.focused() == at_way(way) { return true }
+    }
+    false
+}
+
+/// What a screen reader says there, and what a sighted person reads.
+fn says(w: ui.Scene<Msg>, way: str) -> str { w.a11y.speak(at_way(way)) }
+
+test "keys: play, stop, next and previous" {
+    let a = full(3)
+    let w = shown(mut a, 880.0, 600.0)
+    strike(mut a, mut w, .Space, NONE)
+    assert !a.playing
+    strike(mut a, mut w, .Space, NONE)
+    on(mut a, .Heard { id: now(a), seconds: 50.0 })
+    letter(mut a, mut w, 'v')
+    assert !a.playing && a.at == 0.0
+    letter(mut a, mut w, 'n')
+    assert a.name() == "Song 1"
+    letter(mut a, mut w, 'p')
+    assert a.name() == "Song 0"
+    // Caps Lock makes no difference.
+    letter(mut a, mut w, 'N')
+    assert a.name() == "Song 1"
+}
+
+test "keys: 5 seconds back and on" {
+    let a = full(3)
+    let w = shown(mut a, 880.0, 600.0)
+    strike(mut a, mut w, .Right, NONE)
+    strike(mut a, mut w, .Right, NONE)
+    assert a.at == 10.0
+    strike(mut a, mut w, .Left, NONE)
+    assert a.at == 5.0
+}
+
+test "keys: moving in the list" {
+    let a = full(100)
+    let w = shown(mut a, 880.0, 600.0)
+    // It begins at the track that plays.
+    strike(mut a, mut w, .Down, NONE)
+    assert chosen(a) == [1] && a.volume == 1.0
+    strike(mut a, mut w, .Down, NONE)
+    strike(mut a, mut w, .Down, NONE)
+    strike(mut a, mut w, .Up, NONE)
+    assert chosen(a) == [2]
+    strike(mut a, mut w, .Down, SHIFT)
+    strike(mut a, mut w, .Down, SHIFT)
+    assert chosen(a) == [2, 3, 4]
+    strike(mut a, mut w, .Up, SHIFT)
+    assert chosen(a) == [2, 3]
+    strike(mut a, mut w, .Home, SHIFT)
+    assert chosen(a) == [1, 2]
+    // The row comes into view, and no further.
+    strike(mut a, mut w, .End, NONE)
+    assert chosen(a) == [100] && a.list.top == a.list.most(100)
+    strike(mut a, mut w, .Down, NONE)
+    assert chosen(a) == [100]
+    strike(mut a, mut w, .Home, NONE)
+    assert chosen(a) == [1] && a.list.top == 0.0
+    strike(mut a, mut w, .Up, NONE)
+    assert chosen(a) == [1]
+    // 232 points are 8 whole rows: a page keeps one of them.
+    strike(mut a, mut w, .PageDown, NONE)
+    assert chosen(a) == [8] && a.list.top == 0.0
+    strike(mut a, mut w, .PageDown, NONE)
+    assert chosen(a) == [15] && a.list.sees(14) && !a.list.sees(15)
+    strike(mut a, mut w, .PageUp, NONE)
+    assert chosen(a) == [8]
+    strike(mut a, mut w, .PageDown, SHIFT)
+    assert chosen(a) == [8, 9, 10, 11, 12, 13, 14, 15]
+}
+
+test "keys: after a click the list goes on from there" {
+    let a = full(10)
+    let _ = shown(mut a, 880.0, 600.0)
+    let ids = a.player.list.ids()
+    let _ = press_row(mut a.list, 4, false, false, ids)
+    let _ = a.list.on(.Go { to: .Down, extend: true, from: 1 }, ids)
+    assert a.list.picked(ids) == [5, 6]
+    let _ = a.list.on(.Go { to: .Down, extend: false, from: 1 }, ids)
+    assert a.list.picked(ids) == [7]
+}
+
+test "keys: Enter plays what is selected" {
+    let a = full(10)
+    let w = shown(mut a, 880.0, 600.0)
+    strike(mut a, mut w, .Enter, NONE)
+    assert a.name() == "Song 0"
+    for _ in 0..4 { strike(mut a, mut w, .Down, NONE) }
+    strike(mut a, mut w, .Enter, NONE)
+    assert a.name() == "Song 3" && a.playing
+}
+
+test "keys: louder and quieter" {
+    let a = full(3)
+    let w = shown(mut a, 880.0, 600.0)
+    letter(mut a, mut w, '-')
+    letter(mut a, mut w, '-')
+    assert std.f64.abs(a.volume - 0.9) < 0.000001
+    // On many keyboards + needs Shift, and its key without Shift is =.
+    strike(mut a, mut w, .Char { ch: '+' }, SHIFT)
+    assert std.f64.abs(a.volume - 0.95) < 0.000001
+    letter(mut a, mut w, '=')
+    letter(mut a, mut w, '+')
+    assert a.volume == 1.0
+}
+
+test "keys: shuffle and repeat" {
+    let a = full(3)
+    let w = shown(mut a, 880.0, 600.0)
+    letter(mut a, mut w, 's')
+    assert a.player.order.shuffles()
+    letter(mut a, mut w, 'r')
+    assert a.player.order.repeats() == .All
+}
+
+test "keys: Delete takes tracks out, and the next one is selected" {
+    let a = full(5)
+    let w = shown(mut a, 880.0, 600.0)
+    strike(mut a, mut w, .Delete, NONE)
+    assert a.player.list.len() == 5  // nothing was selected
+    for _ in 0..3 { strike(mut a, mut w, .Down, NONE) }
+    strike(mut a, mut w, .Delete, NONE)
+    assert a.player.list.ids() == [1, 2, 4, 5] && chosen(a) == [4]
+    strike(mut a, mut w, .Down, SHIFT)
+    strike(mut a, mut w, .Backspace, NONE)
+    assert a.player.list.ids() == [1, 2] && chosen(a) == [2]
+    strike(mut a, mut w, .Char { ch: 'z' }, CMD)
+    assert a.player.list.ids() == [1, 2, 4, 5]
+}
+
+test "keys: Alt and the arrows move what is selected" {
+    let a = full(5)
+    let w = shown(mut a, 880.0, 600.0)
+    strike(mut a, mut w, .Down, NONE)
+    strike(mut a, mut w, .Down, NONE)
+    strike(mut a, mut w, .Down, SHIFT)
+    assert chosen(a) == [2, 3]
+    strike(mut a, mut w, .Down, ALT)
+    assert a.player.list.ids() == [1, 4, 2, 3, 5] && chosen(a) == [2, 3]
+    strike(mut a, mut w, .Down, ALT)
+    strike(mut a, mut w, .Down, ALT)
+    assert a.player.list.ids() == [1, 4, 5, 2, 3]
+    strike(mut a, mut w, .Up, ALT)
+    assert a.player.list.ids() == [1, 4, 2, 3, 5]
+    for _ in 0..4 { strike(mut a, mut w, .Up, ALT) }
+    assert a.player.list.ids() == [2, 3, 1, 4, 5]
+}
+
+test "keys: a moved track stays in view" {
+    let a = full(50)
+    let w = shown(mut a, 880.0, 600.0)
+    strike(mut a, mut w, .Down, NONE)
+    for _ in 0..20 { strike(mut a, mut w, .Down, ALT) }
+    assert a.player.list.index_of(1) == .Some(20) && a.list.sees(20)
+}
+
+test "keys: with Cmd or Ctrl" {
+    let a = full(4)
+    let w = shown(mut a, 880.0, 600.0)
+    strike(mut a, mut w, .Char { ch: 'a' }, CMD)
+    assert chosen(a) == [1, 2, 3, 4]
+    for (ch, mods, dialog) in [(111u32, CMD, Dialog.Files), (79u32, ui.Mods { cmd: true, shift: true }, .Folder), (115u32, CMD, .Save)] {  // o, O and s
+        strike(mut a, mut w, .Char { ch }, mods)
+        assert a.dialog == .Some(dialog)
+        a.dialog = .None
+        on(mut a, .Desk { event: .NotPicked { why: "" } })
+    }
+    assert !a.player.order.shuffles()
+}
+
+test "Space presses the button Tab reached" {
+    let a = full(3)
+    let w = shown(mut a, 880.0, 600.0)
+    assert tab_to(mut a, mut w, "keys shuffle") && w.focus_visible()
+    strike(mut a, mut w, .Space, NONE)
+    assert a.player.order.shuffles() && a.playing
+    strike(mut a, mut w, .Enter, NONE)
+    assert !a.player.order.shuffles() && w.focused() == at_way("keys shuffle")
+    // The other keys still do what they always do.
+    letter(mut a, mut w, 'n')
+    strike(mut a, mut w, .Down, NONE)
+    assert a.name() == "Song 1" && chosen(a) == [2]
+}
+
+test "keys: a click keeps none of them" {
+    let a = full(3)
+    let w = shown(mut a, 880.0, 600.0)
+    press_at(mut a, mut w, at_way("keys shuffle"), 0.5)
+    assert a.player.order.shuffles() && w.focused().is_none()
+    strike(mut a, mut w, .Space, NONE)
+    assert a.player.order.shuffles() && !a.playing
+    // The same after a bar, a row and the list's bar.
+    press_at(mut a, mut w, at_way("keys loudness volume"), 0.5)
+    strike(mut a, mut w, .Right, NONE)
+    assert std.f64.abs(a.volume - 0.5) < 0.02 && a.at == 5.0
+    press_at(mut a, mut w, at_way("list"), 0.5)
+    assert w.focused().is_none()
+}
+
+test "the bars work from the keyboard" {
+    let a = full(3)
+    let w = shown(mut a, 880.0, 600.0)
+    assert tab_to(mut a, mut w, "keys loudness volume")
+    strike(mut a, mut w, .Left, NONE)
+    strike(mut a, mut w, .Down, NONE)
+    assert std.f64.abs(a.volume - 0.9) < 0.000001 && a.at == 0.0 && chosen(a).is_empty()
+    strike(mut a, mut w, .Up, NONE)
+    strike(mut a, mut w, .PageDown, NONE)
+    assert std.f64.abs(a.volume - 0.75) < 0.000001
+    strike(mut a, mut w, .Home, NONE)
+    assert a.volume == 0.0
+    strike(mut a, mut w, .End, NONE)
+    assert a.volume == 1.0
+    assert tab_to(mut a, mut w, "place")
+    strike(mut a, mut w, .Right, NONE)
+    strike(mut a, mut w, .Up, NONE)
+    assert a.at == 10.0 && a.volume == 1.0
+    strike(mut a, mut w, .PageUp, NONE)
+    assert a.at == 40.0
+    strike(mut a, mut w, .Home, NONE)
+    assert a.at == 0.0
+}
+
+test "keys: Tab goes through every control once" {
+    for (w, h) in SIZES {
+        let a = full(100)
+        let s = shown(mut a, w, h)
+        let want: Vec<ui.Id> = [at_way(x) for x in ["place", "keys previous", "keys play", "keys stop", "keys next", "keys shuffle", "keys repeat", "keys loudness volume", "list"]]
+        if w > 700.0 { for x in ["words files", "words folder", "words save"] { want.push(at_way(x)) } }
+        for i in 0..want.len() {
+            strike(mut a, mut s, .Tab, NONE)
+            if s.focused() != want[i] { same_text("stop ${i}", s.a11y.speak(s.focused()), s.a11y.speak(want[i])) }
+        }
+        strike(mut a, mut s, .Tab, NONE)
+        assert s.focused() == want[0]
+    }
+}
+
+test "every control says its name and state" {
+    let a = full(3)
+    on(mut a, .SetVolume { to: 0.35 })
+    on(mut a, .Heard { id: now(a), seconds: 65.0 })
+    let w = shown(mut a, 880.0, 600.0)
+    same_text("place", says(w, "place"), "Position, button, 1:05 of 3:20")
+    same_text("play", says(w, "keys play"), "Pause, button")
+    same_text("shuffle", says(w, "keys shuffle"), "Shuffle, switch")
+    same_text("repeat", says(w, "keys repeat"), "Repeat, button, off")
+    same_text("volume", says(w, "keys loudness volume"), "Volume, button, 35%")
+    same_text("save", says(w, "words save"), "Save playlist, button")
+    same_text("row", w.a11y.speak(row_id(0)), "Song 0, Band, 3:20, playing, list item, 1 of 3")
+    letter(mut a, mut w, 's')
+    letter(mut a, mut w, 'r')
+    strike(mut a, mut w, .End, NONE)
+    same_text("shuffle on", says(w, "keys shuffle"), "Shuffle, switch, checked")
+    same_text("repeat all", says(w, "keys repeat"), "Repeat, button, all")
+    same_text("last row", w.a11y.speak(row_id(2)), "Song 2, Band, 3:20, list item, selected, 3 of 3")
+    // Moving in the list is said aloud: the keys stay with the window, not with a row.
+    assert a.aloud == "Song 2, Band, 3:20, 3 of 3"
+}
+
+// ------------------------------------------------------------------ empty, loading, mistakes
+
+fn hold(mut a: App, ticks: u64) { for _ in 0..ticks { on(mut a, .Tick) } }
+
+test "an empty list says how to begin" {
+    for (w, h) in SIZES {
+        let a = App.new(Session {}, 1)
+        let s = shown(mut a, w, h)
+        same_text("title", says(s, "list empty title"), "Nothing to play yet, text")
+        same_text("how", says(s, "list empty how"), "Drop music files or a folder here, or add them:, text")
+        assert a.note() == ""
+        // Its buttons are the only ones of their kind, and all of it is inside the list.
+        assert s.rect_of(at_way("words files")) == .None
+        let l = s.rect_of(at_way("list")) ?? ui.Rect.zero()
+        for x in ["title", "how", "keys files", "keys folder"] {
+            let r = s.rect_of(at_way("list empty ${x}")) ?? ui.Rect.zero()
+            assert r.h > 0.0 && r.y > l.y && r.y + r.h < l.y + l.h && r.x > l.x && r.x + r.w < l.x + l.w
+        }
+        press_at(mut a, mut s, at_way("list empty keys folder"), 0.5)
+        assert a.dialog == .Some(.Folder)
+    }
+}
+
+test "an empty list lights up while files are over it" {
+    let a = App.new(Session {}, 1)
+    assert shown(mut a, 880.0, 600.0).rect_of(at_way("list lit")) == .None
+    on(mut a, .Desk { event: .Hover { x: 300.0, y: 400.0 } })
+    let s = shown(mut a, 880.0, 600.0)
+    assert !(s.rect_of(at_way("list lit")) is .None) && s.rect_of(at_way("list landing")) == .None
+    on(mut a, .Desk { event: .Leave })
+    assert shown(mut a, 880.0, 600.0).rect_of(at_way("list lit")) == .None
+}
+
+test "finding music shows a count and a way to stop" {
+    let a = App.new(Session {}, 1)
+    on(mut a, .Add { paths: ["/m"], play: false })
+    // What takes only a moment does not flash.
+    same_text("at first", says(shown(mut a, 880.0, 600.0), "list empty title"), "Nothing to play yet, text")
+    hold(mut a, FINDING_TICKS)
+    let s = shown(mut a, 880.0, 600.0)
+    same_text("nothing yet", says(s, "list empty title"), "Looking for music, text")
+    same_text("stop", says(s, "list empty keys stop"), "Stop looking, button")
+    let names: Vec<str> = []
+    for i in 0..1234 { names.push("/m/${i}.mp3") }
+    files(mut a, 1, names)
+    for (w, h) in SIZES {
+        let t = shown(mut a, w, h)
+        same_text("count", says(t, "list low finding count"), "Looking for music, 1,234 tracks so far, text")
+        // It covers no row.
+        let f = t.rect_of(at_way("list low finding")) ?? ui.Rect.zero()
+        let l = t.rect_of(at_way("list")) ?? ui.Rect.zero()
+        assert f.y == l.y + a.list.height.to_f32() && f.y + f.h == l.y + l.h
+        assert t.rect_of(row_id(0)) == .Some(ui.Rect.new(l.x, l.y, l.w, look.ROW.to_f32()))
+    }
+    let t = shown(mut a, 880.0, 600.0)
+    a.asks.clear()
+    press_at(mut a, mut t, at_way("list low finding stop"), 0.5)
+    // What was found stays.
+    assert a.asks[0] == .Stop && a.player.list.len() == 1234
+    files(mut a, 1, ["/m/late.mp3"])
+    assert a.player.list.len() == 1234 && shown(mut a, 880.0, 600.0).rect_of(at_way("list low finding")) == .None
+    assert a.list.height == 232.0
+}
+
+test "keys: Escape stops the finding" {
+    let a = full(2)
+    on(mut a, .Add { paths: ["/m"], play: false })
+    let w = shown(mut a, 880.0, 600.0)
+    a.asks.clear()
+    strike(mut a, mut w, .Escape, NONE)
+    assert a.asks == [.Stop]
+}
+
+test "stopping before anything was found still gives the last session back" {
+    let a = App.new(some_session(), 1)
+    on(mut a, .Add { paths: ["/new"], play: true })
+    on(mut a, .Press { button: .Enough, by: .Pointer })
+    assert !a.playing && a.out.len() == 1 && a.at == 7.25
+}
+
+test "names replace file names, and no row moves" {
+    let a = App.new(Session {}, 1)
+    on(mut a, .Add { paths: ["/m"], play: false })
+    files(mut a, 1, ["/m/01.mp3", "/m/02.mp3"])
+    done(mut a, 1)
+    let before = shown(mut a, 880.0, 600.0)
+    same_text("file name", before.a11y.speak(row_id(0)), "01, current, list item, 1 of 2")
+    on(mut a, .Found { found: .About { id: 1, info: core.Info { title: "Dawn", artist: "Ines", seconds: 61.0 }, state: .Ready, why: "" } })
+    let after = shown(mut a, 880.0, 600.0)
+    same_text("name", after.a11y.speak(row_id(0)), "Dawn, Ines, 1:01, current, list item, 1 of 2")
+    for i in 0..2u64 { for part in ["number", "name", "artist"] { assert after.rect_of(row_id(i).child(part)) is .Some(r) && before.rect_of(row_id(i).child(part)) is .Some(b) && r.x == b.x && r.y == b.y } }
+}
+
+fn about(mut a: App, id: u64, state: core.State, why: str) {
+    on(mut a, .Found { found: .About { id, info: core.Info {}, state, why: why.clone() } })
+}
+
+test "a missing track is marked, and says why when it is selected" {
+    let a = App.new(Session { tracks: [core.Track { id: 1, path: "/m/a.mp3" }, core.Track { id: 2, path: "/m/b.mp3" }] }, 1)
+    about(mut a, 1, .Missing, sound.GONE)
+    about(mut a, 2, .Ready, "")
+    let w = shown(mut a, 560.0, 360.0)
+    same_text("mark", w.a11y.speak(row_id(0)), "a, File not found, current, list item, 1 of 2")
+    strike(mut a, mut w, .Home, NONE)
+    same_text("why", w.a11y.speak(row_id(0)), "a, The file is not there any more., current, list item, selected, 1 of 2")
+    assert a.note() == ""
+}
+
+test "a broken track is marked, and says why when it is selected" {
+    for (w, h) in SIZES {
+        let a = full(2)
+        let long = "This is not a sound file Earshine can read."
+        a.player.list.set(2, core.Info { title: std.text.repeat("Long ", 30), artist: "Me", seconds: 9.0 }, .Broken, long)
+        let s = shown(mut a, w, h)
+        assert s.a11y.speak(row_id(1)).contains("Cannot be played")
+        strike(mut a, mut s, .End, NONE)
+        assert s.a11y.speak(row_id(1)).contains(long)
+        // All of it can be read, also in the narrow window.
+        let shows = s.rect_of(row_id(1).child("artist")) ?? ui.Rect.zero()
+        let r = s.rect_of(row_id(1)) ?? ui.Rect.zero()
+        assert shows.w >= long.len().to_f32() * 6.0 && shows.x + shows.w <= r.x + r.w
+    }
+}
+
+test "when nothing can be played, that stays on screen" {
+    let a = App.new(Session { tracks: [core.Track { id: 1, path: "/m/a.mp3" }, core.Track { id: 2, path: "/m/b.mp3" }] }, 1)
+    about(mut a, 1, .Missing, sound.GONE)
+    assert a.note() == ""
+    about(mut a, 2, .Missing, sound.GONE)
+    same_text("all gone", a.note(), "None of these files can be found. If they are on another drive, connect it and press Play.")
+    about(mut a, 2, .Broken, "This file cannot be read.")
+    same_text("mixed", a.note(), "Nothing in this list can be played. Select a track to see why.")
+    hold(mut a, MESSAGE_TICKS * 2)
+    same_text("later", a.note(), "Nothing in this list can be played. Select a track to see why.")
+    // One that works is enough.
+    files_added(mut a, ["/m/c.mp3"])
+    assert a.note() == ""
+    let one = playing(["/m/a.mp3"])
+    on(mut one, .News { news: .Failed { id: now(one), why: "The file is empty." } })
+    hold(mut one, MESSAGE_TICKS * 2)
+    same_text("one alone", one.note(), "a cannot be played. The file is empty.")
+}
+
+fn files_added(mut a: App, paths: [str]) {
+    on(mut a, .Add { paths: std.slice.to_vec(paths), play: false })
+    files(mut a, a.rounds, paths)
+    done(mut a, a.rounds)
+}
+
+test "a playlist never replaces another without asking" {
+    let a = full(1)
+    // The system's dialog has asked about the name it was given, not about the one with an ending.
+    for (name, fresh) in [("/m/evening", true), ("/m/evening.m3u8", false), ("/m/evening.M3U", false)] {
+        a.asks.clear()
+        on(mut a, .Ask { dialog: .Save })
+        a.dialog = .None
+        on(mut a, .Desk { event: .Picked { paths: [name.clone()] } })
+        assert a.asks[0] is .Write { fresh: f, .. } && f == fresh
+    }
+}
+
+fn same_text(what: str, got: str, want: str) needs { std.test.Asserts } { if got != want { std.test.fail_msg("${what}: got \"${got}\", not \"${want}\"") } }
+
+test "what Tab reached has a ring around it" {
+    for (w, h) in SIZES {
+        for count in [0u64, 100] {
+            let a = full(count)
+            let s = shown(mut a, w, h)
+            assert !ringed(s)
+            let first = ui.Id.none()
+            for i in 0u64..20 {
+                strike(mut a, mut s, .Tab, NONE)
+                if s.focused() == first { break }
+                if i == 0 { first = s.focused() }
+                if !ringed(s) { std.test.fail_msg("no ring: ${s.a11y.speak(s.focused())}") }
+            }
+            assert s.focused() == first
+            // A click takes the ring away.
+            press_at(mut a, mut s, at_way("keys loudness volume"), 0.97)
+            assert !ringed(s)
+        }
+    }
+}
+
+fn ringed(s: ui.Scene<Msg>) -> bool { s.slab.shown.focus_anchor != ui.NO_NODE }
+
+test "a screen reader meets no drawing" {
+    for count in [0u64, 100] {
+        let a = full(count)
+        let s = shown(mut a, 880.0, 600.0)
+        // The first frame tells all there is.
+        let nodes = s.a11y.update.nodes.clone()
+        assert nodes.len() > 15
+        for n in nodes {
+            if n.role == .Group && n.label_len == 0 && !nodes.any(|m| m.parent == n.id) {
+                std.test.fail_msg("a group without a name and with nothing in it at ${n.bounds.x}, ${n.bounds.y}: ${n.bounds.w} by ${n.bounds.h}")
+            }
+        }
+    }
+}
+
+test "what never played stands at its start, what played to its end" {
+    for bad in [true, false] {
+        let a = full(1)
+        on(mut a, .Play { id: 1 })
+        if bad {
+            on(mut a, .News { news: .Failed { id: now(a), why: sound.GONE } })
+        } else {
+            on(mut a, .News { news: .Started { id: now(a), seconds: 200.0 } })
+            for at in [0.0f64, 199.8] { on(mut a, .Heard { id: now(a), seconds: at }) }
+        }
+        // It asks what follows, gets nothing, and comes to the end.
+        on(mut a, .News { news: .Wants { after: now(a) } })
+        on(mut a, .News { news: .Ended })
+        // The end is heard a moment after it was sent.
+        hold(mut a, 1)
+        assert !a.playing && a.player.ended
+        same_text(if bad { "never played" } else { "played" }, clock(a.at), if bad { "0:00" } else { "3:20" })
+    }
+}

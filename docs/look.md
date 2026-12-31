@@ -32,6 +32,7 @@ does all the glowing. The glass is the thing to remember. Everything around it s
 | `slot` | `#7d888f` | the groove of a bar |
 | `position` | `#e08a1e` | the played part, and the line on its knob |
 | `list` | `#eceff1` | the list |
+| `strip` | `#dde2e5` | the line in the list while music is being found |
 | `selected` | `#c9d3d9` | selected rows |
 | `playing` | `#0d2b2a`, selected `#1d4a47` | the playing row |
 
@@ -106,9 +107,37 @@ Wide from 700 pt of width and 480 of height, narrow below. The window opens at 8
 - **List:** radius 6, a shadow inside its upper edge.
 - **Level display:** 44 columns of 7 lights, 5 high and 3 apart, deep sounds on the left. A light is 6 dB. The top two are amber. It
   shows the song itself, so the volume does not change it. After a stop it falls dark.
-- **Focus ring:** Blood's own, 1.5 wide in the colour of the text, 3.5 outside the key, the bar or the list. Only after a key was used,
-  never after a click.
+- **Focus ring:** Blood's own, 1.5 wide in the colour of the text, 3.5 outside the key, the knob or the list. Only for who came with
+  Tab: a click gives the keyboard back to the window. Blood draws it only around a box that names the control (`focus_for`).
 - **Landing line** while dragging: 2 high, `position` coloured, with a dot of 6 at its left end.
+
+## When there is nothing, or something is wrong
+
+- **Empty list:** in its middle "Nothing to play yet" (18, semibold), "Drop music files or a folder here, or add them:" and the keys
+  "Add files" and "Add folder". The bottom row is not there then. While files hover, a line of 3 in `position` goes around the list.
+- **Finding music:** nothing for the first 0.3 s. Then a strip of 42 at the bottom of the list with the count and a key "Stop". The
+  list is that much shorter meanwhile: no row is covered, none moves. In an empty list the words in the middle change instead.
+- **A track that cannot be played:** the row in `wrong`, with "File not found" or "Cannot be played" in place of the artist. Selected, it
+  gives the whole reason, which gets the room it needs: the length goes, and then the title gets shorter.
+- **Nothing in the list can be played:** the glass says so, and what to do, for as long as it is true. The position stays at the start.
+
+## Keys
+
+| Keys | |
+|---|---|
+| Space, V, N, P | play or pause, stop, next, previous |
+| Left, Right | 5 s back or on |
+| Up, Down, Page Up, Page Down, Home, End, with Shift to extend | move in the list. The first press starts at the playing track |
+| Enter | play the selected track |
+| `+`, `-` | volume by 5% |
+| S, R | shuffle, repeat |
+| Delete or Backspace, Alt+Up, Alt+Down | remove, move the selection |
+| Cmd or Ctrl with A, Z, O, Shift+O, S | select all, undo, add files, add a folder, save the playlist |
+| Escape | give up a drag, stop finding |
+| Tab, Shift+Tab | to the next control or the one before. There Space and Enter press it |
+| on a bar: arrows, Page Up, Page Down, Home, End | 5 s or 5%, 30 s or 20%, the start, the end |
+
+Every control has a name and a state for screen readers. What is only drawn is hidden from them (`v.decorative()`).
 
 ## Icons
 

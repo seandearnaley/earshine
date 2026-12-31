@@ -19,12 +19,23 @@ pub enum ListEvent {
     Fit { height: f64 }
     /// Time went by. Something held at an edge scrolls the rows.
     Pass { seconds: f64 }
+    /// By the keyboard. With `extend` the rows on the way are chosen too. `from` is the track to begin at when none was chosen.
+    Go { to: Go, extend: bool, from: u64 }
+    All
+    Enter
+    Remove
+    /// Moves what is chosen by one row.
+    Shift { down: bool }
 }
+
+@derive(Copy, Eq, Show)
+pub enum Go { Up, Down, PageUp, PageDown, Home, End }
 
 @derive(Eq, Show)
 pub enum ListAct {
     Play { id: u64 }
     Move { ids: Vec<u64>, at: u64 }
+    Remove { ids: Vec<u64> }
 }
 
 pub struct List {
@@ -35,6 +46,7 @@ pub struct List {
     pub landing: Option<u64> = .None
     priv chosen: Set<u64> = Set.new()
     priv anchor: u64 = 0          // where a Shift click starts from
+    priv cursor: u64 = 0          // where the arrow keys go on from
     priv press: Option<Press> = .None
     priv y: f64 = 0.0             // of what is held
 }
@@ -101,9 +113,81 @@ pub fn List.on(mut l: List, e: ListEvent, ids: [u64]) -> Option<ListAct> {
             l.scroll(l.top + part * EDGE_SPEED * seconds, ids)
             l.point(l.y, ids)
         }
+        .Go { to, extend, from } => l.go(to, extend, from, ids)
+        .All => {
+            let (anchor, cursor) = (l.anchor, l.cursor)
+            l.choose(ids)
+            if cursor != 0 {
+                l.anchor = anchor
+                l.cursor = cursor
+            }
+        }
+        .Enter => {
+            let picked = l.picked(ids)
+            if picked.is_empty() { return .None }
+            return .Some(.Play { id: if l.chosen.contains(l.cursor) { l.cursor } else { picked[0] } })
+        }
+        .Remove => {
+            let picked = l.picked(ids)
+            if picked.is_empty() { return .None }
+            // The next one takes its place, so that the key can be pressed again.
+            let last = place_in(ids, picked[picked.len() - 1]) ?? 0
+            let next: Option<u64> = if last + 1 < ids.len() { .Some(ids[last + 1]) } else { .None }
+            if next == .None { for id in ids { if !l.chosen.contains(id) { next = .Some(id) } } }
+            if next is .Some(id) { l.choose([id]) } else { l.choose([]) }
+            return .Some(.Remove { ids: move picked })
+        }
+        .Shift { down } => {
+            let picked = l.picked(ids)
+            if picked.is_empty() { return .None }
+            let first = place_in(ids, picked[0]) ?? 0
+            let last = place_in(ids, picked[picked.len() - 1]) ?? 0
+            let at = if down { std.num.min(last + 2, ids.len()) } else if first > 0 { first - 1 } else { 0 }
+            if same(ids, picked, at) { return .None }
+            return .Some(.Move { ids: move picked, at })
+        }
     }
     .None
 }
+
+priv fn List.go(mut l: List, to: Go, extend: bool, from: u64, ids: [u64]) {
+    if ids.is_empty() { return }
+    let end = ids.len() - 1
+    let page = std.num.max((l.height / look.ROW).to_u64(), 2) - 1
+    let here = place_in(ids, l.cursor)
+    let i = match to {
+        .Home => 0
+        .End => end
+        _ => if here is .Some(k) {
+            match to {
+                .Up => if k > 0 { k - 1 } else { 0 }
+                .PageUp => if k > page { k - page } else { 0 }
+                .PageDown => std.num.min(k + page, end)
+                _ => std.num.min(k + 1, end)
+            }
+        } else {
+            place_in(ids, from) ?? 0
+        }
+    }
+    if extend && place_in(ids, l.anchor) is .Some(a) {
+        l.chosen = Set.new()
+        for k in std.num.min(a, i)..std.num.max(a, i) + 1 { l.chosen.insert(ids[k]) }
+        l.cursor = ids[i]
+    } else {
+        l.choose([ids[i]])
+    }
+    l.reveal(ids)
+}
+
+/// Brings the row the arrow keys are at into view, no further than needed.
+pub fn List.reveal(mut l: List, ids: [u64]) {
+    let .Some(i) = place_in(ids, l.cursor) else { return }
+    let y = i.to_f64() * look.ROW
+    l.scroll(std.f64.min(y, std.f64.max(l.top, y + look.ROW - l.height)), ids)
+}
+
+/// The track the arrow keys are at, or 0.
+pub fn List.at_key(l: List) -> u64 { l.cursor }
 
 priv fn List.down(mut l: List, y: f64, clicks: u32, shift: bool, add: bool, ids: [u64]) -> Option<ListAct> {
     l.let_go()
@@ -112,6 +196,7 @@ priv fn List.down(mut l: List, y: f64, clicks: u32, shift: bool, add: bool, ids:
         return .None
     }
     let id = ids[i]
+    l.cursor = id
     if clicks == 2 && !shift && !add {
         l.choose([id])
         return .Some(.Play { id })
@@ -139,6 +224,7 @@ pub fn List.choose(mut l: List, ids: [u64]) {
     l.chosen = Set.new()
     for id in ids { l.chosen.insert(id) }
     l.anchor = if ids.is_empty() { 0 } else { ids[0] }
+    l.cursor = l.anchor
 }
 
 pub fn List.chose(l: List, id: u64) -> bool { l.chosen.contains(id) }

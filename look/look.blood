@@ -24,6 +24,7 @@ pub fn lamp_off() -> ui.Color { hex(0xa9b2b8) }
 pub fn slot() -> ui.Color { hex(0x7d888f) }
 pub fn position() -> ui.Color { hex(0xe08a1e) }
 pub fn list() -> ui.Color { hex(0xeceff1) }
+pub fn strip() -> ui.Color { hex(0xdde2e5) }
 pub fn selected() -> ui.Color { hex(0xc9d3d9) }
 pub fn playing() -> ui.Color { hex(0x0d2b2a) }
 pub fn playing_selected() -> ui.Color { hex(0x1d4a47) }

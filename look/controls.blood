@@ -1,9 +1,10 @@
 /// The device's parts: glass, keys, bars, rows. They know nothing of music.
 namespace look
 
-/// A rectangle at a place inside a stack.
+/// A rectangle at a place inside a stack. Like all that is only drawn, a screen reader does not meet it.
 fn at<Msg>(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, style: ui.Style) {
     v.col(key, ui.Box { w: .Hug, pad: ui.Insets { left: x, top: y } }) { mut v =>
+        v.decorative()
         v.rect("it", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(style) })
     }
 }
@@ -100,21 +101,35 @@ fn faces<Msg>(mut v: ui.View<Msg>, w: f32, h: f32) {
     at(mut v, "down", 0.0, SINK, w, h, part(.Down, ui.Style { gradient: down(key_down_top(), key_down_low()), radius: 5.0 }))
 }
 
+/// What pressed a control. A pointer leaves nothing behind; whoever came with Tab stays there.
+@derive(Copy, Eq, Show)
+pub enum By { Pointer, Key }
+
+/// Space and Enter press it when it was reached with Tab, before they mean anything else.
+fn pressed<Msg>(mut v: ui.View<Msg>, send: |By| -> Msg) {
+    v.on_click(send(.Pointer))
+    v.on_key(.Space, ui.Mods {}, send(.Key))
+    v.on_key(.Enter, ui.Mods {}, send(.Key))
+}
+
 /// A key with an icon. `lamp` is for keys that stay on.
-pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, size: f32, w: f32, h: f32, lamp: Option<bool>, move msg: Msg) {
-    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h + KEY_SIDE }, style: v.style(ui.Style { radius: 5.0 }) }) { mut v =>
-        v.on_click(move msg)
+pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, size: f32, w: f32, h: f32, lamp: Option<bool>, send: |By| -> Msg) {
+    let me = v.scope_id().child(key)
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h + KEY_SIDE }, style: v.style(ui.Style { radius: 5.0, focus_for: me }) }) { mut v =>
+        pressed(mut v, send)
         v.describe_label(label)
         faces(mut v, w, h)
         // Beside a lamp the icon sits lower.
         let low: f32 = if lamp is .Some(_) { 2.0 } else { 0.0 }
         for (name, p, y) in [("icon", Part.Up, 0.0f32), ("sunk", Part.Down, SINK)] {
             v.col(name, ui.Box { w: .Hug, pad: ui.Insets { left: (w - size) / 2.0, top: (h - size) / 2.0 + low + y } }) { mut v =>
+                v.decorative()
                 icon(mut v, "it", which, size, ink(), v.style(part(p, ui.Style {})))
             }
             if lamp is .Some(on) {
                 let glow = if on { ui.Style { bg: .Some(lamp_on().with_alpha(0.35)), radius: 4.0 } } else { ui.Style {} }
                 v.stack("${name} lamp", ui.Box { w: .Hug }) { mut v =>
+                    v.decorative()
                     at(mut v, "glow", (w - 18.0) / 2.0, 3.0 + y, 18.0, 7.0, part(p, glow))
                     at(mut v, "lamp", (w - 14.0) / 2.0, 5.0 + y, 14.0, 3.0, part(p, ui.Style { bg: .Some(if on { lamp_on() } else { lamp_off() }), radius: 1.5 }))
                 }
@@ -124,18 +139,19 @@ pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, which: Icon, 
 }
 
 /// A key with words on it, as wide as they need.
-pub fn word_button<Msg>(mut v: ui.View<Msg>, key: str, words: str, move msg: Msg) {
+pub fn word_button<Msg>(mut v: ui.View<Msg>, key: str, words: str, label: str, send: |By| -> Msg) {
     let f = font(STRONG, 15.0)
     let w = std.f32.ceil(v.measure_text(words, f)) + 28.0
     let h = WORD_KEY_H
-    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h + KEY_SIDE }, style: v.style(ui.Style { radius: 5.0 }) }) { mut v =>
-        v.on_click(move msg)
-        v.describe_label(words)
+    let me = v.scope_id().child(key)
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h + KEY_SIDE }, style: v.style(ui.Style { radius: 5.0, focus_for: me }) }) { mut v =>
+        pressed(mut v, send)
+        v.describe_label(label)
         faces(mut v, w, h)
         for (name, p, y) in [("words", Part.Up, 0.0f32), ("sunk", Part.Down, SINK)] {
             v.col(name, ui.Box { w: .Hug, pad: ui.Insets { top: y } }) { mut v =>
-                v.text_box("it", words, .Fixed { pt: w }, .Fixed { pt: h }, v.style(part(p, ui.Style { font: f, color: .Some(ink()), text_align: .Some(.Center) })))
                 v.decorative()
+                v.text_box("it", words, .Fixed { pt: w }, .Fixed { pt: h }, v.style(part(p, ui.Style { font: f, color: .Some(ink()), text_align: .Some(.Center) })))
             }
         }
     }
@@ -147,29 +163,46 @@ pub struct Knob { pub w: f32, pub h: f32, pub line: bool }
 pub const PLACE_KNOB: Knob = Knob { w: 22.0, h: 20.0, line: true }
 pub const VOLUME_KNOB: Knob = Knob { w: 16.0, h: 26.0, line: false }
 
-/// A bar with a knob that stays within it. `send` gets where the knob should go, from 0 to 1. With a line on the knob the
-/// part before it is filled.
-pub fn bar<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: f32, w: f32, knob: Knob, send: |f32| -> Msg) {
+/// What is done to a bar: the knob is taken somewhere, from 0 to 1, or keys move it.
+@derive(Copy, Eq, Show)
+pub enum Turn { To { part: f32 }, Less, More, MuchLess, MuchMore, Least, Most, LetGo }
+
+priv const TURNS: [(ui.KeyIn, Turn); 8] = [
+    (.Left, .Less), (.Down, .Less), (.Right, .More), (.Up, .More), (.PageDown, .MuchLess), (.PageUp, .MuchMore), (.Home, .Least), (.End, .Most)
+]
+
+/// A bar with a knob that stays within it. `told` is its value in words. With a line on the knob the part before it is filled.
+pub fn bar<Msg>(mut v: ui.View<Msg>, key: str, label: str, told: str, value: f32, w: f32, knob: Knob, send: |Turn| -> Msg) {
     let r = ui.clamp01(value)
     let way = w - knob.w
     let x = way * r
+    let me = v.scope_id().child(key)
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: knob.h }, style: v.style(ui.Style { radius: 4.0 }) }) { mut v =>
         v.on_drag { e: ui.DragEvent =>
             let to = e.x - e.rect.x - knob.w / 2.0
             // Taking hold of the knob does not move it.
             match e.kind {
-                .Start => if std.f32.abs(to - x) <= knob.w / 2.0 { .None } else { .Some(send(ui.clamp01(to / way))) }
-                .Move => .Some(send(ui.clamp01(to / way)))
-                _ => .None
+                .Start => if std.f32.abs(to - x) <= knob.w / 2.0 { .None } else { .Some(send(.To { part: ui.clamp01(to / way) })) }
+                .Move => .Some(send(.To { part: ui.clamp01(to / way) }))
+                _ => .Some(send(.LetGo))
             }
         }
+        for (key, turn) in TURNS { v.on_key(key, ui.Mods {}, send(turn)) }
         v.describe_label(label)
+        v.describe(0, told)
         v.describe_range(r * 100.0, 0.0, 100.0, false, true)
         let y = (knob.h - 6.0) / 2.0
         at(mut v, "groove", 0.0, y, w, 6.0, ui.Style { bg: .Some(slot()), radius: 3.0 })
-        v.col("shade", ui.Box { w: .Hug, pad: ui.Insets { top: y } }) { mut v => inner_shade(mut v, "it", w, 6.0, 3.0, 3.0, 0.35) }
+        v.col("shade", ui.Box { w: .Hug, pad: ui.Insets { top: y } }) { mut v =>
+            v.decorative()
+            inner_shade(mut v, "it", w, 6.0, 3.0, 3.0, 0.35)
+        }
         if knob.line { at(mut v, "done", 0.0, y, x + knob.w / 2.0, 6.0, ui.Style { bg: .Some(position()), radius: 3.0 }) }
-        v.stack("knob", ui.Box { w: .Hug, pad: ui.Insets { left: x } }) { mut v => metal(mut v, knob) }
+        v.stack("knob", ui.Box { w: .Hug, pad: ui.Insets { left: x } }) { mut v =>
+            v.decorative()
+            // Not a `rect`: those get no ring.
+            v.stack("it", ui.Box { w: .Fixed { pt: knob.w }, h: .Fixed { pt: knob.h }, style: v.style(ui.Style { radius: 4.0, focus_for: me }) }) { mut v => metal(mut v, knob) }
+        }
     }
 }
 
@@ -189,8 +222,10 @@ pub struct Row {
     pub length: str
     pub playing: bool = false
     pub selected: bool = false
-    /// It cannot be played. `artist` says why.
+    /// It cannot be played. `artist` says why, and gets as much room as that needs.
     pub wrong: bool = false
+    /// All of it in words, for a screen reader.
+    pub told: str = ""
 }
 
 pub fn row<Msg>(mut v: ui.View<Msg>, ix: u64, r: Row, w: f32) {
@@ -202,21 +237,36 @@ pub fn row<Msg>(mut v: ui.View<Msg>, ix: u64, r: Row, w: f32) {
     let artist_w = w - LIST_EDGE * 2.0 - NUMBER_W - 14.0 - title_w - LENGTH_W
     let strong = font(STRONG, 15.5)
     let plain = font(PLAIN, 15.5)
+    if r.length == "" { artist_w += LENGTH_W }
+    if r.wrong {
+        let more = std.num.max<f32>(0.0, std.f32.ceil(v.measure_text(r.artist, plain)) + 14.0 - artist_w)
+        title_w -= more
+        artist_w += more
+    }
     let title = fit(mut v, r.title, strong, title_w - 12.0)
     let artist = fit(mut v, r.artist, plain, artist_w - 12.0)
     v.row_ix(ix, ui.Box { h: .Fixed { pt: h }, pad: ui.Insets.xy(LIST_EDGE, 0.0), style: v.style(ui.Style { bg: back }) }) { mut v =>
+        v.describe_label(r.told)
+        v.describe(if r.selected { ui.SELECTED } else { 0 }, "")
         if r.playing {
             v.col("number", ui.Box { w: .Fixed { pt: NUMBER_W }, h: .Fixed { pt: h }, pad: ui.Insets { left: 8.0, top: 7.0 } }) { mut v =>
+                v.decorative()
                 icon(mut v, "it", .Play, 14.0, glow(), ui.StyleId.none())
             }
         } else {
             let right = v.style(ui.Style { font: font(PLAIN, 14.5), color: .Some(side), text_align: .Some(.Right) })
             v.text_box("number", r.number, .Fixed { pt: NUMBER_W }, .Fixed { pt: h }, right)
+            v.decorative()
         }
         v.spacer("gap", .Fixed { pt: 14.0 }, .Fixed { pt: h })
         v.text_box("name", title, .Fixed { pt: title_w }, .Fixed { pt: h }, v.style(ui.Style { font: strong, color: .Some(main) }))
+        v.decorative()
         v.text_box("artist", artist, .Fixed { pt: artist_w }, .Fixed { pt: h }, v.style(ui.Style { font: plain, color: .Some(side) }))
-        v.text_box("length", r.length, .Fixed { pt: LENGTH_W }, .Fixed { pt: h }, v.style(ui.Style { font: plain, color: .Some(side), text_align: .Some(.Right) }))
+        v.decorative()
+        if r.length != "" {
+            v.text_box("length", r.length, .Fixed { pt: LENGTH_W }, .Fixed { pt: h }, v.style(ui.Style { font: plain, color: .Some(side), text_align: .Some(.Right) }))
+            v.decorative()
+        }
     }
 }
 
@@ -236,20 +286,29 @@ pub fn handle(h: f64, top: f64, all: f64) -> (f64, f64) {
     (if all > h { way * top / (all - h) } else { 0.0 }, long)
 }
 
-/// At the right edge of a list `h` high that shows a part of `all`. `grip` is where its handle was taken. `send` gets how much
-/// should be scrolled away above, and the grip to give back here.
-pub fn scrollbar<Msg>(mut v: ui.View<Msg>, key: str, h: f64, top: f64, all: f64, grip: f64, send: |f64, f64| -> Msg) {
+/// How far the list goes when the pointer is at `p` on its bar, and where the handle is held. `grip` is where it was taken.
+pub fn drag_handle(p: f64, h: f64, top: f64, all: f64, grip: Option<f64>) -> (f64, f64) {
     let (y, long) = handle(h, top, all)
-    v.stack(key, ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: h.to_f32() } }) { mut v =>
-        v.on_drag { e: ui.DragEvent =>
-            let p = (e.y - e.rect.y).to_f64()
-            // A press beside the handle brings its middle there.
-            let g = if !(e.kind is .Start) { grip } else if p >= y && p <= y + long { p - y } else { long / 2.0 }
-            if e.kind is .Cancel || e.kind is .End { .None } else { .Some(send((p - g) / std.f64.max(1.0, h - long) * (all - h), g)) }
-        }
-        v.describe_label("Scroll")
+    // A press beside the handle brings its middle there.
+    let g = grip ?? (if p >= y && p <= y + long { p - y } else { long / 2.0 })
+    ((p - g) / std.f64.max(1.0, h - long) * (all - h), g)
+}
+
+/// At the right edge of a list `h` high that shows a part of `all`. The list itself listens to the pointer.
+pub fn scrollbar<Msg>(mut v: ui.View<Msg>, key: str, h: f64, top: f64, all: f64) {
+    let (y, long) = handle(h, top, all)
+    v.stack(key, ui.Box { w: .Fixed { pt: SCROLL_W }, h: .Fixed { pt: h.to_f32() } }) { mut v =>
+        v.decorative()
         at(mut v, "handle", 4.0, y.to_f32(), 6.0, long.to_f32(), ui.Style { bg: .Some(slot()), radius: 3.0 })
     }
+}
+
+/// So near the list's right edge the pointer takes the bar, not a row.
+pub const SCROLL_W: f32 = 14.0
+
+/// A line all around, where files would land.
+pub fn lit<Msg>(mut v: ui.View<Msg>, key: str, w: f32, h: f32) {
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { border: .Some(position()), border_w: 3.0, radius: 6.0 }) }) { mut v => v.decorative() }
 }
 
 /// The text, or as much of its start as fits, with "…". It adds up the widths of single letters: those are soon all known, so
