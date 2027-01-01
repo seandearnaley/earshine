@@ -1,7 +1,10 @@
 /// What the command line asked for.
 namespace earshine
 
-pub const USAGE: str = "usage: earshine [FILE or FOLDER...] [--volume 0..1] [--session FOLDER or none] [--visuals FOLDER] [--seconds N] [--report] [--scroll] [--picture FILE.png] [--visual off, glass, own or full, and :ID] [--press SECONDS:KEY,...] [--try-visual FOLDER]"
+/// The same as in package.blood.
+pub const VERSION: str = "0.1.0"
+
+pub const USAGE: str = "usage: earshine [FILE or FOLDER...] [--volume 0..1] [--session FOLDER or none] [--visuals FOLDER] [--seconds N] [--report] [--scroll] [--picture FILE.png] [--visual off, glass, own or full, and :ID] [--press SECONDS:KEY,...] [--try-visual FOLDER] [--version]"
 
 pub struct Options {
     pub files: Vec<str> = []
@@ -11,6 +14,8 @@ pub struct Options {
     pub session: str = ""
     /// Where the person's own visuals are instead of beside the session.
     pub visuals: str = ""
+    /// Only says which version this is.
+    pub version: bool = false
     /// Stop after this long; 0 plays to the end.
     pub seconds: f64 = 0.0
     pub report: bool = false
@@ -35,7 +40,7 @@ pub struct Options {
 
 /// Nothing is tried out or measured with this one, so another Earshine may take its songs.
 pub fn Options.plain(o: Options) -> bool {
-    !o.report && !o.scroll && o.seconds == 0.0 && o.picture == "" && o.visual == .None && o.visuals == "" && o.presses.is_empty() && o.trial == ""
+    !o.version && !o.report && !o.scroll && o.seconds == 0.0 && o.picture == "" && o.visual == .None && o.visuals == "" && o.presses.is_empty() && o.trial == ""
 }
 
 pub fn parse(args: [str]) -> Options {
@@ -49,6 +54,8 @@ pub fn parse(args: [str]) -> Options {
             o.files.push(a.clone())
         } else if a == "--" {
             only_files = true
+        } else if a == "--version" {
+            o.version = true
         } else if a == "--report" {
             o.report = true
         } else if a == "--scroll" {

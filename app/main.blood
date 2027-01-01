@@ -8,6 +8,10 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln(USAGE)
             return 64
         }
+        if o.version {
+            say("Earshine ${VERSION}")
+            return 0
+        }
         o.rules = std.sys.Env.var_non_empty("ES_NO_RULES") is .None
         o.trials = std.sys.Env.var_non_empty("ES_NO_TRIAL") is .None
         o.seen = std.sys.Env.var_non_empty("ES_SEEN") is .Some(_)

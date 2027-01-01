@@ -5,3 +5,5 @@
 /app/earshine.exe
 /app/*.dll
 /visual/wgpu/
+__pycache__/
+/release/out/

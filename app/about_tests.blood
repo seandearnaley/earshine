@@ -1,0 +1,10 @@
+namespace earshine
+
+test "--version says the version of the package" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("package.blood") ?? std.sys.Fs.read_text("app/package.blood")?
+        assert std.text.contains(text, "version: \"${VERSION}\"")
+    }
+    assert parse(["--version"]).version && parse(["--version"]).wrong == ""
+    assert !parse(["a.mp3"]).version && !parse(["--version"]).plain()
+}
