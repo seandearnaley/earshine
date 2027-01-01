@@ -57,13 +57,21 @@ They are not meant to be equal parts.
 - A visual is a shader file, with an optional script for scenes that change over time or remember things. Visuals are not compiled Blood code.
 - Draws on modern audio research, not only a volume level or a spectrum.
 - In the first version, sound is split live with light signal processing: beats, frequency bands, and drums versus melody. No machine-learning model.
+- Anyone's visual works by dropping its folder on the window. Nothing is asked first, because it cannot reach files, the network or other apps, and the guard against flashing stays on.
+- A visual that is not ours is tried in a process of its own before it is shown, each time it is opened or saved.
+- A person's visual with the same name as one of ours takes its place. Deleting it brings ours back.
+- A visual's settings take the place of the playlist while they are open, so the picture stays in view.
 
-**Proposed**
+**Proposed**, and built so in stages 3 and 4
 - Every visual plugin reads from one shared set of audio signals, such as waveform, spectrum, beats and separated parts. Plugins don't each analyze the audio themselves.
 - A faulty plugin must not stop playback.
 - Scripts are sandboxed: no access to files, the network or other apps.
 - A visual's settings appear as sliders and other controls automatically.
 - The same visual looks the same on every platform.
+
+[docs/visuals.md](docs/visuals.md) says how to write a visual.
+
+**Proposed**
 - Ship with a small set of excellent visuals, not a large set of average ones.
 
 ### 3. Editor

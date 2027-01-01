@@ -83,5 +83,5 @@ p.wait()
 shutil.rmtree(folder)
 print("later than a second: %d of %d" % (bad, SAVES))
 for at, line in lines:
-    if re.match(r"gaps|memory_mb|cpu_percent|visual ", line):
+    if re.match(r"gaps|memory_mb|memory_after_mb|cpu_percent|visual ", line):
         print(line)

@@ -165,6 +165,9 @@ another visual, 28 times in all. Volume 0.
 | First sound after | 0.24 to 0.43 s | 0.06 s | 0.15 to 0.25 s |
 | Program and graphics library | 8.3 MB, in one file | 3.9 and 7.5 MB | 4.1 and 5.4 MB |
 
+**Corrected later the same day:** the memory in this table was taken after the window had closed, and much of it goes with the window. While playing it was higher.
+Stage 4 below has the figures from while it plays.
+
 \* From the run before the review. In the one after it somebody was connected to the PC from afar, which gives 32 pictures a second.
 For the same reason it is still not known how well the pictures meet the beat on Windows: that needs the PC's own screen.
 
@@ -179,19 +182,37 @@ The same moments of Corona differ by 0.01 (Linux) and 0.03 (Windows) of 255 from
 
 ## Stage 4, 2026-12-31
 
-Not complete yet: what the panel for settings costs, the Windows PC with a sound device, and the computers' own screens are missing.
+Still missing: the Windows PC with its own sound output, and how all of it looks on the computers' own screens. The PC was used from afar, which gives it a sound device (the remote desktop's) but only 32 pictures a second.
 
-### A visual that is not ours
+### A visual that is not ours, while it is being worked on
 
-Measured with a copy of Corona, and with one that has a script. Window 880x600, volume 0, 7 s each. The PC had no sound device, so its gaps say nothing.
+60 s on the glass (window 880x600) and 60 s in full screen, volume 0, with a visual that has a script. The settings were open on the glass, its first setting moved three times a second, and its two files were saved every 2 s, so it was tried 29 times in each run.
 
 | | Mac (M1 Pro) | Linux (Intel UHD 630) | Windows PC |
 |---|---|---|---|
+| Gaps in the sound, glass / full screen | 0 / 0 | 0 / 0 | 0 / 0 |
+| Longest time in which the window did not answer | 42 / 52 ms | 23 / 68 ms | 36 / 52 ms |
+| The script for one picture, middle / longest | 0.04 / 3.3 ms | 0.09 / 0.3 ms | 0.04 / 0.5 ms |
+| Processor, % of one core, glass / full screen | 45 / 46 | 54 / 53 | 6 / 16 |
+| First sound after, with a trial at the start | 0.21 to 0.42 s | 0.07 to 0.08 s | 0.17 to 0.25 s |
 | The trial in a process of its own, middle / longest of 10 | 46 / 49 ms | 90 / 97 ms | 354 / 494 ms |
-| First sound after | 0.21 to 0.42 s | 0.07 to 0.08 s | 0.17 to 0.25 s |
-| Memory in MB, glass / full screen / off | 62 / 167 / 56 | 64 / 82 / 53 | 89 / 146 / 63 |
-| Processor, % of one core, glass / full screen / off | 51 / 43 / 11 | 61 / 48 / 17 | 16 / 35 / 20 |
-| Gaps in the sound | 0 | 0 | not known |
+
+### Memory
+
+In MB, **while it plays**. Until now the figure was taken after the window had closed, which is 10 to 50 MB too low. All limits hold, but the Windows PC without a visual has nothing to spare.
+
+| | Mac | Linux | Windows PC | Limit |
+|---|---|---|---|---|
+| Glass, window 1100x720, Corona | 122 | 77 | 132 | 150 |
+| The same with the settings open and one moving | 122 | 78 | 132 | 150 |
+| Glass, files saved every 2 s (window 880x600) | 107 | 78 | 147 | 150 |
+| Full screen | 205 | 86 | 137 | 250 |
+| Full screen, for its first seconds, while the window changes | 321 | 97 | 268 | |
+| No visual | 63 | 54 | 99 | 100 |
+
+### The panel with the settings
+
+With the usual few settings it costs nothing that can be measured. A visual with 200 settings costs 35, 28 and 40% of one core more while they are open (Mac, Linux, Windows), and the Mac then draws 75 pictures a second instead of 109.
 
 ### Visuals that try to do harm
 

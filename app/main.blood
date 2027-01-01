@@ -355,6 +355,8 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
                 }
             }
             if o.scroll { say(evenly(frames)) }
+            // While the window is still there: much of it goes with that.
+            if o.report { say("memory_mb ${megabytes()}") }
             if o.report { say("visual ${a.eyes.id}: ${paint.shown} pictures, ${(paint.took / std.num.max<u64>(paint.shown, 1)).to_f64() / 1.0e6} ms each on the graphics chip. ${a.eyes.why}${a.eyes.broken}")
                 if paint.notes.scripts() != "" { say(paint.notes.scripts()) }
                 say(paint.notes.told())
@@ -569,6 +571,8 @@ fn evenly(frames: [u64]) -> str {
 
 fn part_of(sorted: [u64], part: f64) -> f64 { std.f64.round(sorted[((sorted.len() - 1).to_f64() * part).to_u64()].to_f64() / 10000.0) / 100.0 }
 
+fn megabytes() -> f64 needs { sound.Use } { std.f64.round(sound.Use.memory().to_f64() / 104857.6) / 10.0 }
+
 /// Prints what the run cost.
 fn report(begun: u64) needs { std.sys.Stdio, sound.Out, sound.Use } {
     let took = (sound.Out.now() - begun).to_f64()
@@ -577,7 +581,7 @@ fn report(begun: u64) needs { std.sys.Stdio, sound.Out, sound.Use } {
     let silent = if first > 0 { sound.Use.age() - (sound.Out.now() - first) } else { 0 }
     say("gaps ${sound.Out.gaps()}")
     say("first_sound_ms ${silent / 1000000}")
-    say("memory_mb ${std.f64.round(sound.Use.memory().to_f64() / 104857.6) / 10.0}")
+    say("memory_after_mb ${megabytes()}")
     say("cpu_percent ${std.f64.round(sound.Use.cpu().to_f64() / took * 1000.0) / 10.0}")
 }
 
