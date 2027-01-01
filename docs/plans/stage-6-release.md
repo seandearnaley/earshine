@@ -200,7 +200,7 @@ pub fn to_front() needs { Desk }
 
 - [x] **Step 1:** Before the first push anywhere: the email address in the history becomes GitHub's private one, if the owner wants that. All commit numbers change, so a copy of the old repository stays on the Mac, and the numbers in notes and documents are renewed
 - [x] **Step 2** (public at once, as the owner decided)**:** The owner says yes to a private repository and its name. Push `main`, and start the Mac's check by hand. Expected: `check.yml` green on all three
-- [ ] **Step 3:** Tag `v0.9.0`. Expected: a draft with all packages, and each does what the one built by hand did in tasks 6 to 8
+- [x] **Step 3** (with `v0.1.0`)**:** Tag `v0.9.0`. Expected: a draft with all packages, and each does what the one built by hand did in tasks 6 to 8. Done on 2027-01-01: signed on GitHub, accepted by Apple. The disk image, the ZIP, the AppImage and the archive start and say their version. Not tried with these files: the installer, the window, the sound
 - [x] **Step 4:** Commit `ci: check every push, and draft releases`
 
 ### Task 10: Fit to be seen

@@ -52,6 +52,7 @@ Decided by the owner:
 - All commits carry GitHub's private address instead of the owner's. Their numbers changed with it. The old history stays on the owner's Mac.
 - The working papers are public too: PRODUCT.md, the plans, the decisions and the measurements.
 - The Mac app is signed on GitHub, each time only after the owner's yes.
+- 0.1.0 is the first public release (2027-01-01), before 1.0.0. What the owner still wants to hear and see on each computer stays open in the plan, task 11.
 
 Decided while building it, each with what it costs if it is wrong:
 

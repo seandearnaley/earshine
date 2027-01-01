@@ -21,10 +21,13 @@ Two things are public: the app's id (`release/id.txt`, for good, the same on the
 `.github/workflows/build.yml` tests and packs Earshine on the three systems. `check.yml` runs it for every push to `main` and every pull request. `release.yml` makes the release:
 
 1. `git tag v0.1.0 && git push origin v0.1.0`. The tag has to be the version in `app/package.blood`.
+   It has to be on a commit without `[skip ci]` in its message, or GitHub starts nothing.
 2. Everything is built new, without anything kept from earlier runs.
 3. GitHub asks the owner whether the Mac app may be signed (environment "release"). After a yes `release/mac_sign.sh` signs it, sends it to Apple, and attaches Apple's answer.
    That job builds nothing and does not start what it signs, so no foreign code runs beside the keys.
 4. A **draft** appears under Releases, with the packages, the two sources, `SHA256SUMS`, and GitHub's proof of where each package was built. Only a person publishes it. Its text is `release/notes.md`.
+   To publish, open that draft with its pencil, then "Publish release". "Draft a new release" makes another one without any files, even for the same tag. That happened with 0.1.0.
+5. Afterwards somebody downloads the files without being signed in, and compares them: `shasum -a 256 -c SHA256SUMS`.
 
 Release, started by hand under Actions, only tries the building. Nothing is signed or drafted then.
 
@@ -57,9 +60,12 @@ None of GitHub's computers has anybody who listens or looks: that stays with a p
   | `APPLE_APP_PASSWORD` | an app-specific password from account.apple.com |
   | `APPLE_TEAM_ID` | the ten letters in brackets behind the name of the certificate |
 
-  Delete the `.p12` file afterwards. The certificate of today ends on 2027-02-01, together with Apple's own above it. What was signed before stays valid.
+  Delete the `.p12` file afterwards. The certificate on GitHub ends on 2028-01-31. What was signed before stays valid.
+  The export has to be made on the Mac where the certificate was made, since its key is only there. Of two with the same name, take the one that ends later:
+  `/usr/bin/openssl pkcs12 -in FILE.p12 -nokeys -clcerts | /usr/bin/openssl x509 -noout -enddate` shows which one is in the file.
 - **Mac, by hand.** Once: Apple's login into the keychain with `xcrun notarytool store-credentials earshine`. Then each time:
   `ES_SIGN="Developer ID Application: …" sh release/mac.sh`, `xcrun notarytool submit --keychain-profile earshine --wait DMG`, `xcrun stapler staple DMG`.
+  If two certificates have that name, `ES_SIGN` is the fingerprint from `security find-identity -v -p codesigning`.
   macOS asks for the key two or three times. Answer within a minute or two, or `codesign` stops because Apple's time no longer fits.
 - **Windows.** `ES_SIGN` names a command that signs the file after it. `release/windows.sh` uses it for the program, the graphics library and the installer, in the order that keeps them valid.
   Without it Windows warns that the publisher is not known.

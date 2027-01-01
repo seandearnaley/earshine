@@ -22,7 +22,7 @@ It is light: a download of 5 to 7 MB, sound within a second of starting, and les
 
 ## Get it
 
-Packages are on the [releases page](https://github.com/seandearnaley/earshine/releases). If it is still empty, the first release is being prepared, and you can [build it yourself](#build-it).
+[Download the newest release](https://github.com/seandearnaley/earshine/releases/latest), or [build it yourself](#build-it).
 
 | System | File | Good to know |
 |---|---|---|
