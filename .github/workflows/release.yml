@@ -50,8 +50,9 @@ jobs:
       - name: Take only the program out of it
         run: |
           tar xzf "$RUNNER_TEMP/program/program.tar.gz" -C "$RUNNER_TEMP/program" app/earshine
-          [ -f "$RUNNER_TEMP/program/app/earshine" ] && [ ! -L "$RUNNER_TEMP/program/app/earshine" ] && [ ! -L "$RUNNER_TEMP/program/app" ]
-          cp "$RUNNER_TEMP/program/app/earshine" app/earshine
+          from="$RUNNER_TEMP/program/app"
+          if [ -L "$from" ] || [ -L "$from/earshine" ] || [ ! -f "$from/earshine" ]; then echo "::error::That is not a plain file."; exit 1; fi
+          cp "$from/earshine" app/earshine
       - name: Sign it, and have Apple check it
         env:
           MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
