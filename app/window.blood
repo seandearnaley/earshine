@@ -23,6 +23,8 @@ pub enum Msg {
     Heard { id: u64, seconds: f64 }
     /// Files, folders or playlist files for the end of the list. `play` starts the first of them.
     Add { paths: Vec<str>, play: bool }
+    /// The system, or another start, asks to play these. `begun` is when. Without one it is about the window.
+    Opened { paths: Vec<str>, begun: u64 }
     Found { found: Found }
     Desk { event: desk.Event }
     Play { id: u64 }
@@ -136,6 +138,9 @@ pub struct App {
     reach: Option<ui.Id> = .None
     /// Folders to show in the system's own windows.
     pub shows: Vec<str> = []
+    /// The window is asked to come before the others.
+    pub front: bool = false
+    priv opened_at: Option<u64> = .None
     /// A file dialog to open.
     pub dialog: Option<Dialog> = .None
     /// The window's size, or 0 for the usual one.
@@ -763,8 +768,16 @@ fn take(mut a: App, m: Msg) {
             if a.ed.cut.open && a.playing { a.ed.cut.follow(a.here()) }
         }
         .Add { paths, play } => a.find(paths, if play { .Yes } else { .No }, .End)
+        .Opened { paths, begun } => {
+            a.front = true
+            if paths.is_empty() { return }
+            let together = if a.opened_at is .Some(t) { begun < t + TOGETHER_NS } else { false }
+            a.opened_at = .Some(begun)
+            a.find(paths, if together { .No } else { .Yes }, .End)
+        }
         .Found { found } => a.take(found)
         .Desk { event } => match event {
+            .Opened { .. } => ()  // comes as a message of its own, with the time
             // While the settings or the editor are open there are no rows to drop it between.
             .Hover { y, .. } => if a.lists() { a.hover(y) }
             .Leave => { let _ = a.list.on(.Away, a.player.list.ids()) }

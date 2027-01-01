@@ -59,6 +59,26 @@ static NSView *find(NSView *v, Class c) {
     return nil;
 }
 
+// The Finder tells an app by message which files to open, not on its command line. Blood's own delegate does not listen to it.
+static void opened(id self, SEL _cmd, NSApplication *app, NSArray<NSURL *> *urls) {
+    (void)self, (void)_cmd, (void)app;
+    NSData *paths = paths_of(urls);
+    if (paths.length) desk_event('O', 0, 0, paths.bytes, paths.length);
+}
+// Before Blood makes its delegate: a file that starts the app is told while the window opens.
+__attribute__((constructor)) static void hear_opened(void) {
+    Class c = NSClassFromString(@"UiAppDelegate");
+    if (c) class_addMethod(c, @selector(application:openURLs:), (IMP)opened, "v@:@@");
+}
+
+void es_desk_give_front(void) {}
+void es_desk_to_front(void) {
+    if (!window) return;
+    if (window.miniaturized) [window deminiaturize:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    [window makeKeyAndOrderFront:nil];
+}
+
 uint32_t es_desk_attach(double scale) {
     (void)scale;
     Class c = NSClassFromString(@"UiMetalView");

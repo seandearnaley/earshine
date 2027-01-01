@@ -1,0 +1,141 @@
+namespace earshine
+
+priv const MS: u64 = 1000000
+
+/// A start that leaves its songs while the first Earshine takes what comes. What arrived, in its groups of one start each.
+fn left(starts: [[str]], mut how: Vec<Arrival>) -> Vec<Vec<str>> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, desk.Files } {
+    let out: Vec<Vec<str>> = []
+    let dir = std.r#test.TempDir.new() catch { _ => return out }
+    let folder = "${dir.path()}/Earshine"
+    let first = start(folder, [], 100 * MS)
+    for k in 0..starts.len() {
+        scope {
+            let second = fork { start(folder, starts[k], (200 + k) * MS) }
+            while out.len() == k { for got in handed(folder, 300 * MS) { out.push(got.paths.clone()) } }
+            how.push(second.join_ok())
+        }
+    }
+    if first is .First { hold } { desk.let_go(hold) }
+    std.r#test.TempDir.close(move dir) ?? ()
+    out
+}
+
+test "files are handed to the first Earshine" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let how: Vec<Arrival> = []
+        let got = left([["/m/a.mp3", "/m/b.flac"], []], mut how)
+        assert got == [["/m/a.mp3", "/m/b.flac"], []]
+        assert how == [Arrival.Handed, .Handed]
+    }
+}
+
+test "names with spaces, quotes and Japanese letters arrive" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let how: Vec<Arrival> = []
+        let odd = ["/m/a b.mp3", "/m/\"it's\" 100% $$HOME.mp3", "/m/夜の雨.flac", "/m/two\nlines.wav", "C:\\Music\\ä.mp3"]
+        assert left([odd], mut how) == [std.slice.to_vec(odd)]
+    }
+}
+
+test "200 at once come in one group, in order" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = dir.path().clone()
+        // As the folder may list them: in any order.
+        for k in 0..200 { let n = (k * 73) % 200; assert leave(folder, ["/m/${n}.mp3"], (1000 + n) * MS, "${n}") != "" }
+        let got = handed(folder, 1300 * MS)
+        let again = handed(folder, 1300 * MS)
+        std.r#test.TempDir.close(move dir)?
+        assert got.len() == 200 && again.is_empty()
+        for n in 0..200 { assert got[n].paths == ["/m/${n}.mp3"] }
+        // The first one plays, and the rest comes after it.
+        let a = full(2)
+        for n in 0..200 { on(mut a, .Opened { paths: got[n].paths.clone(), begun: got[n].begun }) }
+        let begins = [l.begin for l in a.lookups]
+        assert begins.len() == 200 && begins[0] == .Yes
+        for n in 1..200 { assert begins[n] == .No }
+        // A second later it is another wish.
+        on(mut a, .Opened { paths: ["/m/new.mp3"], begun: 1500 * MS })
+        assert a.lookups[200].begin == .Yes && a.front
+    }
+}
+
+test "nobody there: it opens by itself" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = dir.path().clone()
+        let first = start(folder, [], 100 * MS)
+        let second = start(folder, ["/m/a.mp3"], 200 * MS)
+        let after = handed(folder, 300 * MS)
+        // The first one ends while the second one waits.
+        let third: Arrival = .Beside
+        scope {
+            let closing = fork {
+                std.tasks.sleep(std.time.millis(300)) ?? ()
+                if first is .First { hold } { desk.let_go(hold) }
+            }
+            third = start(folder, ["/m/a.mp3"], 400 * MS)
+            let _ = closing.join_ok()
+        }
+        let left_over = handed(folder, 500 * MS)
+        if third is .First { hold } { desk.let_go(hold) }
+        std.r#test.TempDir.close(move dir)?
+        assert first is .First { .. }
+        assert second == .Beside && after.is_empty()
+        assert third is .First { .. } && left_over.is_empty()
+    }
+}
+
+test "half written files are not read" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = dir.path().clone()
+        std.sys.Fs.make_dir_all("${folder}/opened") ?? ()
+        write_text("${folder}/opened/00000000000200000000-1.part", "/m/a.m")
+        let none = handed(folder, 300 * MS)
+        // One from before the computer was started again, or from long ago, is nobody's wish any more.
+        let _ = leave(folder, ["/m/old.mp3"], 1000 * MS, "2")
+        let _ = leave(folder, ["/m/later.mp3"], 90000 * MS, "3")
+        let old = handed(folder, 60000 * MS)
+        let names = files_of("${folder}/opened")
+        std.r#test.TempDir.close(move dir)?
+        assert none.is_empty() && old.is_empty()
+        assert names == ["00000000000200000000-1.part"]
+    }
+}
+
+fn files_of(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir) ?? [] { out.push(e.name.clone()) }
+    out
+}
+
+test "another folder is another Earshine" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let (one, two) = ("${dir.path()}/one", "${dir.path()}/two")
+        let first = start(one, [], 100 * MS)
+        let other = start(two, ["/m/a.mp3"], 200 * MS)
+        for s in [first, other] { if s is .First { hold } { desk.let_go(hold) } }
+        std.r#test.TempDir.close(move dir)?
+        assert first is .First { .. } && other is .First { .. }
+    }
+}
+
+test "what the system opens plays at once, at the end of the list" {
+    let a = full(2)
+    on(mut a, .Opened { paths: ["/m/new.mp3"], begun: 5000 * MS })
+    let round = a.lookups[0].round
+    on(mut a, .Found { found: .Files { round, paths: ["/m/new.mp3"] } })
+    assert a.player.list.track(2).path == "/m/new.mp3" && a.playing && a.player.id_track() == a.player.list.track(2).id
+    // Without a song it only comes to the front.
+    a.front = false
+    let n = a.lookups.len()
+    on(mut a, .Opened { paths: [], begun: 9000 * MS })
+    assert a.front && a.lookups.len() == n
+}
+
+test "only an ordinary start hands its songs over" {
+    assert parse(["a.mp3"]).plain() && parse([]).plain() && parse(["--session", "/x", "a.mp3"]).plain()
+    for (more, value) in [("--report", "x"), ("--seconds", "3"), ("--visual", "off"), ("--scroll", "x"), ("--press", "1:f"), ("--picture", "x.png")] { assert !parse([more.clone(), value.clone()]).plain() }
+}

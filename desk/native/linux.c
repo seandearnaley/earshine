@@ -176,6 +176,19 @@ xcb_generic_event_t *xcb_poll_for_event(xcb_connection_t *c) {
     }
 }
 
+void es_desk_give_front(void) {}
+void es_desk_to_front(void) {
+    if (!mine || !window) return;
+    static const char name[] = "_NET_ACTIVE_WINDOW";
+    xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(mine, xcb_intern_atom(mine, 0, sizeof name - 1, name), NULL);
+    if (!r) return;
+    xcb_client_message_event_t m = {.response_type = XCB_CLIENT_MESSAGE, .format = 32, .window = window, .type = r->atom};
+    m.data.data32[0] = 2;  // the person asked for it. As an ordinary program it would only be announced
+    free(r);
+    xcb_send_event(mine, 0, root, XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, (const char *)&m);
+    xcb_flush(mine);
+}
+
 uint32_t es_desk_attach(double scale) {
     if (scale > 0) points = scale;
     if (mine) return 1;

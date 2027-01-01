@@ -1,0 +1,93 @@
+/// Songs that are opened while an Earshine runs go to that one. They lie in its folder for a moment, one file for each start.
+namespace earshine
+
+priv const OPENED: str = "opened"
+priv const READY: str = ".open"
+priv const PART: str = ".part"
+/// A start waits for a second: so often it looks, 20 ms apart.
+priv const PEEKS: u64 = 50
+/// Older ones were left by a start that was cut off.
+priv const STALE_NS: u64 = 10000000000
+/// What comes within this time was opened together: Explorer starts one Earshine for each song.
+pub const TOGETHER_NS: u64 = 300000000
+
+@derive(Copy, Eq, Show)
+pub enum Arrival {
+    /// There is no other one, and the folder is ours.
+    First { hold: desk.Hold }
+    /// The other one has the songs.
+    Handed
+    /// The other one does not answer.
+    Beside
+}
+
+/// Takes the folder, or leaves `paths` for the Earshine that has it. `begun` is when this start was.
+pub fn start(folder: str, paths: [str], begun: u64) -> Arrival needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, desk.Files } {
+    std.sys.Fs.make_dir_all(folder) ?? ()
+    let lock = lock_of(folder)
+    let hold = desk.hold(lock)
+    if hold != .Taken { return .First { hold } }
+    let left = leave(folder, paths, begun, "${std.sys.Process.pid()}")
+    for _ in 0..PEEKS {
+        std.tasks.sleep(std.time.millis(20)) ?? ()
+        if left != "" && !(std.sys.Fs.exists(left) ?? true) { return .Handed }
+        // It may just have been closing.
+        hold = desk.hold(lock)
+        if hold != .Taken {
+            if left != "" { std.sys.Fs.remove(left) ?? () }
+            return .First { hold }
+        }
+    }
+    if left == "" { return .Beside }
+    // Only one of the two can remove it.
+    std.sys.Fs.remove(left) catch { _ => return .Handed }
+    .Beside
+}
+
+/// Puts `paths` where the other one finds them, whole or not at all. The file, or empty when that is not possible.
+fn leave(folder: str, paths: [str], begun: u64, who: str) -> str needs { std.sys.Fs } {
+    let dir = std.path.join_in(std.path.host_flavor(), folder, OPENED)
+    std.sys.Fs.make_dir_all(dir) catch { _ => return "" }
+    let digits = "${begun}"  // so that names are in the order of time
+    let name = std.path.join_in(std.path.host_flavor(), dir, "${std.text.repeat("0", 20 - digits.len())}${digits}-${who}")
+    // No path has a zero in it.
+    std.sys.Fs.write("${name}${PART}", std.slice.to_vec(std.bytes.of_str(std.text.join(std.slice.to_vec(paths), "\u{0}")))) catch { _ => return "" }
+    std.sys.Fs.rename("${name}${PART}", "${name}${READY}") catch { _ => return "" }
+    "${name}${READY}"
+}
+
+/// What a start asked for, and when it was. Without a song it only wants the window.
+@derive(Eq, Show)
+pub struct Call { pub begun: u64, pub paths: Vec<str> }
+
+/// What other starts left, the first one first. Each is given once.
+pub fn handed(folder: str, now: u64) -> Vec<Call> needs { std.sys.Fs } {
+    let out: Vec<Call> = []
+    let dir = std.path.join_in(std.path.host_flavor(), folder, OPENED)
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(dir) catch { _ => return out } { if e.name.ends_with(READY) { names.push(e.name.clone()) } }
+    names.sort()
+    for n in names {
+        let path = std.path.join_in(std.path.host_flavor(), dir, n)
+        let text = std.text.from_utf8_lossy(std.sys.Fs.read(path) catch { _ => continue })
+        // It may have been taken back meanwhile.
+        std.sys.Fs.remove(path) catch { _ => continue }
+        let begun = std.text.parse_u64(n.split("-")[0]) ?? 0
+        // Of before the computer was started again: the clock began anew.
+        if begun > now || now - begun > STALE_NS { continue }
+        let paths: Vec<str> = []
+        for p in text.split("\u{0}") { if p != "" { paths.push(p.clone()) } }
+        out.push(Call { begun, paths })
+    }
+    out
+}
+
+/// Watches for other starts until `shut` is closed. It begins before the window, which can take longer than they wait.
+pub fn door(folder: str, shut: std.sync.Channel<bool>, calls: std.sync.Channel<Call>) needs { std.sys.Fs, sound.Out } {
+    loop {
+        if shut.recv_timeout(DOOR_NS) is .Err(.Closed) { return }
+        for c in handed(folder, sound.Out.now()) { if calls.send(c.clone()) is .Err(_) { return } }
+    }
+}
+
+priv const DOOR_NS: u64 = 100000000

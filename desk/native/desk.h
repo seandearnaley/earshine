@@ -16,6 +16,8 @@ void es_desk_playing(const uint8_t *title, size_t title_len, const uint8_t *arti
                      const uint8_t *album, size_t album_len, double seconds, double at, uint32_t runs);
 void es_desk_nothing(void);
 void es_desk_close(void);
+void es_desk_give_front(void);  // another program may come to the front. Only Windows asks for this
+void es_desk_to_front(void);    // the player's window, on its thread
 // Bits: 1 it is there, 2 it is full, 4 nobody can see it. `own` is the visual's window, the other one the player's.
 uint32_t es_desk_window(uint32_t own);
 // The next time this window is drawn it has a picture that was asked for at that time (the clock is es_out_now's).

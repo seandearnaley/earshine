@@ -10,6 +10,8 @@ pub extern service Desk {
     fn playing(title: [u8], artist: [u8], album: [u8], seconds: f64, at: f64, runs: u32) = "es_desk_playing"
     fn nothing() = "es_desk_nothing"
     fn close() = "es_desk_close"
+    fn give_front() = "es_desk_give_front"
+    fn to_front() = "es_desk_to_front"
     fn window(own: u32) -> u32 = "es_desk_window"
     fn carry(own: u32, asked_ns: u64) = "es_desk_carry"
     fn seen(mut asked_ns: u64, mut seen_ns: u64) -> u32 = "es_desk_seen"
@@ -39,6 +41,8 @@ pub enum Event {
     /// They were taken away again.
     Leave
     Drop { paths: Vec<str>, x: f32, y: f32 }
+    /// The system asks to open these: two clicks in the Finder, or dropped on Earshine's icon. Only macOS tells it this way.
+    Opened { paths: Vec<str> }
     Picked { paths: Vec<str> }
     /// `why` is empty when the person closed the dialog.
     NotPicked { why: str }
@@ -153,6 +157,11 @@ pub fn keep_awake(on: bool) needs { Desk } { Desk.awake(if on { 1 } else { 0 }) 
 /// Whether the system is set to little motion. The first answer may come a moment later, and is false until then.
 pub fn still() -> bool needs { Desk } { Desk.still() == 1 }
 
+/// Lets another program come to the front. Windows wants to hear that from the one the person just started.
+pub fn give_front() needs { Desk } { Desk.give_front() }
+/// The player's window comes before all others, also when it was minimised.
+pub fn to_front() needs { Desk } { Desk.to_front() }
+
 /// The window has gone.
 pub fn close() needs { Desk } { Desk.close() }
 
@@ -180,6 +189,7 @@ pub fn next() -> Option<Event> needs { Desk } {
             .Some(if paths.len() > 0 { .Drop { paths, x, y } } else { .Leave })
         }
         "P" => .Some(.Picked { paths: rest })
+        "O" => .Some(.Opened { paths: rest })
         "K" => .Some(.Media { key: KEYS[x.to_u64()] })
         "X" => .Some(.Trouble { why: rest[0].clone() })
         "S" => .Some(.MediaSeek { seconds: x.to_f64() / 1000.0 })

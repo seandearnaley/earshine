@@ -119,6 +119,13 @@ static BOOL CALLBACK look(HWND h, LPARAM out) {
 
 void *desk_window(void) { return window; }
 
+void es_desk_give_front(void) { AllowSetForegroundWindow(ASFW_ANY); }
+void es_desk_to_front(void) {
+    if (!window || !IsWindow(window)) return;
+    if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
+    SetForegroundWindow(window);
+}
+
 uint32_t es_desk_attach(double scale) {
     if (scale > 0) points = scale;
     if (window && IsWindow(window)) return 1;

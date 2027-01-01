@@ -20,7 +20,7 @@ pub struct Options {
     pub picture: str = ""
     /// Where the visual is instead of where it was, and which one, or empty.
     pub visual: Option<(str, str)> = .None
-    /// For trying out the real windows: seconds, and a key that is pressed then. e stands for Escape, k for the pointer over the picture, j for a jump ahead, and m for the first setting moved a little on.
+    /// For trying out the real windows: seconds, and a key that is pressed then. e opens the editor, k stands for the pointer over the picture, j for a jump ahead, and m for the first setting moved a little on.
     pub presses: Vec<(f64, str)> = []
     /// The folder of a visual that is only to be tried, or empty. Earshine starts itself with this.
     pub trial: str = ""
@@ -31,6 +31,11 @@ pub struct Options {
     pub seen: bool = false
     /// What is wrong with the command line, or empty.
     pub wrong: str = ""
+}
+
+/// Nothing is tried out or measured with this one, so another Earshine may take its songs.
+pub fn Options.plain(o: Options) -> bool {
+    !o.report && !o.scroll && o.seconds == 0.0 && o.picture == "" && o.visual == .None && o.visuals == "" && o.presses.is_empty() && o.trial == ""
 }
 
 pub fn parse(args: [str]) -> Options {
