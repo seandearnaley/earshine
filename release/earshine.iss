@@ -40,9 +40,10 @@ ConfirmUninstall=Remove Earshine from this computer?%n%nYour lists, edits and vi
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [InstallDelete]
-; What an older or newer version had and this one does not.
-Type: filesandordirs; Name: "{app}\fonts"
-Type: filesandordirs; Name: "{app}\visuals"
+; What an older or newer version had in them and this one does not. Only what is ours, each by its name: the folder may have been
+; somebody's before, and somebody may have put a visual beside these. One that we no longer ship stays in this list.
+Type: filesandordirs; Name: "{app}\visuals\beam"; Check: IsUpdate
+Type: filesandordirs; Name: "{app}\visuals\corona"; Check: IsUpdate
 
 [Files]
 Source: "{#From}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -55,8 +56,11 @@ Name: "{autodesktop}\Earshine"; Filename: "{app}\{#Exe}"; Tasks: desktopicon
 ; "Open with" and Settings, Default apps offer Earshine. What opens music now stays what it was.
 Root: HKA; Subkey: "{#Classes}\Earshine.Music"; ValueType: string; ValueData: "Music"; Flags: uninsdeletekey
 Root: HKA; Subkey: "{#Classes}\Earshine.Music\DefaultIcon"; ValueType: string; ValueData: "{app}\{#Exe},0"
+; Without "Player" Explorer opens nothing when more than 15 songs are chosen.
+Root: HKA; Subkey: "{#Classes}\Earshine.Music\shell\open"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
 Root: HKA; Subkey: "{#Classes}\Earshine.Music\shell\open\command"; ValueType: string; ValueData: """{app}\{#Exe}"" ""%1"""
 Root: HKA; Subkey: "{#Classes}\Applications\{#Exe}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Earshine"; Flags: uninsdeletekey
+Root: HKA; Subkey: "{#Classes}\Applications\{#Exe}\shell\open"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
 Root: HKA; Subkey: "{#Classes}\Applications\{#Exe}\shell\open\command"; ValueType: string; ValueData: """{app}\{#Exe}"" ""%1"""
 Root: HKA; Subkey: "Software\Earshine"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Earshine\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Earshine"
@@ -80,3 +84,17 @@ Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueNa
 
 [Run]
 Filename: "{app}\{#Exe}"; Description: "{cm:LaunchProgram,Earshine}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function IsUpdate: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\{#Exe}'));
+end;
+
+// What runs cannot be removed: half of Earshine would stay behind. Installing asks Windows to close it, removing cannot.
+function InitializeUninstall: Boolean;
+begin
+  Result := True;
+  while Result and CheckForMutexes('Earshine') do
+    Result := SuppressibleMsgBox('Earshine is still open. Close it, and then go on.', mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
+end;

@@ -6,14 +6,17 @@ program="$here/../lib/earshine/earshine"
 sorry() {
     echo "$1" >&2
     if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -t 2 ]; then
-        zenity --error --title=Earshine --no-markup --text="$1" 2>/dev/null || kdialog --title Earshine --error "$1" 2>/dev/null ||
-            notify-send -a Earshine Earshine "$1" 2>/dev/null || xmessage "$1" 2>/dev/null
+        # The first one there is. Whether it was closed with a button or with Escape says nothing.
+        if command -v zenity >/dev/null; then zenity --error --title=Earshine --no-markup --text="$1"
+        elif command -v kdialog >/dev/null; then kdialog --title Earshine --error "$1"
+        elif command -v notify-send >/dev/null; then notify-send -a Earshine Earshine "$1"
+        elif command -v xmessage >/dev/null; then xmessage "$1"; fi 2>/dev/null
     fi
     exit 1
 }
 
 if [ "$(uname -m)" = x86_64 ] && ! grep -qm1 sse4_2 /proc/cpuinfo; then
-    sorry "Earshine needs a processor from 2009 or later."
+    sorry "This processor is too old for Earshine. It needs SSE4.2, which Intel has had since 2008 and AMD since 2011."
 fi
 list="$(LD_TRACE_LOADED_OBJECTS=1 "$program" 2>&1)"
 case "$list" in
