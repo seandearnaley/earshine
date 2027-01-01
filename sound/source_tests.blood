@@ -55,11 +55,12 @@ fn hz(samples: [f32], rate: u32, from: u64, to: u64) -> f64 {
 
 /// How many frames late `s` is against `truth`, judged around the note change at one second.
 fn lateness(s: Song, truth: Song) -> i64 {
+    let change = truth.rate.to_i64()
     let best: i64 = 0
     let least: f64 = 1.0e30
     for off in -1300i64..1301 {
         let sum: f64 = 0.0
-        for i in 42000i64..46000 {
+        for i in change - 2100..change + 1900 {
             let d = (s.samples[((i + off) * 2).to_u64()] - truth.samples[(i * 2).to_u64()]).to_f64()
             sum += d * d
         }
@@ -382,3 +383,87 @@ test "quick seeks around the end of an M4A" { provide { Out, Source } { hurry("a
 test "quick seeks around the end of an MP3" { provide { Out, Source } { hurry("a.mp3") } }
 test "quick seeks around the end of a FLAC" { provide { Out, Source } { hurry("a.flac") } }
 test "quick seeks in a very short file" { provide { Out, Source } { hurry("tiny.wav") } }
+
+test "a mono MP3 has its exact length" {
+    provide { Source } {
+        for (name, truth) in [("single.mp3", "a.wav"), ("single48.mp3", "single48.wav")] {
+            let s = decode(data(name))
+            let got = "${s.frames} frames, ${s.samples.len()} numbers, ${lateness(s, decode(data(truth)))} late"
+            std.test.assert_eq("${name}: ${got}", got, "100003 frames, 200006 numbers, 0 late")
+        }
+    }
+}
+
+/// How many of `rounds` readings of a song differ from `truth`.
+fn differ(name: str, truth: [f32], rounds: u64) -> u64 needs { Source } {
+    let wrong: u64 = 0
+    for _ in 0..rounds {
+        let s = decode(data(name))
+        if s.samples.len() != truth.len() || biggest_difference(s.samples, truth) != 0.0 { wrong += 1 }
+    }
+    wrong
+}
+
+test "two tasks read at once" {
+    provide { Source, std.tasks.PoolTasks } {
+        for (a, b) in [("hires.flac", "single.mp3"), ("whole.flac", "whole.mp3"), ("whole.m4a", "whole.wav")] {
+            let (x, y) = (decode(data(a)).samples, decode(data(b)).samples)
+            assert x.len() > 0 && y.len() > 0
+            scope {
+                let one = fork { differ(a, x, 8) }
+                let two = fork { differ(b, y, 8) }
+                std.test.assert_eq(a, one.join_ok(), 0u64)
+                std.test.assert_eq(b, two.join_ok(), 0u64)
+            }
+        }
+    }
+}
+
+/// Opens and closes songs, and counts what goes wrong.
+fn open_often(rounds: u64) -> u64 needs { Source } {
+    let wrong: u64 = 0
+    let buf: Vec<f32> = Vec.filled(4096, 0.0)
+    for i in 0..rounds {
+        let src = open(data(["a.wav", "a.flac", "a.mp3", "a.m4a"][i % 4]))
+        if src == 0 { wrong += 1; continue }
+        if Source.read(src, mut buf) == 0 { wrong += 1 }
+        Source.close(src)
+    }
+    wrong
+}
+
+test "many files open and close at once" {
+    provide { Source, std.tasks.PoolTasks } {
+        let wrong: u64 = 0
+        scope {
+            let p = fork { open_often(50) }
+            let q = fork { open_often(50) }
+            let r = fork { open_often(50) }
+            wrong = open_often(50) + p.join_ok() + q.join_ok() + r.join_ok()
+        }
+        assert wrong == 0
+        let all: Vec<u64> = []
+        for _ in 0..32 { all.push(open(data("tiny.wav"))) }
+        for src in all { assert src != 0 }
+        assert open(data("tiny.wav")) == 0 && source_error() == "Too many files are open."
+        for src in all { Source.close(src) }
+    }
+}
+
+/// How often the reason was not that of `path`.
+fn mistaken(path: str, why: str, rounds: u64) -> u64 needs { Source } {
+    let wrong: u64 = 0
+    for _ in 0..rounds { if open(path) != 0 || source_error() != why { wrong += 1 } }
+    wrong
+}
+
+test "each task hears its own reason" {
+    provide { Source, std.tasks.PoolTasks } {
+        scope {
+            let one = fork { mistaken(data("nowhere.mp3"), GONE, 20000) }
+            let two = fork { mistaken(data("empty.mp3"), "The file is empty.", 20000) }
+            assert one.join_ok() == 0
+            assert two.join_ok() == 0
+        }
+    }
+}

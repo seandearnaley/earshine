@@ -48,6 +48,11 @@ os.remove(os.path.join(OUT, "odd.flac"))
 subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", "192000", "a.wav", "apple.m4a"], cwd=OUT, check=True)
 
 wav("mono.wav", 44100, [(s,) for s in tune(44100, 1)])
+# Apple's decoder leaves the encoder's silence in mono MP3s, and only there.
+for name, rate in (("single", 44100), ("single48", 48000)):
+    wav(name + ".wav", rate, [(s,) for s in tune(rate, 3)[:100003]])
+    ffmpeg(name + ".wav", name + ".mp3", "-c:a", "libmp3lame", "-q:a", "2")
+os.remove(os.path.join(OUT, "single.wav"))
 wav("hires.wav", 96000, [(s, s) for s in tune(96000, 1, 24)], 3)
 ffmpeg("hires.wav", "hires.flac")
 os.remove(os.path.join(OUT, "hires.wav"))

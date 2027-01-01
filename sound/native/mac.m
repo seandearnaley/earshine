@@ -25,11 +25,13 @@ Dec *dec_open(const char *path, int all, DecInfo *info) {
     AudioStreamBasicDescription in;
     UInt32 size = sizeof in;
     if (st || ExtAudioFileGetProperty(d->file, kExtAudioFileProperty_FileDataFormat, &size, &in) || !in.mChannelsPerFrame) goto bad;
-    // Apple cuts MP3 exactly, but M4A by the edit list, whose length is rounded. So there we ask for everything.
+    // Apple cuts a stereo MP3 exactly and a mono one not at all; then it has no table. M4A it cuts by the edit list, whose
+    // length is rounded, so there we ask for everything.
     AudioFilePacketTableInfo cut;
     size = sizeof cut;
-    int whole = 0;
-    if (all && in.mFormatID != kAudioFormatMPEGLayer3 && !ExtAudioFileGetProperty(d->file, kExtAudioFileProperty_PacketTable, &size, &cut)) {
+    int table = !ExtAudioFileGetProperty(d->file, kExtAudioFileProperty_PacketTable, &size, &cut);
+    int whole = in.mFormatID == kAudioFormatMPEGLayer3 && !table;
+    if (all && in.mFormatID != kAudioFormatMPEGLayer3 && table) {
         cut.mNumberValidFrames += cut.mPrimingFrames + cut.mRemainderFrames;
         cut.mPrimingFrames = cut.mRemainderFrames = 0;
         whole = !ExtAudioFileSetProperty(d->file, kExtAudioFileProperty_PacketTable, sizeof cut, &cut);
@@ -48,7 +50,8 @@ Dec *dec_open(const char *path, int all, DecInfo *info) {
     SInt64 frames = 0;
     size = sizeof frames;
     ExtAudioFileGetProperty(d->file, kExtAudioFileProperty_FileLengthFrames, &size, &frames);
-    *info = (DecInfo){(uint32_t)in.mSampleRate, d->channels, frames > 0 ? (uint64_t)frames : 0, !whole};
+    // The 529 frames every MP3 decoder is late by are gone either way.
+    *info = (DecInfo){(uint32_t)in.mSampleRate, d->channels, frames > 0 ? (uint64_t)frames : 0, !whole, in.mFormatID == kAudioFormatMPEGLayer3 ? 529 : 0};
     return d;
 bad:
     dec_close(d);

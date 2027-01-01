@@ -1,6 +1,7 @@
 // FLAC, as RFC 9639 describes it. Every frame carries its position and two checksums, so a damaged or lost one is
 // noticed: it plays as silence and decoding goes on with the next.
 #include "flac.h"
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -22,6 +23,7 @@ struct Flac {
 
 static uint16_t crc16_table[256];
 static uint8_t crc8_table[256];
+static _Atomic int tables;  // made, and whole. Two threads may both make them: they write the same
 
 static void make_tables(void) {
     for (uint32_t i = 0; i < 256; i++) {
@@ -310,7 +312,10 @@ Flac *flac_open(FILE *file, FlacInfo *info) {
     uint8_t h[42];
     Flac *f = calloc(1, sizeof *f);
     if (!f) return NULL;
-    if (!crc8_table[1]) make_tables();
+    if (!atomic_load(&tables)) {
+        make_tables();
+        atomic_store(&tables, 1);
+    }
     f->file = file;
     uint64_t at = 0;
     for (;;) {  // a tag some programs put in front
