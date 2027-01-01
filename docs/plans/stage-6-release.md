@@ -90,16 +90,16 @@ Known flaws are mended before strangers see them.
 
 **Files:** `app/{editor,edits,window,list}.blood`, `sound/{save,wave}.blood`, and their tests
 
-- [ ] **Step 1:** For each of the eight flaws under "Known and left as they are" in [stage-5-decisions.md](stage-5-decisions.md), write a test that fails, then mend it. The sentences become
+- [x] **Step 1:** For each of the eight flaws under "Known and left as they are" in [stage-5-decisions.md](stage-5-decisions.md), write a test that fails, then mend it. The sentences become
   "A WAV can only be saved as a copy." and "A file without an ending can only be saved as a copy."
 - [ ] **Step 2:** Find out where the Windows PC uses its memory without a visual (102 MB with the editor open, 98 without). Measure again with the stage 4 way, three runs each. Expected: 100 or less. If it cannot be had, the owner decides, with the numbers
 - [ ] **Step 3:** `tools/check.sh` on all three. Commit `fix: the editor's small flaws`
 
 ### Task 2: The icon and "About", as pictures first
 
-- [ ] **Step 1:** Draw three icons, each at 1024, 64, 32 and 16 pixels, in the Dock, the taskbar and a file list, light and dark. No music note, no lightning bolt, nothing of Winamp or Blood
-- [ ] **Step 2:** Draw "About Earshine" in the place of the list: the version, "Made with Blood", the licences to scroll through, where lists and visuals are kept, and the address of the page. It opens with F1 and with a small key beside the track count
-- [ ] **Step 3:** Send both to the owner. **Their panel and icon files wait for the answer**
+- [x] **Step 1:** Draw three icons, each at 1024, 64, 32 and 16 pixels, in the Dock, the taskbar and a file list, light and dark. No music note, no lightning bolt, nothing of Winamp or Blood
+- [x] **Step 2:** Draw "About Earshine" in the place of the list: the version, "Made with Blood", the licences to scroll through, where lists and visuals are kept, and the address of the page. It opens with F1 and with a small key beside the track count
+- [x] **Step 3:** Send both to the owner. **Their panel and icon files wait for the answer**
 - [x] **Step 4:** `art/make_icons.py` makes `.icns`, `.ico` (16 to 256) and PNGs from the one drawing; small sizes are drawn by themselves, not shrunk. Commit `feat: the icon`
 
 ### Task 3: Opened by double click
@@ -127,17 +127,17 @@ pub fn to_front() needs { Desk }
 - If nobody takes them within a second, it opens read-only, as it does today.
 - Opened files play at once and come to the end of the list. Explorer starts one Earshine per song: what arrives within 300 ms of each other is one group, and its first song plays.
 
-- [ ] **Step 1:** Try the Mac's message in a throwaway bundle: does `application:openURLs:`, added to Blood's own delegate, arrive, also at a cold start? If not, tell the owner before going on
-- [ ] **Step 2: Write the failing tests:** `"files are handed to the first Earshine"`, `"200 at once come in one group, in order"`, `"names with spaces, quotes and Japanese letters arrive"`, `"nobody there: it opens by itself"`, `"half written files are not read"`, `"another folder is another Earshine"`
-- [ ] **Step 3:** Build it until they pass on all three. Commit `feat: open songs from the Finder, Explorer and Files`
+- [x] **Step 1:** Try the Mac's message in a throwaway bundle: does `application:openURLs:`, added to Blood's own delegate, arrive, also at a cold start? If not, tell the owner before going on
+- [x] **Step 2: Write the failing tests:** `"files are handed to the first Earshine"`, `"200 at once come in one group, in order"`, `"names with spaces, quotes and Japanese letters arrive"`, `"nobody there: it opens by itself"`, `"half written files are not read"`, `"another folder is another Earshine"`
+- [x] **Step 3:** Build it until they pass on all three. Commit `feat: open songs from the Finder, Explorer and Files`
 
 ### Task 4: Whose work is inside
 
 **Files:** create `LICENSE`, `NOTICES.txt`, `release/notices.py`, `app/about.blood`, `app/about_tests.blood`; modify `app/options.blood`
 
-- [ ] **Step 1:** `release/notices.py` collects the licence texts: Rust parts of each system (from `cargo metadata`), wgpu-native, Blood and its packages, FFmpeg, webgpu headers, both fonts, Microsoft's runtime. It fails on a licence that is not on its list, and on a missing text
-- [ ] **Step 2: Write the failing tests:** `"--version says the version of the package"`, `"every licence can be read in About"`, `"About is closed with Escape, and a screen reader reads it"`
-- [ ] **Step 3:** Build About as drawn. Commit `feat: About, and the licences of what we use`
+- [x] **Step 1:** `release/notices.py` collects the licence texts: Rust parts of each system (from `cargo metadata`), wgpu-native, Blood and its packages, FFmpeg, webgpu headers, both fonts, Microsoft's runtime. It fails on a licence that is not on its list, and on a missing text
+- [x] **Step 2: Write the failing tests:** `"--version says the version of the package"`, `"every licence can be read in About"`, `"About is closed with Escape, and a screen reader reads it"`
+- [x] **Step 3:** Build About as drawn. Commit `feat: About, and the licences of what we use`
 
 ### Task 5: One build for everybody
 
@@ -148,8 +148,8 @@ pub fn to_front() needs { Desk }
 - FFmpeg: a pinned version checked by its SHA-256, LGPL only, shared, `--disable-everything` and then what Earshine opens: MP3, AAC and ALAC in MP4, raw AAC, FLAC, WAV.
 - On an older processor the program says "Earshine needs a processor from 2009 or later", if anything of ours can run before the first such instruction. Otherwise the README says it.
 
-- [ ] **Step 1:** Write `look_inside.sh`. It fails when a shipped file contains a home folder, the builder's user or computer name, or an email address that is not in a licence; when a library is needed that is neither in the package nor on that system's short list; when the glibc needed is above 2.39; when `ymm` registers are used outside code that asks first; when the version differs from `app/package.blood`. Expected on today's programs: **fails on each system**
-- [ ] **Step 2:** Make it pass. Run `tools/check.sh` with the release settings on all three. Expected: all tests pass
+- [x] **Step 1:** Write `look_inside.sh`. It fails when a shipped file contains a home folder, the builder's user or computer name, or an email address that is not in a licence; when a library is needed that is neither in the package nor on that system's short list; when the glibc needed is above 2.39; when `ymm` registers are used outside code that asks first; when the version differs from `app/package.blood`. Expected on today's programs: **fails on each system**
+- [x] **Step 2:** Make it pass. Run `tools/check.sh` with the release settings on all three. Expected: all tests pass
 - [ ] **Step 3:** With the small FFmpeg, all of `sound/testdata` and the owner's songs read the same as with the system's (the songs on the Mac only, in a container without network). Commit `build: the same program for every computer`
 
 ### Task 6: The Mac app
@@ -162,7 +162,7 @@ pub fn to_front() needs { Desk }
 - [ ] **Step 1:** Without signing for real: run the bundle, play with Beam, pop the visual out, drop a visual (its trial starts Earshine again from inside the bundle), media keys, save and replace a song. Expected: as the bare program, 0 gaps
 - [ ] **Step 2:** The owner puts Apple's login into the keychain once: `xcrun notarytool store-credentials earshine`. Then sign, send to Apple, staple, and `spctl -a -vv` says "Notarized Developer ID"
 - [ ] **Step 3:** On a Mac where Earshine never was (the Mac mini, in a fresh folder, asked first): download with a browser, open from Downloads and from the disk image, without network too. Expected: one question by macOS, then music. Replace it with a newer one and then with the older one: list and edits are still there, or the sentence about a newer Earshine from stage 5 appears
-- [ ] **Step 4:** Commit `build: the Mac app`
+- [x] **Step 4:** Commit `build: the Mac app`
 
 ### Task 7: The Windows installer
 
@@ -175,7 +175,7 @@ pub fn to_front() needs { Desk }
 - [ ] **Step 1: Write the checks, and see them fail on today's program:** no console window on a double click, output still arrives in a console and a pipe, the icon is there in all sizes, `signtool verify` passes
 - [ ] **Step 2:** Installing over a running older one asks to close it and keeps list and edits. So does an older one over a newer. Removing leaves them and says where. "Open with" offers Earshine, and the standard player stays what it was
 - [ ] **Step 3:** In Windows Sandbox on the PC, if the owner allows turning it on, otherwise on another PC without developer tools: install, play all four kinds, Beam or a clear sentence. On Windows N: "Windows lacks its Media Feature Pack. Add it in Settings, under Optional features."
-- [ ] **Step 4:** Commit `build: the Windows installer`
+- [x] **Step 4:** Commit `build: the Windows installer`
 
 ### Task 8: The Linux package
 
@@ -187,9 +187,9 @@ pub fn to_front() needs { Desk }
 - It must start without `libfuse2`, which Ubuntu 24.04 does not install.
 - ARM: built the same way and marked "untested", until someone with such a computer has tried it.
 
-- [ ] **Step 1:** Build it in the container. `look_inside.sh` passes
+- [x] **Step 1:** Build it in the container. `look_inside.sh` passes
 - [ ] **Step 2:** In containers of Ubuntu 24.04, Debian 13 and the current Fedora, on a hidden screen: starts, opens all four kinds, draws its window. Once more each without Vulkan, without PipeWire and without `libfuse2`: a sentence, no crash. A newer and an older one take turns on the same folder. Then on the Ubuntu computer's own desktop: icon in the dock, sound, Beam, dialogs, wastebasket
-- [ ] **Step 3:** Commit `build: the Linux package`
+- [x] **Step 3:** Commit `build: the Linux package`
 
 ### Task 9: GitHub builds it
 

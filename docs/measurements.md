@@ -282,8 +282,8 @@ in the crash (2 with the old version, 10 with a first try at a cure), and none o
 
 | | Mac | Windows | Linux |
 |---|---|---|---|
-| To download | 4.6 MB disk image | 5.9 MB installer, 4.8 MB ZIP | 6.5 MB AppImage, 6.1 MB `.tar.gz` |
-| On the disk | 9.7 MB | 11.5 MB | 14.0 MB |
+| To download | 5.1 MB disk image | 6.0 MB installer, 5.0 MB ZIP | 6.7 MB AppImage, 6.3 MB `.tar.gz` |
+| On the disk | 10.3 MB | 11.7 MB | 14.2 MB |
 
 The limit was 25 MB.
 
@@ -292,4 +292,6 @@ The limit was 25 MB.
 - **Our small FFmpeg against Ubuntu's:** the same number of samples, loudness and peak for all 41 test files.
 - **Old and new on one folder** (stage 5 and 0.1.0, in turns, on Linux): every track stays.
 - **Windows:** the installer was tried on a computer in use, not on a clean one. It leaves the lists in place and nothing of its own in the registry.
+- **About**, opened from each package while a song plays: 0 gaps, the icon and all licences are found. Drawing it takes 0.43 ms, the list 0.14 ms (Mac).
+  Reading the licences takes 1.2 ms, once, when it is first opened. This is with the icon in place; the sizes above include it.
 - **Mac:** tried from the read-only disk image on the computer that built it, not on a clean one.

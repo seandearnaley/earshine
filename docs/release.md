@@ -17,7 +17,9 @@ that is neither in the package nor on every system, needs a newer system or proc
 
 1. The version: `app/package.blood` and `VERSION` in `app/options.blood`. A test compares them.
 2. The licences: when the graphics library, Blood or FFmpeg changed, `release/notices.py` (its first lines say how). `check` on each system says whether a part is missing.
-3. The source of FFmpeg goes beside the Linux download, as its licence wants: `release/out/src/ffmpeg-*.tar.xz`.
+3. The icon: after a change to a drawing in `art`, `python3 art/make_icons.py` on the Mac (needs `rsvg-convert`). Its files are in git, so packing needs nothing for it.
+4. The web address, once there is one: `PAGE` in `app/about.blood`. Until then About shows none.
+5. The source of FFmpeg goes beside the Linux download, as its licence wants: `release/out/src/ffmpeg-*.tar.xz`.
 
 ## What only the owner does
 
