@@ -13,7 +13,7 @@ pub const DONE: u32 = 1
 pub const FAILED: u32 = 2
 
 pub extern service Gpu {
-    fn open(pixels: u32) -> u32 = "es_vis_open"
+    fn open(pixels: u32, guard: [u8]) -> u32 = "es_vis_open"
     fn close() = "es_vis_close"
     fn gone() -> u32 = "es_vis_gone"
     fn leave(code: u32) = "es_vis_leave"

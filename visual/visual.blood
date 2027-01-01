@@ -32,7 +32,7 @@ pub fn load_unchecked(id: str, text: str) -> Visual fails { Error } {
     } }
     let about = made.schema().meta
     let wgsl = made.wgsl().to_owned()
-    wgsl.push(GIVEN)
+    for part in [SOUND, GIVEN, CORNERS] { wgsl.push(part) }
     Visual {
         // `shader` calls everything without a name "Shader".
         id: id.clone(), name: if about.name.is_empty() || about.name == "Shader" { id.clone() } else { about.name.clone() }, about: about.about.clone(), wgsl

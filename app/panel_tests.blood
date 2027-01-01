@@ -105,8 +105,8 @@ fn says_at(s: ui.Scene<Msg>, id: ui.Id) -> str { s.a11y.speak(id) }
 test "what is set arrives in the picture" {
     provide { visual.Gpu, std.sys.Host, std.tasks.PoolTasks } {
         visual.Gpu.library(std.bytes.of_str(std.sys.Env.var_non_empty("ES_WGPU") ?? ""))
-        let is = visual.Gpu.open(1)
-        for _ in 0..5000 { if is == visual.WORKING { rest(); is = visual.Gpu.open(1) } }
+        let is = visual.Gpu.open(1, std.bytes.of_str(visual.guard()))
+        for _ in 0..5000 { if is == visual.WORKING { rest(); is = visual.Gpu.open(1, std.bytes.of_str(visual.guard())) } }
         // One stripe for each kind, white once it is what this test sets.
         let a = setting(KINDS, "
             let k = i32(uv.x * 8.0);

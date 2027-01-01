@@ -78,7 +78,7 @@ pub fn Paint.turn(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, now:
         return
     }
     if p.engine != .On {
-        let got = visual.Gpu.open(if p.mac { 0 } else { 1 })
+        let got = visual.Gpu.open(if p.mac { 0 } else { 1 }, std.bytes.of_str(visual.guard()))
         p.engine = if got == visual.DONE { .On } else { .Opens }
         a.eyes.closing = visual.Gpu.gone() == 0
         if got == visual.FAILED {

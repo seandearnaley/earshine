@@ -34,11 +34,25 @@ fn at_line(t: shader.Tok, said: str) -> Error { Error { said: "Line ${t.line}: $
 
 fn is(text: str, t: [shader.Tok], i: u64, what: str) -> bool { i < t.len() && text[t[i].a..t[i].b] == what }
 
-/// Names that are ours, and inputs that a visual cannot have.
+/// WGSL's own functions and types. Who calls a function of their own like one of them hides it from the whole text, and then
+/// Blood's helpers and ours do something else, or cannot be compiled, with a message about a line that nobody wrote.
+priv const WGSL: str = " abs acos acosh all any arrayLength asin asinh atan atan2 atanh bitcast ceil clamp cos cosh countLeadingZeros countOneBits countTrailingZeros cross degrees determinant distance dot dot4I8Packed dot4U8Packed dpdx dpdxCoarse dpdxFine dpdy dpdyCoarse dpdyFine exp exp2 extractBits faceForward firstLeadingBit firstTrailingBit floor fma fract frexp fwidth fwidthCoarse fwidthFine insertBits inverseSqrt ldexp length log log2 max min mix modf normalize pack2x16float pack2x16snorm pack2x16unorm pack4x8snorm pack4x8unorm pack4xI8 pack4xI8Clamp pack4xU8 pack4xU8Clamp pow quantizeToF16 radians reflect refract reverseBits round saturate select sign sin sinh smoothstep sqrt step storageBarrier tan tanh textureBarrier textureDimensions textureGather textureGatherCompare textureLoad textureNumLayers textureNumLevels textureNumSamples textureSample textureSampleBaseClampToEdge textureSampleBias textureSampleCompare textureSampleCompareLevel textureSampleGrad textureSampleLevel textureStore transpose trunc unpack2x16float unpack2x16snorm unpack2x16unorm unpack4x8snorm unpack4x8unorm unpack4xI8 unpack4xU8 workgroupBarrier workgroupUniformLoad array atomic bool f16 f32 i32 u32 mat2x2 mat2x2f mat2x2h mat2x3 mat2x3f mat2x3h mat2x4 mat2x4f mat2x4h mat3x2 mat3x2f mat3x2h mat3x3 mat3x3f mat3x3h mat3x4 mat3x4f mat3x4h mat4x2 mat4x2f mat4x2h mat4x3 mat4x3f mat4x3h mat4x4 mat4x4f mat4x4h ptr sampler sampler_comparison texture_1d texture_2d texture_2d_array texture_3d texture_cube vec2 vec2f vec2h vec2i vec2u vec3 vec3f vec3h vec3i vec3u vec4 vec4f vec4h vec4i vec4u "
+
+/// Names that are ours or WGSL's, and inputs that a visual cannot have.
 fn words(text: str, t: [shader.Tok]) fails { Error } {
+    let deep: u64 = 0     // in how many { we are
     for i in 0..t.len() {
+        if is(text, t, i, "{") { deep += 1 }
+        if is(text, t, i, "}") && deep > 0 { deep -= 1 }
         if t[i].kind != shader.T_IDENT { continue }
         let w: str = text[t[i].a..t[i].b]
+        if deep == 0 && (w == "fn" || w == "alias" || w == "struct" || w == "const" || w == "var") {
+            let at = i + 1
+            if is(text, t, at, "<") { while at < t.len() && !is(text, t, at, ">") { at += 1 }; at += 1 }
+            if at < t.len() && t[at].kind == shader.T_IDENT && WGSL.contains(" ${text[t[at].a..t[at].b]} ") {
+                fail at_line(t[at], "${text[t[at].a..t[at].b]} is a name of WGSL itself. Give yours another one.")
+            }
+        }
         if w.len() > 1 && w.ends_with("_") { fail at_line(t[i], "names that end in _ are Earshine's.") }
         let own = w == "group" || w == "binding" || w == "compute" || w == "vertex" || w == "fragment"
         if w == "override" || own && i > 0 && is(text, t, i - 1, "@") {
@@ -157,6 +171,7 @@ fn struct_size(text: str, t: [shader.Tok], mut n: Named, at: u64, deep: u64) -> 
 /// Words, numbers and signs of `shade` when every call is written out, with Blood's helpers and ours. 0 without a `shade`.
 pub fn steps(text: str) -> u64 {
     let all: str = shader.WGSL_PRELUDE.clone()
+    all.push(SOUND)
     all.push(GIVEN)
     all.push("\n")
     all.push(text)

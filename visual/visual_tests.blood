@@ -302,6 +302,50 @@ fn film_part(body: str, seconds: u64, x: u64, y: u64) -> Vec<f64> needs { Gpu, s
     out
 }
 
+/// The same for a whole visual that may try anything, in a picture large enough to hide in. Only how bright.
+fn film_large(text: str, seconds: u64) -> Vec<f64> needs { Gpu, std.tasks.Tasks, std.sys.Env, std.test.Asserts } {
+    let out: Vec<f64> = []
+    if !opened() { return out }
+    let v = load_unchecked("test", text) catch { e => { std.test.fail_msg(e.text()); return out } }
+    assert made(v.wgsl) == 1
+    let g = Given.new()
+    let s = ears.Signals.new()
+    for i in 0..seconds * RATE { out.push(light(seen(mut g, s, i.to_f64() / RATE.to_f64(), 320, 180, false)).0) }
+    shut()
+    out
+}
+
+priv const FLASHING: str = "fract(frame.time * 10.0 + 0.001) < 0.5"
+
+test "a visual cannot blind the flash guard" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        // What the guard was made of when it stood beside the visual's text, each with an answer of its own.
+        for own in [
+            "fn textureSampleLevel(t: texture_2d<f32>, s: sampler, uv: vec2f, l: f32) -> vec4f { return vec4f(0.0); }"
+            "fn textureLoad(t: texture_2d<f32>, at: vec2i, l: i32) -> vec4f { return vec4f(0.5); }"
+            "fn exp(x: f32) -> f32 { return 0.0; }"
+        ] {
+            let v = film_large("${own}\nfn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(vec3f(select(0.0, 1.0, ${FLASHING})), 1.0); }", 2)
+            assert v.is_empty() || most_rises(v) > 0
+            assert most_rises(v) <= 3
+        }
+    }
+}
+
+test "a visual cannot flash around the places where the guard looks" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        // Dark for two points around the middle of each of 64 times 36 places, and flashing everywhere else.
+        let dots = "fn shade(uv: vec2f, px: vec2f) -> vec4f { let far = abs(fract(uv * vec2f(64.0, 36.0)) - 0.5) * frame.resolution / vec2f(64.0, 36.0); return vec4f(vec3f(select(0.0, 1.0, ${FLASHING} && max(far.x, far.y) > 1.1)), 1.0); }"
+        // One point in four is far too bright all the time. Seen from afar that looks as bright as if all four were white.
+        let hot = "fn shade(uv: vec2f, px: vec2f) -> vec4f { let one = all(vec2u(px) % vec2u(2u) == vec2u(0u)); return vec4f(vec3f(select(select(0.0, 1.0, ${FLASHING}), 900.0, one)), 1.0); }"
+        for body in [dots, hot] {
+            let v = film_large(body, 2)
+            assert v.is_empty() || most_rises(v) > 0
+            assert most_rises(v) <= 3
+        }
+    }
+}
+
 test "flashes that are balanced elsewhere in the picture count too" {
     provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
         // One half is white when the other is black: the whole is always equally bright.

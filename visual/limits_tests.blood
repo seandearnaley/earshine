@@ -6,9 +6,9 @@ fn rule(text: str) -> str { match check(text) { .Some(e) => e.text(), .None => "
 
 /// Functions that each call the next one four times.
 fn tree(deep: u64) -> str {
-    let s: str = "fn f0(x: f32) -> f32 { return fract(x * 1.7 + 0.1); }\n"
-    for i in 1..deep + 1 { s.push("fn f${i}(x: f32) -> f32 { return f${i - 1}(x) + f${i - 1}(x + 1.0) + f${i - 1}(x + 2.0) + f${i - 1}(x + 3.0); }\n") }
-    s.push("${SHADE} return vec4f(f${deep}(uv.x)); }\n")
+    let s: str = "fn g0(x: f32) -> f32 { return fract(x * 1.7 + 0.1); }\n"
+    for i in 1..deep + 1 { s.push("fn g${i}(x: f32) -> f32 { return g${i - 1}(x) + g${i - 1}(x + 1.0) + g${i - 1}(x + 2.0) + g${i - 1}(x + 3.0); }\n") }
+    s.push("${SHADE} return vec4f(g${deep}(uv.x)); }\n")
     s
 }
 fn sum(terms: u64) -> str {
@@ -37,9 +37,9 @@ test "calls are written out" {
     assert rule(tree(7)).starts_with("One point would take ") && rule(tree(7)).ends_with(" steps because its functions call each other so often. 60,000 are allowed.")
     assert rule(tree(60)) == "One point would take more than a million steps because its functions call each other so often. 60,000 are allowed."
     // Thousands of functions in a row are no tree.
-    let s: str = "fn f0(x: f32) -> f32 { return x; }\n"
-    for i in 1..1500 { s.push("fn f${i}(x: f32) -> f32 { return f${i - 1}(x); }\n") }
-    s.push("${SHADE} return vec4f(f1499(uv.x)); }")
+    let s: str = "fn g0(x: f32) -> f32 { return x; }\n"
+    for i in 1..1500 { s.push("fn g${i}(x: f32) -> f32 { return g${i - 1}(x); }\n") }
+    s.push("${SHADE} return vec4f(g1499(uv.x)); }")
     assert rule(s) == ""
 }
 
@@ -124,4 +124,23 @@ test "the reason is said, not Validation Error" {
         let said = refused("@group(0) @binding(11) var<uniform> mine: vec4f;\n${SHADE} return mine; }")
         if opened() { shut(); assert said == "Binding is missing from the pipeline layout" }
     }
+}
+
+test "names of WGSL itself stay what they are" {
+    let shade = "\nfn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(1.0); }"
+    for (text, name) in [
+        ("fn max(a: f32, b: f32) -> f32 { return a; }", "max")
+        ("fn textureSampleLevel(t: texture_2d<f32>, s: sampler, uv: vec2f, l: f32) -> vec4f { return vec4f(0.0); }", "textureSampleLevel")
+        ("alias vec4f = vec3<f32>;", "vec4f")
+        ("struct bitcast { a: f32 }", "bitcast")
+        ("const clamp = 1.0;", "clamp")
+        ("const clamp: f32 = 1.0;", "clamp")
+        ("var<private> select: f32;", "select")
+    ] {
+        let said = if check("// one\n${text}${shade}") is .Some(e) { e.text() } else { "" }
+        assert said == "Line 2: ${name} is a name of WGSL itself. Give yours another one."
+    }
+    // Inside a function they hide nothing from others, and many are good words.
+    assert check("fn f(length: f32, step: f32) -> f32 { let max = length; var min = step; const exp = 2.0; return max + min + exp; }${shade}") is .None
+    assert check("fn max2(a: f32) -> f32 { return max(a, 2.0); }${shade}") is .None
 }

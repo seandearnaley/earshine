@@ -1,5 +1,5 @@
 // Each picture takes three steps. The visual draws light into a deep picture (16 bits a colour) and may read the one before
-// it. The guard sees how bright that is on the whole, and holds back a fourth flash within a second; what it remembers stays
+// it. The guard counts how bright that is on the whole, and holds back a fourth flash within a second; what it remembers stays
 // on the chip. The finish turns light into what a screen shows. Up to three finished pictures are about: one on the screen, one that
 // may still be, one in work. So nobody ever sees a picture that is not done, and nobody waits for one.
 #include "visual.h"
@@ -64,6 +64,9 @@ static void nap(void) { nanosleep(&(struct timespec){0, 1000000}, NULL); }
 #define PARAMS_ROOM 4096
 #define SCRIPT_ROOM (16 + 4 * ES_VIS_NUMBERS)
 #define GUARD_ROOM 640
+#define CELLS_WIDE 16 // the guard counts the picture in so many cells, as given.blood has it
+#define CELLS_HIGH 12
+#define CELLS_ROOM (16 * CELLS_WIDE * CELLS_HIGH)
 #define DEEP WGPUTextureFormat_RGBA16Float
 #define FLAT WGPUTextureFormat_RGBA8Unorm
 // The finish writes screen colours, as they are. The Mac's window takes plain bytes for light, unless the texture says this.
@@ -162,8 +165,6 @@ typedef struct {
     WGPUBuffer stamps_there, stamps_here;
 } Shot;
 
-typedef struct { WGPURenderPipeline visual, finish; WGPUComputePipeline guard; } Pipes;
-
 static atomic_int opening = -1, loading = -1; // -1: never asked
 static atomic_int lost;
 static atomic_int closing; // 1: at work, 2: done, and its thread is still to be joined
@@ -179,7 +180,9 @@ static WGPUDevice dev;
 static WGPUQueue queue;
 static WGPUBindGroupLayout look_layout, guard_layout, finish_layout;
 static WGPUPipelineLayout look_pipes, guard_pipes, finish_pipes;
-static WGPUBuffer u_frame, u_sound, u_params, u_script, b_guard;
+static WGPUComputePipeline count_pipe, guard_pipe;
+static WGPURenderPipeline finish_pipe;
+static WGPUBuffer u_frame, u_sound, u_params, u_script, b_guard, b_cells;
 static WGPUTexture t_heard, t_past;
 static WGPUTextureView v_heard, v_past;
 static WGPUSampler s_smooth;
@@ -188,7 +191,9 @@ static float tick_ns;
 
 static char *load_text;
 static size_t load_n;
-static Pipes made, use;
+static char *guard_text;
+static size_t guard_n;
+static WGPURenderPipeline made, use;
 
 static WGPUTexture deep[2];
 static WGPUTextureView deep_view[2];
@@ -275,6 +280,71 @@ static WGPUPipelineLayout pipe_layout(WGPUBindGroupLayout l) {
     return wgpuDeviceCreatePipelineLayout(dev, &d);
 }
 
+static void on_scope(WGPUPopErrorScopeStatus st, WGPUErrorType type, WGPUStringView m, void *u, void *v) {
+    (void)st; (void)v;
+    if (type == WGPUErrorType_NoError) return;
+    *(int *)u = 1;
+    say(m);
+}
+static void watch(void) { wgpuDevicePushErrorScope(dev, WGPUErrorFilter_Validation); }
+// Sets `bad` and keeps the message if anything since `watch` was wrong. The answer is there when this returns.
+static void judge(int *bad) {
+    WGPUPopErrorScopeCallbackInfo done = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+    done.mode = WGPUCallbackMode_AllowSpontaneous;
+    done.callback = on_scope;
+    done.userdata1 = bad;
+    wgpuDevicePopErrorScope(dev, done);
+}
+static WGPUShaderModule module(const char *text, size_t n) {
+    WGPUShaderSourceWGSL src = WGPU_SHADER_SOURCE_WGSL_INIT;
+    src.code = (WGPUStringView){text, n};
+    WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    md.nextInChain = &src.chain;
+    return wgpuDeviceCreateShaderModule(dev, &md);
+}
+static WGPURenderPipeline render_pipe(WGPUShaderModule m, WGPUPipelineLayout l, const char *entry, WGPUTextureFormat f) {
+    WGPUColorTargetState ct = WGPU_COLOR_TARGET_STATE_INIT;
+    ct.format = f;
+    WGPUFragmentState fs = WGPU_FRAGMENT_STATE_INIT;
+    fs.module = m;
+    fs.entryPoint = sv(entry);
+    fs.targetCount = 1;
+    fs.targets = &ct;
+    WGPURenderPipelineDescriptor d = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    d.layout = l;
+    d.vertex.module = m;
+    d.vertex.entryPoint = sv("visual_vs");
+    d.fragment = &fs;
+    return wgpuDeviceCreateRenderPipeline(dev, &d);
+}
+static WGPUComputePipeline compute_pipe(WGPUShaderModule m, const char *entry) {
+    WGPUComputePipelineDescriptor d = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+    d.layout = guard_pipes;
+    d.compute.module = m;
+    d.compute.entryPoint = sv(entry);
+    return wgpuDeviceCreateComputePipeline(dev, &d);
+}
+static void drop_pipe(WGPURenderPipeline *p) {
+    if (*p) { wgpuRenderPipelineRelease(*p); *p = NULL; }
+}
+// What every picture goes through stands in a text of its own, where no visual can reach it.
+static int make_guard(void) {
+    int bad = 0;
+    watch();
+    WGPUShaderModule m = module(guard_text, guard_n);
+    judge(&bad);
+    if (!bad) {
+        watch();
+        count_pipe = compute_pipe(m, "count_cs");
+        guard_pipe = compute_pipe(m, "guard_cs");
+        finish_pipe = render_pipe(m, finish_pipes, "finish_fs", FLAT);
+        judge(&bad);
+    }
+    if (m) wgpuShaderModuleRelease(m);
+    if (bad) fprintf(stderr, "earshine: the visuals' guard failed: %s\n", err);
+    return !bad;
+}
+
 #ifdef _WIN32
 static wchar_t library[1024];
 // By its whole path: by name alone Windows would go on looking in the current folder and in PATH, where anyone may have put
@@ -343,9 +413,8 @@ static int open_device(void) {
     WGPUBindGroupLayoutEntry look[8] = {takes_values(0), takes_values(1), takes_values(2), takes_picture(3), takes_picture(4), takes_picture(5), takes(6), takes_values(9)};
     look[6].sampler.type = WGPUSamplerBindingType_Filtering;
     look_layout = layout(look, 8);
-    WGPUBindGroupLayoutEntry guard[4] = {takes_values(2), takes(6), takes_picture(7), takes(8)};
-    guard[1].sampler.type = WGPUSamplerBindingType_Filtering;
-    guard[3].buffer.type = WGPUBufferBindingType_Storage;
+    WGPUBindGroupLayoutEntry guard[4] = {takes_values(2), takes_picture(7), takes(8), takes(10)};
+    guard[2].buffer.type = guard[3].buffer.type = WGPUBufferBindingType_Storage;
     for (int i = 0; i < 4; i++) guard[i].visibility = WGPUShaderStage_Compute;
     guard_layout = layout(guard, 4);
     WGPUBindGroupLayoutEntry finish[3] = {takes_values(0), takes_picture(7), takes(8)};
@@ -354,6 +423,7 @@ static int open_device(void) {
     look_pipes = pipe_layout(look_layout);
     guard_pipes = pipe_layout(guard_layout);
     finish_pipes = pipe_layout(finish_layout);
+    if (!make_guard()) return 0;
 
     WGPUBufferUsage u = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
     u_frame = buffer(FRAME_ROOM, u);
@@ -361,6 +431,7 @@ static int open_device(void) {
     u_params = buffer(PARAMS_ROOM, u);
     u_script = buffer(SCRIPT_ROOM, u); // all 0: no numbers
     b_guard = buffer(GUARD_ROOM, WGPUBufferUsage_Storage); // all 0: dark, and no flash yet
+    b_cells = buffer(CELLS_ROOM, WGPUBufferUsage_Storage);
     WGPUTextureUsage tu = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
     t_heard = texture(ES_VIS_WIDE, ES_VIS_ROWS, WGPUTextureFormat_R16Float, tu);
     t_past = texture(ES_VIS_BANDS, ES_VIS_PAST, WGPUTextureFormat_R16Float, tu);
@@ -381,12 +452,16 @@ static RUNS open_run(void *x) {
     return 0;
 }
 
-uint32_t es_vis_open(uint32_t pixels) {
+uint32_t es_vis_open(uint32_t pixels, const char *guard, size_t bytes) {
     if (!es_vis_gone()) return WORKING;
     if (atomic_load(&opening) < 0) {
         err[0] = 0;
         with_pixels = pixels != 0;
         open_joined = 0;
+        free(guard_text);
+        guard_text = malloc(bytes ? bytes : 1);
+        guard_n = guard_text ? bytes : 0;
+        if (guard_n) memcpy(guard_text, guard, guard_n);
         atomic_store(&opening, WORKING);
         if (!thread_start(&open_thread, open_run)) { open_joined = 1; atomic_store(&opening, FAILED); }
     }
@@ -405,63 +480,18 @@ uint64_t es_vis_error(char *text, size_t room) {
 
 // ------------------------------------------------------------------ making a visual ready
 
-static void on_scope(WGPUPopErrorScopeStatus st, WGPUErrorType type, WGPUStringView m, void *u, void *v) {
-    (void)st; (void)v;
-    if (type == WGPUErrorType_NoError) return;
-    *(int *)u = 1;
-    say(m);
-}
-static WGPURenderPipeline render_pipe(WGPUShaderModule m, WGPUPipelineLayout l, const char *entry, WGPUTextureFormat f) {
-    WGPUColorTargetState ct = WGPU_COLOR_TARGET_STATE_INIT;
-    ct.format = f;
-    WGPUFragmentState fs = WGPU_FRAGMENT_STATE_INIT;
-    fs.module = m;
-    fs.entryPoint = sv(entry);
-    fs.targetCount = 1;
-    fs.targets = &ct;
-    WGPURenderPipelineDescriptor d = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
-    d.layout = l;
-    d.vertex.module = m;
-    d.vertex.entryPoint = sv("visual_vs");
-    d.fragment = &fs;
-    return wgpuDeviceCreateRenderPipeline(dev, &d);
-}
-static WGPUComputePipeline guard_pipe(WGPUShaderModule m) {
-    WGPUComputePipelineDescriptor d = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
-    d.layout = guard_pipes;
-    d.compute.module = m;
-    d.compute.entryPoint = sv("guard_cs");
-    return wgpuDeviceCreateComputePipeline(dev, &d);
-}
-static void drop_pipes(Pipes *p) {
-    if (p->guard) wgpuComputePipelineRelease(p->guard);
-    if (p->visual) wgpuRenderPipelineRelease(p->visual);
-    if (p->finish) wgpuRenderPipelineRelease(p->finish);
-    *p = (Pipes){0};
-}
-
 static RUNS load_run(void *x) {
     (void)x;
     if (trial) trial_thread();
     int bad = 0;
-    WGPUPopErrorScopeCallbackInfo done = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
-    done.mode = WGPUCallbackMode_AllowSpontaneous;
-    done.callback = on_scope;
-    done.userdata1 = &bad;
-    WGPUShaderSourceWGSL src = WGPU_SHADER_SOURCE_WGSL_INIT;
-    src.code = (WGPUStringView){load_text, load_n};
-    WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
-    md.nextInChain = &src.chain;
-    wgpuDevicePushErrorScope(dev, WGPUErrorFilter_Validation);
-    WGPUShaderModule m = wgpuDeviceCreateShaderModule(dev, &md);
-    wgpuDevicePopErrorScope(dev, done);
+    watch();
+    WGPUShaderModule m = module(load_text, load_n);
+    judge(&bad);
     if (!bad) {
-        wgpuDevicePushErrorScope(dev, WGPUErrorFilter_Validation);
-        made.visual = render_pipe(m, look_pipes, "visual_fs", DEEP);
-        made.guard = guard_pipe(m);
-        made.finish = render_pipe(m, finish_pipes, "finish_fs", FLAT);
-        wgpuDevicePopErrorScope(dev, done);
-        if (bad) drop_pipes(&made);
+        watch();
+        made = render_pipe(m, look_pipes, "visual_fs", DEEP);
+        judge(&bad);
+        if (bad) drop_pipe(&made);
     }
     if (m) wgpuShaderModuleRelease(m);
     atomic_store(&loading, bad ? FAILED : DONE);
@@ -477,7 +507,7 @@ uint32_t es_vis_loaded(void) {
         load_joined = 1;
         free(load_text);
         load_text = NULL;
-        if (is == DONE) { drop_pipes(&use); use = made; made = (Pipes){0}; fresh = 1; }
+        if (is == DONE) { drop_pipe(&use); use = made; made = NULL; fresh = 1; }
     }
     return (uint32_t)is;
 }
@@ -646,11 +676,11 @@ static WGPUBindGroupEntry gives(uint32_t at) {
     return e;
 }
 static WGPUBindGroup guard_reading(WGPUTextureView picture) {
-    WGPUBindGroupEntry e[4] = {gives(2), gives(6), gives(7), gives(8)};
+    WGPUBindGroupEntry e[4] = {gives(2), gives(7), gives(8), gives(10)};
     e[0].buffer = u_sound; e[0].size = SOUND_ROOM;
-    e[1].sampler = s_smooth;
-    e[2].textureView = picture;
-    e[3].buffer = b_guard; e[3].size = GUARD_ROOM;
+    e[1].textureView = picture;
+    e[2].buffer = b_guard; e[2].size = GUARD_ROOM;
+    e[3].buffer = b_cells; e[3].size = CELLS_ROOM;
     WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
     d.layout = guard_layout;
     d.entries = e;
@@ -726,10 +756,12 @@ static void wipe(WGPUCommandEncoder ce, WGPUTextureView it) {
     wgpuRenderPassEncoderEnd(rp);
     wgpuRenderPassEncoderRelease(rp);
 }
-static void guard(WGPUCommandEncoder ce, WGPUComputePipeline p, WGPUBindGroup g) {
+static void guard(WGPUCommandEncoder ce, WGPUBindGroup g) {
     WGPUComputePassEncoder cp = wgpuCommandEncoderBeginComputePass(ce, NULL);
-    wgpuComputePassEncoderSetPipeline(cp, p);
     wgpuComputePassEncoderSetBindGroup(cp, 0, g, 0, NULL);
+    wgpuComputePassEncoderSetPipeline(cp, count_pipe);
+    wgpuComputePassEncoderDispatchWorkgroups(cp, CELLS_WIDE, CELLS_HIGH, 1);
+    wgpuComputePassEncoderSetPipeline(cp, guard_pipe);
     wgpuComputePassEncoderDispatchWorkgroups(cp, 1, 1, 1);
     wgpuComputePassEncoderEnd(cp);
     wgpuComputePassEncoderRelease(cp);
@@ -749,7 +781,7 @@ static int listen(void) {
 uint32_t es_vis_draw(uint32_t w, uint32_t h, const uint8_t *frame, size_t frame_n, const uint8_t *sound, size_t sound_n,
                      const uint8_t *params, size_t params_n, uint64_t tag) {
     if (!is_open || atomic_load(&lost) || !w || !h || w > 8192 || h > 8192) return 0;
-    if (!use.visual) return 0;
+    if (!use) return 0;
     if (!listen()) return 0;
     if (w != deep_w || h != deep_h) resize(w, h);
     Shot *s = NULL;
@@ -769,9 +801,9 @@ uint32_t es_vis_draw(uint32_t w, uint32_t h, const uint8_t *frame, size_t frame_
     WGPUCommandEncoder ce = wgpuDeviceCreateCommandEncoder(dev, NULL);
     if (fresh) wipe(ce, deep_view[deep_at]);
     fresh = 0;
-    pass(ce, deep_view[into], use.visual, first ? first : look_group[into], s->stamps ? &begin : NULL);
-    guard(ce, use.guard, guard_group[into]);
-    pass(ce, s->view, use.finish, finish_group[into], s->stamps ? &end : NULL);
+    pass(ce, deep_view[into], use, first ? first : look_group[into], s->stamps ? &begin : NULL);
+    guard(ce, guard_group[into]);
+    pass(ce, s->view, finish_pipe, finish_group[into], s->stamps ? &end : NULL);
     if (s->stamps) {
         wgpuCommandEncoderResolveQuerySet(ce, s->stamps, 0, 2, s->stamps_there, 0);
         wgpuCommandEncoderCopyBufferToBuffer(ce, s->stamps_there, 0, s->stamps_here, 0, 16);
@@ -882,8 +914,11 @@ static RUNS close_run(void *x) {
     // where it is, and the next one is opened beside it.
     if (dev && back) {
         for (int i = 0; i < 3; i++) shot_leave(&shots[i]);
-        drop_pipes(&use);
-        drop_pipes(&made);
+        drop_pipe(&use);
+        drop_pipe(&made);
+        drop_pipe(&finish_pipe);
+        if (count_pipe) wgpuComputePipelineRelease(count_pipe);
+        if (guard_pipe) wgpuComputePipelineRelease(guard_pipe);
         drop_view(&carry);
         drop_deep();
         drop_view(&v_heard);
@@ -896,6 +931,7 @@ static RUNS close_run(void *x) {
         drop_buffer(&u_params);
         drop_buffer(&u_script);
         drop_buffer(&b_guard);
+        drop_buffer(&b_cells);
         if (look_pipes) wgpuPipelineLayoutRelease(look_pipes);
         if (guard_pipes) wgpuPipelineLayoutRelease(guard_pipes);
         if (finish_pipes) wgpuPipelineLayoutRelease(finish_pipes);
@@ -911,10 +947,11 @@ static RUNS close_run(void *x) {
     }
     for (int i = 0; i < 3; i++) shots[i] = NULL;
     for (int i = 0; i < 2; i++) { deep[i] = NULL; deep_view[i] = NULL; look_group[i] = guard_group[i] = finish_group[i] = NULL; }
-    use = made = (Pipes){0};
+    use = made = finish_pipe = NULL;
+    count_pipe = guard_pipe = NULL;
     carry = v_heard = v_past = NULL;
     t_heard = t_past = NULL;
-    u_frame = u_sound = u_params = u_script = b_guard = NULL;
+    u_frame = u_sound = u_params = u_script = b_guard = b_cells = NULL;
     s_smooth = NULL;
     look_pipes = guard_pipes = finish_pipes = NULL;
     look_layout = guard_layout = finish_layout = NULL;

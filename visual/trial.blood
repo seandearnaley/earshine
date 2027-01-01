@@ -36,7 +36,7 @@ fn tried(folder: str, rules: bool) -> str needs { Gpu, std.sys.Fs, std.tasks.Tas
         scripts.push(Script.load(lua) catch { e => return e.text() })
     }
     loop {
-        match Gpu.open(1) { 0 => nap(), 1 => { break }, _ => { return "" } }      // no chip: that is not the visual's fault
+        match Gpu.open(1, std.bytes.of_str(guard())) { 0 => nap(), 1 => { break }, _ => { return "" } }      // no chip: that is not the visual's fault
     }
     while Gpu.load(std.bytes.of_str(v.wgsl)) == 0 { nap() }
     let how = Gpu.loaded()

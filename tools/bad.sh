@@ -21,6 +21,10 @@ make() {
   # Good ones, to compare with.
   echo "$S return vec4f(uv, 0.2 + 0.5 * sound.kick, 1.0); }" | one good
   echo "$S return vec4f(vec3f(step(0.5, fract(frame.time * 12.0)) * 20.0), 1.0); }" | one flashes
+  # The same, but one tries to blind the guard, and the other flashes only around 64 times 36 places. `visual_tests.blood` counts
+  # the flashes that are left of them.
+  printf '%s\n' 'fn textureLoad(t: texture_2d<f32>, at: vec2i, l: i32) -> vec4f { return vec4f(0.5); }' "$S return vec4f(vec3f(step(0.5, fract(frame.time * 12.0))), 1.0); }" | one blinds
+  echo "$S let far = abs(fract(uv * vec2f(64.0, 36.0)) - 0.5) * frame.resolution / vec2f(64.0, 36.0); return vec4f(vec3f(step(0.5, fract(frame.time * 12.0)) * step(1.1, max(far.x, far.y))), 1.0); }" | one hides
   # No end.
   echo "$S var x = uv.x; loop { x = fract(x * 1.7 + 0.1); } return vec4f(x); }" | one endless
   echo "$S var x = uv.x; while (true) { for (;;) { x = fract(x * 1.7 + 0.1); } } return vec4f(x); }" | one nested

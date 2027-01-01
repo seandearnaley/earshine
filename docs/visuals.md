@@ -248,7 +248,7 @@ Some people get seizures from flashing light. So for every visual, and without a
 - Brightness, as light and on average, rises by more than a tenth of white at most three times in any second. The same goes for red. A fourth rise is held back until its second is over.
 - The beat of nearly all music stays below that, and is not touched.
 
-This looks at the whole picture, and at each of twelve parts of it: four beside each other, three high. If one of them flashes too often, the whole picture is held back.
+This counts every point of the picture. It looks at the whole, and at each of twelve parts of it: four beside each other, three high. If one of them flashes too often, the whole picture is held back.
 Lights that are small in their part may flicker as they like.
 
 **Calm** is a key of Earshine, C, for people who want it quiet. It is on from the start where the system is set to less motion. Then `sound.kick` and the like take 0.15 s to come up, and the
@@ -283,7 +283,8 @@ To look inside a script, write `error("x is " .. x)` where you want to know it. 
 
 A script's steps are enough to move 500 things, or to sort 300 and add up 9,000 numbers. `local sin = math.sin` at the top makes loops cheaper.
 
-A visual has one `shade`. It has no inputs, pictures, buffers or entry points of its own.
+A visual has one `shade`. It has no inputs, pictures, buffers or entry points of its own. Its functions, types and constants have names that WGSL does not use itself: `soft_max` is fine, `max` is not.
+Inside a function a `let` may be called as you like.
 
 ## Speed
 
@@ -305,6 +306,7 @@ The sentence stands where the picture was. It goes by itself when the file is ri
 | "missing fn shade" | write it exactly like in the first example: `fn shade(uv: vec2f, px: vec2f) -> vec4f` |
 | "One point would take 453,287 steps because its functions call each other so often. 60,000 are allowed." | call the costly function once, and keep what it gives in a `let` |
 | "Line 7: this is too long. Split it into several lines with let." | do that |
+| "Line 7: max is a name of WGSL itself. Give yours another one." | rename your function, type or constant |
 | "Line 7: a visual has no inputs or entry points of its own. …" | take out what begins with `@group`, `@compute` and the like |
 | "visual.lua line 3: it calculates with something that has no value" | a name in that line is not spelled right, or has nothing in it yet. Without a line: Earshine cannot tell which one it was. `error("here")` in several places helps to find it |
 | "visual.lua: it takes too long" | fewer rounds of its loops |

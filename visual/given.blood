@@ -1,14 +1,25 @@
-/// The part of every visual that is ours: what it may read, and the way of its picture to the screen. Kept as text in the
-/// program, so that no file can be missing. docs/visuals.md says it for people.
+/// What surrounds every visual: what it may read, and, in a text of its own, the way of its picture to the screen. Kept as
+/// text in the program, so that no file can be missing. docs/visuals.md says it for people.
 namespace visual
 
-priv const GIVEN: str = "
+priv const SOUND: str = "
 struct Sound {
   loud: f32, bass: f32, mid: f32, treble: f32, drums: f32, melody: f32,
   kick: f32, snare: f32, hat: f32, kick_since: f32, snare_since: f32, hat_since: f32, kick_count: f32,
   beat: f32, bpm: f32, sure: f32,
   step_: f32, row_: f32, newest_: f32, head_: f32, calm_: f32,
 }
+"
+
+priv const CORNERS: str = "
+@vertex fn visual_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
+}
+"
+
+/// Stands in one text with the visual, which can hide WGSL's own functions behind its own. So nothing here may matter to
+/// anybody but the visual itself.
+priv const GIVEN: str = "
 @group(0) @binding(2) var<uniform> sound: Sound;
 @group(0) @binding(3) var heard_: texture_2d<f32>;
 @group(0) @binding(4) var past_: texture_2d<f32>;
@@ -16,7 +27,6 @@ struct Sound {
 @group(0) @binding(6) var smooth_: sampler;
 struct Script_ { size: vec4i, list: array<vec4f, 256> }
 @group(0) @binding(9) var<uniform> script_: Script_;
-@group(0) @binding(7) var picture_: texture_2d<f32>;
 
 fn heard_at_(x: f32, last: f32, row: i32) -> f32 {
   let p = clamp(x, 0.0, 1.0) * last;
@@ -44,9 +54,6 @@ fn before(uv: vec2f) -> vec4f { return textureSampleLevel(before_, smooth_, uv, 
 fn since_before() -> f32 { return sound.step_; }
 fn fade(seconds: f32) -> f32 { return pow(0.1, sound.step_ / max(seconds, 0.001)); }
 
-@vertex fn visual_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-  return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
-}
 // Light can be brighter than white, but not less than nothing, and always a number: the next picture may build on it. The
 // fourth number is the visual's own.
 @fragment fn visual_fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
@@ -54,6 +61,19 @@ fn fade(seconds: f32) -> f32 { return pow(0.1, sound.step_ / max(seconds, 0.001)
   let c = shade(at.xy / frame.resolution, at.xy);
   let bits = bitcast<vec4u>(c) & vec4u(0x7fffffffu);
   return select(clamp(c, vec4f(0.0, 0.0, 0.0, -1000.0), vec4f(1000.0)), vec4f(0.0), bits > vec4u(0x7f800000u));
+}
+"
+
+/// Stands alone, and is made ready once, when the chip is opened. No visual can change a word of it.
+priv const GUARD: str = "
+@group(0) @binding(2) var<uniform> sound: Sound;
+@group(0) @binding(7) var picture_: texture_2d<f32>;
+
+// What the visual drew, whatever it was: light is at least nothing, and always a number.
+fn light_(at: vec2u) -> vec3f {
+  let c = textureLoad(picture_, at, 0).rgb;
+  let bits = bitcast<vec3u>(c) & vec3u(0x7fffffffu);
+  return select(clamp(c, vec3f(0.0), vec3f(1000.0)), vec3f(0.0), bits > vec3u(0x7f800000u));
 }
 
 // As it is up to 0.6; from there on softer and softer, and what is far too bright turns white.
@@ -72,26 +92,41 @@ struct Watch_ { low: vec2f, now: vec2f, one: vec2f, two: vec2f, three: vec2f, ri
 struct Guard { places: array<Watch_, PLACES_>, gain: f32 }
 @group(0) @binding(8) var<storage, read_write> guard_: Guard;
 @group(0) @binding(8) var<storage, read> guarded_: Guard;
-var<workgroup> part_: array<array<vec2f, 3>, 64>;
 
-@compute @workgroup_size(64) fn guard_cs(@builtin(local_invocation_index) i: u32) {
-  for (var row = 0; row < 3; row++) {
-    var sum = vec2f(0.0);
-    for (var j = row * 12; j < row * 12 + 12; j++) {
-      let c = shown_(textureSampleLevel(picture_, smooth_, vec2f((f32(i) + 0.5) / 64.0, (f32(j) + 0.5) / 36.0), 0.0).rgb);
-      sum += vec2f(dot(c, vec3f(0.2126, 0.7152, 0.0722)), max(c.r - c.g - c.b, 0.0));
+// Every point of the picture is looked at, or a visual could flash between those that are. The picture is cut into 16 times 12
+// cells, and each cell into 64 parts, one for each worker. x: bright; y: red; z: how many points.
+@group(0) @binding(10) var<storage, read_write> cells_: array<vec4f, 192>;
+var<workgroup> parts_: array<vec3f, 64>;
+
+@compute @workgroup_size(8, 8) fn count_cs(@builtin(workgroup_id) cell: vec3u, @builtin(local_invocation_id) own: vec3u, @builtin(local_invocation_index) i: u32) {
+  let size = textureDimensions(picture_);
+  let at = cell.xy * 8u + own.xy;
+  let first = at * size / vec2u(128u, 96u);
+  let end = (at + 1u) * size / vec2u(128u, 96u);
+  var sum = vec3f(0.0);
+  for (var y = first.y; y < end.y; y++) {
+    for (var x = first.x; x < end.x; x++) {
+      let c = shown_(light_(vec2u(x, y)));
+      sum += vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722)), max(c.r - c.g - c.b, 0.0), 1.0);
     }
-    part_[i][row] = sum;
   }
+  parts_[i] = sum;
   workgroupBarrier();
   if (i != 0u) { return; }
-  var want: array<vec2f, PLACES_>;
-  for (var j = 0; j < 64; j++) {
-    for (var row = 0; row < 3; row++) {
-      want[0] += part_[j][row] / 2304.0;
-      want[1 + j / 16 + row * 4] += part_[j][row] / 192.0;
-    }
+  var all = vec3f(0.0);
+  for (var j = 0; j < 64; j++) { all += parts_[j]; }
+  cells_[cell.y * 16u + cell.x] = vec4f(all, 0.0);
+}
+
+@compute @workgroup_size(1) fn guard_cs() {
+  var sums: array<vec3f, PLACES_>;
+  for (var j = 0; j < 192; j++) {
+    let c = cells_[j].xyz;
+    sums[0] += c;
+    sums[1 + j % 16 / 4 + j / 64 * 4] += c;
   }
+  var want: array<vec2f, PLACES_>;
+  for (var p = 0; p < PLACES_; p++) { want[p] = sums[p].xy / max(sums[p].z, 1.0); }
 
   let step = clamp(sound.step_, 0.0, 1.0);
   var gain = 1.0;
@@ -133,8 +168,15 @@ var<workgroup> part_: array<array<vec2f, 3>, 64>;
 
 // Light to the numbers a screen takes, with grain of less than one step, so that dark skies have no stripes.
 @fragment fn finish_fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
-  let c = linear_to_srgb(shown_(textureLoad(picture_, vec2i(at.xy), 0).rgb) * guarded_.gain);
+  let c = linear_to_srgb(shown_(light_(vec2u(at.xy))) * guarded_.gain);
   let h = pcg3d(vec3u(vec2u(at.xy), bitcast<u32>(frame.time)));
   return vec4f(c + vec3f((u01(h.x) + u01(h.y) - 1.0) / 255.0), 1.0);
 }
 "
+
+/// What `Gpu.open` takes: the guard and the finish.
+pub fn guard() -> str {
+    let all: str = shader.WGSL_HOST.clone()
+    for part in [shader.WGSL_PRELUDE, SOUND, CORNERS, GUARD] { all.push(part) }
+    all
+}

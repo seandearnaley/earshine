@@ -10,8 +10,9 @@
 #define ES_VIS_NUMBERS 1024 // of a visual's script
 
 // Opening takes about half a second, on a thread of its own. Call it until it is not 0: 1 when a graphics chip is ready,
-// 2 when there is none. With `pixels` the pictures come back as bytes; without, as textures the Mac's window can show.
-uint32_t es_vis_open(uint32_t pixels);
+// 2 when there is none. With `pixels` the pictures come back as bytes; without, as textures the Mac's window can show. `guard`
+// is the text with `count_cs`, `guard_cs` and `finish_fs`, which every picture goes through; given.blood has it.
+uint32_t es_vis_open(uint32_t pixels, const char *guard, size_t bytes);
 // Gives all the memory back as soon as the chip has answered what it was asked. Until then `open` says 0, and everything else
 // does nothing.
 void es_vis_close(void);
@@ -20,7 +21,7 @@ void es_vis_leave(uint32_t code); // ends the program at once, for when the chip
 uint64_t es_vis_error(char *text, size_t room);
 
 // Starts making a visual ready, which takes about 0.2 s. 0 when the one before is still being made: ask again. The text has
-// `visual_vs`, `visual_fs`, `guard_cs` and `finish_fs`; given.blood says what they may read.
+// `visual_vs` and `visual_fs`; given.blood says what they may read.
 uint32_t es_vis_load(const char *wgsl, size_t bytes);
 // 0 while it is made, 1 when it is there, 2 when it was refused. Then the visual before stays, and `error` says why.
 // Until this said 1, pictures are still of the visual before: its settings must not meet the new one.

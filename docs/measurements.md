@@ -217,13 +217,15 @@ With the usual few settings it costs nothing that can be measured. A visual with
 ### Visuals that try to do harm
 
 `tools/bad.sh` writes 37 of them: loops without end, far too much work, wrong numbers, scripts that eat memory, files that are no text. All of them are shown one after the other while a song plays,
-each for 6 s and then again for 2 s. Nothing crashed or hung, and the music never stopped. The Mac's screen was locked, so there the pictures were drawn but not seen.
+each for 6 s and then again for 2 s. Nothing crashed or hung, and the music never stopped.
+On the Mac and the PC it was done again with the settings panel in, in a window that could be seen.
 
 | | Mac | Linux | Windows PC |
 |---|---|---|---|
-| Gaps in the sound | 0 | 0 | not known |
-| Longest time in which the window did not answer | 58 ms | 33 ms | 92 ms |
-| Memory after the first and the second round, without the rules for their text | 77, 78 MB | 85, 90 MB | 117, 110 MB |
+| Gaps in the sound | 0 | 0 | 0 |
+| Longest time in which the window did not answer | 60 ms | 33 ms | 258 ms, with the one that is the heaviest allowed |
+| Memory with no visual after the first and the second round | 69, 70 MB | not taken again | 95, 86 MB |
+| The same without the rules for their text | 77, 78 MB | 85, 90 MB | 117, 110 MB |
 
 Without the rules, trying the worst one on Windows kept the window busy for up to 166 ms. The rules refuse it before it is tried.
 
@@ -232,3 +234,15 @@ Without the rules, trying the worst one on Windows kept the window busy for up t
 Agents who had never seen Earshine wrote visuals with a script and four settings from `docs/visuals.md` alone. "Lanterns" and "Cleave" passed the trial at the first try, "Eels" at the second, and then all
 three passed the same tests as ours. One picture at 1100x720 takes the Mac's graphics chip 1.6, 0.9 and 2.2 ms. What they had to guess is in the guide now. All three missed the window's shape in
 the script, so scripts get it now (`now.wide`, `now.high`).
+
+### The flash guard after the review
+
+The review showed two ways around the guard: a visual could hide WGSL's own functions from it, or flash only between the 2,304 points it looked at. Both gave 10 flashes a second. Now it is
+made from a text of its own and counts every point of the picture. That costs the graphics chip, in ms for one picture (the middle of 90, three runs each, old and new one after the other):
+
+| | Mac, 2200x1440 | Intel, 1100x720 | Windows PC, 2200x1440 |
+|---|---|---|---|
+| Corona, before / now | 2.6 / 4.0 | 7.1 / 7.8 | 2.5 / 3.6 |
+| Beam, before / now | 3.8 / 5.3 | 7.4 / 8.1 | 3.3 / 4.4 |
+
+The limits are 6 on the Mac and 12 on the Intel chip. On the Windows PC one run in three was about 0.8 higher, before and now. Both ways around it were tried at 1280x720 on all three: at most 3.
