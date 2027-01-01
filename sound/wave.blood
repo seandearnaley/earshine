@@ -17,6 +17,7 @@ pub struct Wave {
     priv most: u64 = STEPS   // never more steps than this: 4 MB
 }
 
+@derive(Eq, Show)
 pub enum Look {
     /// The whole file.
     All { path: str }

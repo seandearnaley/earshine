@@ -289,3 +289,58 @@ test "ended at every step, one whole file is left" {
     }
     assert done && old >= 3 && new >= 3
 }
+
+/// What the keeper tells after this was sent to it.
+fn kept_by(k: Keep) -> Vec<Found> needs { desk.Waste, std.sys.Fs, std.tasks.Tasks } {
+    let (saves, finds): (std.sync.Channel<Keep>, std.sync.Channel<Found>) = (std.sync.Channel.new(2), std.sync.Channel.new(8))
+    let out: Vec<Found> = []
+    let _ = saves.try_send(k.clone())
+    let _ = saves.try_send(k.clone())
+    saves.close()
+    keep(saves, finds, "/s")
+    while finds.try_recv() is .Ok(f) { out.push(move f) }
+    std.sync.Channel.release(move saves)
+    std.sync.Channel.release(move finds)
+    out
+}
+
+test "the keeper writes edits, and says once when it cannot" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Bin } {
+        let e = about_to_swap(true)
+        e.drafts = []
+        assert kept_by(.Edits { it: e.clone() }).is_empty()
+        assert Edits.load("/s", true) == e
+        provide { FullDisk } {
+            let told = kept_by(.Edits { it: e.clone() })
+            assert told.len() == 1 && told[0] is .Unsaved { .. }
+        }
+    }
+}
+
+test "the keeper replaces a song, and tells of it" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Bin } {
+        let e = about_to_swap(true)
+        let told = kept_by(.Replace { it: e.clone(), path: "/m/a.wav" })
+        // The second time there is no new file, so the old one must stay.
+        let .Replaced { path, why, noted } = told[0].clone() else { return std.test.fail_msg("not told") }
+        assert path == "/m/a.wav" && why == "" && !noted
+        assert Edits.load("/s", true).cuts.is_empty() && text_of("/m/a.wav") == "new" && text_of("/bin/old") == "old" && told.len() == 2
+    }
+}
+
+test "a song is not saved over one it was not asked about" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, sound.Source } {
+        std.sys.Fs.make_dir_all("/m") ?? ()
+        write_text("/m/b.flac", "mine")
+        let (orders, stops, news): (std.sync.Channel<Order>, std.sync.Channel<bool>, std.sync.Channel<sound.Saved>) = (std.sync.Channel.new(1), std.sync.Channel.new(1), std.sync.Channel.new(4))
+        let take = core.Edit.of("/m/a.wav", 1000, 1000).take()
+        let _ = orders.try_send(Order { fresh: true, job: sound.Job { take, path: "/m/b.flac", flac: true, bits: 16, float: false, mono: false, source: "/m/a.wav" } })
+        orders.close()
+        save_songs(orders, stops, news)
+        let said = news.try_recv()
+        assert said is .Ok(.Failed { .. }) && text_of("/m/b.flac") == "mine"
+        std.sync.Channel.release(move orders)
+        std.sync.Channel.release(move stops)
+        std.sync.Channel.release(move news)
+    }
+}

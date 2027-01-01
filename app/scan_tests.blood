@@ -241,3 +241,27 @@ test "a folder of music stays music" {
         assert got.names == ["album/1.mp3"] && got.visuals.is_empty()
     }
 }
+
+test "the finder weighs the files of an edit" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/m") ?? ()
+        // 44 bytes of head and two frames: one channel, 16 bits.
+        let head: Vec<u8> = []
+        for part in ["RIFF", "\u{28}\0\0\0", "WAVE", "fmt ", "\u{10}\0\0\0", "\u{1}\0\u{1}\0", "\u{40}\u{1f}\0\0", "\0\u{3e}\0\0", "\u{2}\0\u{10}\0", "data", "\u{4}\0\0\0", "\0\0\0\0"] { for b in std.bytes.of_str(part) { head.push(b) } }
+        std.sys.Fs.write("/m/a.wav", head) ?? ()
+        let (asks, finds): (std.sync.Channel<Ask>, std.sync.Channel<Found>) = (std.sync.Channel.new(4), std.sync.Channel.new(4))
+        let _ = asks.try_send(.Weigh { path: "/m/a.wav", files: ["/m/a.wav", "/m/gone.mp3"] })
+        let got: Vec<Weight> = []
+        scope {
+            let t = fork { scan(asks, finds) }
+            if finds.recv_timeout(5000000000) is .Ok(f) { if f is .Weighed { path, files } { if path == "/m/a.wav" { for w in files { got.push(w.clone()) } } } }
+            asks.close()
+            let _ = t.join_ok()
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move finds)
+        assert got.len() == 2 && got[1] == Weight { path: "/m/gone.mp3", stamp: .None, kind: .None }
+        assert got[0].stamp == stamp_of("/m/a.wav") && got[0].stamp != .None
+        assert got[0].kind == .Some(tags.Kind { form: .Wav, bits: 16, float: false, channels: 1 })
+    }
+}

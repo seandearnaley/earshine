@@ -1,7 +1,7 @@
 namespace earshine
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files, visual.Gpu, ui.MacUnsafeHost } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files, desk.SystemWaste, visual.Gpu, ui.MacUnsafeHost } {
         let o = parse(std.os.args())
         if o.wrong != "" {
             std.sys.Stdio.eprintln(o.wrong)
@@ -28,23 +28,36 @@ struct Lines {
     /// Which visual is shown or to be added, and what is new with the visuals.
     cares: std.sync.Channel<Care>
     shelf: std.sync.Channel<Vec<News>>
+    /// What the editor wants to see, and what was read.
+    looks: std.sync.Channel<sound.Look>
+    sights: std.sync.Channel<sound.Seen>
+    /// Songs to be saved, that one should not be, and how it goes.
+    orders: std.sync.Channel<Order>
+    stops: std.sync.Channel<bool>
+    saving: std.sync.Channel<sound.Saved>
     /// Each task's name as it ends.
     over: std.sync.Channel<Part>
 }
 
 @derive(Copy, Eq, Show)
-enum Part { Music, Finder, Keeper, Shelf, Trials }
+enum Part { Music, Finder, Keeper, Shelf, Trials, Looker, Saver }
 
 fn Lines.new() -> Lines {
     Lines {
         cmds: std.sync.Channel.new(16), news: std.sync.Channel.new(64), asks: std.sync.Channel.new(128)
-        finds: std.sync.Channel.new(256), saves: std.sync.Channel.new(1), over: std.sync.Channel.new(5)
+        finds: std.sync.Channel.new(256), saves: std.sync.Channel.new(1), over: std.sync.Channel.new(7)
+        looks: std.sync.Channel.new(16), sights: std.sync.Channel.new(16), orders: std.sync.Channel.new(1), stops: std.sync.Channel.new(1), saving: std.sync.Channel.new(16)
         trials: std.sync.Channel.new(4), tried: std.sync.Channel.new(1), cares: std.sync.Channel.new(16), shelf: std.sync.Channel.new(16)
     }
 }
 
 fn Lines.release(move l: Lines) {
-    let Lines { cmds, news, asks, finds, saves, trials, tried, cares, shelf, over } = move l
+    let Lines { cmds, news, asks, finds, saves, trials, tried, cares, shelf, looks, sights, orders, stops, saving, over } = move l
+    std.sync.Channel.release(move looks)
+    std.sync.Channel.release(move sights)
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move stops)
+    std.sync.Channel.release(move saving)
     std.sync.Channel.release(move cmds)
     std.sync.Channel.release(move news)
     std.sync.Channel.release(move asks)
@@ -61,7 +74,7 @@ fn Lines.release(move l: Lines) {
 fn run(o: Options) -> u8
     needs {
         std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks,
-        ui.WindowHost, ui.MacUnsafeHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files, visual.Gpu
+        ui.WindowHost, ui.MacUnsafeHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files, desk.Waste, visual.Gpu
     }
 {
     let begun = sound.Out.now()
@@ -74,7 +87,13 @@ fn run(o: Options) -> u8
     let (last, _) = if folder == "" { (Session { locked: true }, desk.Hold.Unknown) } else { Session.open(folder) }
     // While another Earshine has the folder, the mark in it is that one's.
     let marks = if last.locked { "" } else { folder }
+    let kept = Edits.load(folder, !last.locked)
+    let drafts = kept.drafts.len()
+    kept.tidy()
     let a = App.new(move last, begun)
+    if kept.note != "" && a.message == "" { a.say(kept.note) }
+    a.ed.due = kept.drafts.len() != drafts
+    a.ed.kept = move kept
     if o.volume is .Some(v) { a.volume = v }
     a.output = found > 0
     if o.files.is_empty() { a.resume() } else { on(mut a, .Add { paths: whole_paths(o.files), play: true }) }
@@ -108,6 +127,14 @@ fn run(o: Options) -> u8
             try_them(l.trials, l.tried, marks, o.trials)
             let _ = l.over.try_send(.Trials)
         }
+        let looker = fork {
+            sound.look(l.looks, l.sights) ?? ()
+            let _ = l.over.try_send(.Looker)
+        }
+        let saver = fork {
+            save_songs(l.orders, l.stops, l.saving)
+            let _ = l.over.try_send(.Saver)
+        }
         pass_on(mut a, l)
         if !o.files.is_empty() { begin(mut a, l) }
         code = window(mut a, o, l, line)
@@ -120,7 +147,7 @@ fn run(o: Options) -> u8
             if a.trials.busy() { drop_mark(marks) } else { let _ = l.trials.try_send(.Forget { id: it.0.clone(), stamp: it.1 }) }
         }
         // A disk that does not answer must not keep the program alive.
-        if !finish(a, l, [.Music, .Finder, .Keeper, .Shelf, .Trials]) { std.sys.Process.exit(code) }
+        if !finish(a, l, [.Music, .Finder, .Keeper, .Shelf, .Trials, .Looker, .Saver]) { std.sys.Process.exit(code) }
         // Nor one that holds the graphics chip.
         if !rests { visual.Gpu.leave(code.to_u32()) }
         let _ = feeder.join_ok()
@@ -128,11 +155,23 @@ fn run(o: Options) -> u8
         let _ = keeper.join_ok()
         let _ = watcher.join_ok()
         let _ = trier.join_ok()
+        let _ = looker.join_ok()
+        let _ = saver.join_ok()
     }
     sound.Out.close()
     let _ = std.sync.Mutex.into_inner(move line)
     l.release()
     code
+}
+
+/// Saves one song after the other until `orders` is closed.
+fn save_songs(orders: std.sync.Channel<Order>, stops: std.sync.Channel<bool>, news: std.sync.Channel<sound.Saved>) needs { sound.Source, std.sys.Fs, std.tasks.Tasks } {
+    loop {
+        let o = orders.recv() catch { _ => return }
+        if o.fresh && (std.sys.Fs.exists(o.job.path) ?? false) {
+            let _ = news.send(.Failed { why: "There is a file of that name already. Save again under that whole name to replace it." })
+        } else { sound.save(o.job, stops, news) }
+    }
 }
 
 /// Waits for the graphics chip, but not for long. False when it is still at work.
@@ -169,9 +208,16 @@ fn finish(a: App, l: Lines, running: [Part]) -> bool needs { sound.Out } {
     l.shelf.close()
     l.trials.close()
     l.tried.close()
+    // What is half saved is given up, and its part removed.
+    let _ = l.stops.try_send(true)
+    l.looks.close()
+    l.sights.close()
+    l.orders.close()
+    l.saving.close()
     let told = false
     let saved = false
     let lists = a.lists.clone()
+    lists.append_move(a.ed.last_keeps())
     let left = std.slice.to_vec(running)
     // A trial ends by itself, but not at once.
     let tries = a.trials.busy()
@@ -253,6 +299,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
                 if o.report && scale == 0.0 { say("drops yes") }
                 scale = w.scale
             }
+            a.scale = w.scale
             // Without X11 it is never known. Then the second window has to do without.
             if scale > 0.0 || sound.Out.now() - begun > 1000000000 { a.eyes.apart = true }
             if w.w > 0.0 && w.h > 0.0 { on(mut a, .Size { w: w.w.to_f64(), h: w.h.to_f64() }) }
@@ -262,7 +309,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         let ran = (sound.Out.now() - begun).to_f64() / 1.0e9
         if pressed < o.presses.len() && ran >= o.presses[pressed].0 {
             let key = o.presses[pressed].1.clone()
-            if key == "k" { on(mut a, .Near { on: true }) } else if key == "j" { on(mut a, .Skip { by: SKIP }) } else if key == "m" { on(mut a, .Tune { row: 0, part: 0, turn: .To { part: (pressed % 50).to_f32() / 49.0 } }) } else { on(mut a, .Press { button: button_of(key), by: .Key }) }
+            if edit_key(mut a, key) { } else if key == "k" { on(mut a, .Near { on: true }) } else if key == "j" { on(mut a, .Skip { by: SKIP }) } else if key == "m" { on(mut a, .Tune { row: 0, part: 0, turn: .To { part: (pressed % 50).to_f32() / 49.0 } }) } else { on(mut a, .Press { button: button_of(key), by: .Key }) }
             pressed += 1
         }
         if o.report {
@@ -308,18 +355,20 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             a.levels(bars, (now - looked).to_f64() / 1.0e9)
             looked = now
         }
+        if a.ed.cut.held() { on(mut a, .Edit { stroke: .Pass { seconds: (now - passed).to_f64() / 1.0e9 } }) }
         if a.list.landing != .None { on(mut a, .List { event: .Pass { seconds: (now - passed).to_f64() / 1.0e9 } }) }
         if o.scroll && now - begun > 1000000000 {
             frames.push(now - passed)
             let most = a.list.most(a.player.list.len())
-            if a.list.top >= most { down = false } else if a.list.top <= 0.0 { down = true }
+            let (top, last) = if a.ed.cut.open { a.ed.cut.ends() } else { (a.list.top <= 0.0, a.list.top >= most) }
+            if last { down = false } else if top { down = true }
             let far = SCROLL_SPEED * (now - passed).to_f64() / 1.0e9
-            on(mut a, .List { event: .Wheel { by: if down { far } else { 0.0 - far } } })
+            if a.ed.cut.open { on(mut a, .Edit { stroke: .Along { points: if down { far } else { 0.0 - far } } }) } else { on(mut a, .List { event: .Wheel { by: if down { far } else { 0.0 - far } } }) }
         }
         passed = now
         if a.dialog is .Some(d) {
             a.dialog = .None
-            match d { .Files => desk.pick_files(), .Folder => desk.pick_folder(), .Save => desk.pick_save("Playlist") }
+            match d { .Files => desk.pick_files(), .Folder => desk.pick_folder(), .Save => desk.pick_save("Playlist"), .Song => desk.pick_song(a.song_name()) }
         }
         for f in a.shows { desk.show_folder(f) }
         a.shows.clear()
@@ -343,7 +392,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             if r.is_open(.Visual) { r.invalidate(.Visual) }
         }
         let rest = paint.rest(a, sound.Out.now())
-        r.set_idle_wait_ms(if o.scroll || a.player.tries() { 1 } else if a.list.landing != .None { 8 } else if lively { std.num.min<u64>(rest, 16) } else { rest })
+        r.set_idle_wait_ms(if o.scroll || a.player.tries() { 1 } else if a.list.landing != .None || a.ed.cut.held() { 8 } else if lively || a.glides() { std.num.min<u64>(rest, 16) } else { rest })
         if o.seconds > 0.0 && (now - begun).to_f64() / 1.0e9 >= o.seconds {
             if o.picture != "" {
                 let saved = false
@@ -386,6 +435,23 @@ fn button_of(key: str) -> Button {
     .Small
 }
 
+/// The editor's keys for `--press`. False for another one.
+fn edit_key(mut a: App, key: str) -> bool {
+    let w = a.ed.cut.width
+    let act: Option<Act> = match key { "b" => .Some(.Trim), "d" => .Some(.Cut), "v" => .Some(.Paste), "g" => .Some(.Normalize), "i" => .Some(.FadeIn), "o" => .Some(.FadeOut), "u" => .Some(.Undo), "y" => .Some(.Redo), _ => .None }
+    if act is .Some(x) { on(mut a, .Press { button: .Act { act: x }, by: .Pointer }); return true }
+    match key {
+        // Selects a part, as with the pointer.
+        "a" => for s in [Stroke.Down { x: w * 0.3, shift: false }, .Move { x: w * 0.55 }, .Up] { on(mut a, .Edit { stroke: s }) }
+        "z" => on(mut a, .Press { button: .Closer, by: .Pointer })
+        "h" => on(mut a, .Press { button: .Hear, by: .Pointer })
+        "s" => a.start_saving(a.song_name(), false)
+        "r" => for b in [Button.SaveEdit, .Replace, .Sure] { on(mut a, .Press { button: b, by: .Pointer }) }
+        _ => return false
+    }
+    true
+}
+
 /// For the report: what the program wants, and what the system says.
 fn where_all_is(a: App, r: ui.app.Runner<Win, Msg>) -> str needs { ui.WindowHost, desk.Desk } {
     let what = if a.picture() is .Some(s) { "${s}" } else { "no picture" }
@@ -393,7 +459,7 @@ fn where_all_is(a: App, r: ui.app.Runner<Win, Msg>) -> str needs { ui.WindowHost
     let main = desk.window(false)
     let size = if r.window(.Visual) is .Some(w) { " ${w.w}x${w.h} at scale ${w.scale}" } else { "" }
     let at = if a.eyes.at is .Some(p) { " at ${p.0},${p.1}" } else { "" }
-    "${what} ${a.eyes.id} (${a.eyes.name})${if a.eyes.broken == "" { "" } else { " broken: ${a.eyes.broken}" }}${if a.eyes.calm() { ", calm" } else { "" }}${if a.panel.open { ", settings" } else { "" }}; player${flags(main)}; own${flags(own)}${size}${at}; pointer ${a.eyes.pointer()}, awake ${a.awake()}"
+    "${what} ${a.eyes.id} (${a.eyes.name})${if a.eyes.broken == "" { "" } else { " broken: ${a.eyes.broken}" }}${if a.eyes.calm() { ", calm" } else { "" }}${if a.panel.open { ", settings" } else { "" }}${if a.ed.cut.open { ", editor" } else { "" }}; player${flags(main)}; own${flags(own)}${size}${at}; pointer ${a.eyes.pointer()}, awake ${a.awake()}"
 }
 
 fn flags(w: desk.Window) -> str { "${if w.there { "" } else { " not there" }}${if w.full { " full" } else { "" }}${if w.hidden { " hidden" } else { "" }}" }
@@ -515,7 +581,9 @@ priv const OWN_H: f32 = 270.0
 fn turn(mut a: App, l: Lines, line: std.sync.Mutex<sound.Timeline>, mut ticked: u64) needs { sound.Out } {
     let now = sound.Out.now()
     let tick = now - ticked >= 1000000000 / TICKS_PER_SECOND
-    if tick || a.player.tries() { listen(mut a, l, line) }
+    while l.sights.try_recv() is .Ok(s) { on(mut a, .Looked { news: move s }) }
+    while l.saving.try_recv() is .Ok(s) { on(mut a, .Saving { news: move s }) }
+    if tick || a.player.tries() || a.glides() { listen(mut a, l, line) }
     if tick {
         ticked = now
         on(mut a, .Tick)
@@ -544,6 +612,17 @@ fn pass_on(mut a: App, l: Lines) needs { sound.Out } {
     a.out = send(l.cmds, std.mem.take(mut a.out))
     a.asks = send(l.asks, std.mem.take(mut a.asks))
     a.lists = send(l.saves, std.mem.take(mut a.lists))
+    if a.lists.is_empty() {
+        a.ed.keeps = send(l.saves, std.mem.take(mut a.ed.keeps))
+        // The keeper writes that file itself while it replaces a song.
+        if a.ed.due && a.ed.keeps.is_empty() && !a.ed.swaps() { if l.saves.try_send(.Edits { it: a.ed.kept.clone() }) is .Ok(_) { a.ed.kept_now() } }
+    }
+    a.ed.looks = send(l.looks, std.mem.take(mut a.ed.looks))
+    if a.ed.orders.len() > 0 {
+        // One that came too late for the last song.
+        while l.stops.try_recv() is .Ok(_) { }
+        a.ed.orders = send(l.orders, std.mem.take(mut a.ed.orders))
+    } else if a.ed.stop { if l.stops.try_send(true) is .Ok(_) { a.ed.stop = false } }
     while a.adds.len() > 0 && l.cares.try_send(.Add { path: a.adds[0].clone() }) is .Ok(_) { a.adds.drop_front(1) }
     // With a long list a session is a lot to copy, so not while the last one still waits.
     if a.due && a.lists.is_empty() && l.saves.len() == 0 { if l.saves.try_send(.Session { it: a.session() }) is .Ok(_) { a.saved() } }

@@ -1,6 +1,7 @@
 /// Writes an edit as a new file, as it is heard. It gets its name only when it is whole.
 namespace sound
 
+@derive(Eq, Show)
 pub struct Job {
     pub take: core.Take
     pub path: str
@@ -14,6 +15,7 @@ pub struct Job {
     pub hold: bool = false
 }
 
+@derive(Eq, Show)
 pub enum Saved {
     Part { done: f64 }
     Done { path: str }

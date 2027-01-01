@@ -219,6 +219,10 @@ pub fn Edits.end_draft(mut e: Edits, path: str) { e.drafts.retain(|d| d.path != 
 /// Nobody else may write the file with the edits meanwhile.
 pub fn Edits.swap(mut e: Edits, folder: str, path: str) -> str needs { desk.Waste, std.sys.Fs, std.tasks.Tasks } {
     let part = sound.part_of(path)
+    if !(std.sys.Fs.exists(part) ?? false) {
+        e.end_draft(path)
+        return "The new file is not there any more, so nothing was replaced. Save again."
+    }
     let noted = !e.locked && folder != ""
     e.note_draft(path, true)
     e.save(folder) catch { _ => { noted = false } }

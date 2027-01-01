@@ -115,6 +115,21 @@ pub fn Cutter.show(mut c: Cutter, move edit: core.Edit) {
     c.busy = .None
 }
 
+/// The same song, whose length is known better now. What is selected stays, and so does the picture.
+pub fn Cutter.settle(mut c: Cutter, move edit: core.Edit) {
+    let whole = c.view == View.all(c.width, c.edit.len())
+    let picked = c.edit.picked
+    c.edit = move edit
+    if picked is .Some((a, b)) { c.pick(a, b) }
+    if whole { c.view = View.all(c.width, c.edit.len()) } else { c.view.hold(c.width, c.edit.len()) }
+}
+
+/// Whether the beginning is in view, and the end.
+pub fn Cutter.ends(c: Cutter) -> (bool, bool) { (c.view.from <= 0.0, c.view.from + c.width * c.view.per >= c.edit.len().to_f64() - 0.5) }
+
+/// A pointer is held down in the waveform.
+pub fn Cutter.held(c: Cutter) -> bool { c.pull != .None }
+
 /// `at` is the frame that is heard.
 pub fn Cutter.zoom(mut c: Cutter, by: f64, around: f64, at: u64) {
     c.view.zoom(by, around, c.width, c.edit.len())
@@ -136,7 +151,7 @@ priv fn Cutter.sees(c: Cutter, at: u64) -> bool { let x = c.view.x(at); x >= 0.0
 /// The music is at `at` now. The picture goes along page by page.
 pub fn Cutter.follow(mut c: Cutter, at: u64) {
     if c.sees(at) { c.away = false; return }
-    if c.away || c.pull != .None || c.width * c.view.per < c.edit.take().rate.to_f64() * TOO_CLOSE { return }
+    if c.away || c.pull != .None || c.width * c.view.per < c.edit.rate().to_f64() * TOO_CLOSE { return }
     c.look(at)
 }
 

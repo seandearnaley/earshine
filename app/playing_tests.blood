@@ -335,7 +335,7 @@ test "starting without the drive keeps the track and the place" {
 }
 
 test "a playlist saved just before closing is written" {
-    provide { std.sys.Host, sound.Out, std.tasks.PoolTasks } {
+    provide { std.sys.Host, NoBin, sound.Out, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.new()?
         let a = full(300)
         on(mut a, .Ask { dialog: .Save })
@@ -368,3 +368,6 @@ test "a playlist saved just before closing is written" {
         assert text.starts_with("#EXTM3U") && text.ends_with("299.mp3\n")
     }
 }
+
+/// Nothing may be thrown away here.
+priv layer NoBin: desk.Waste { fn throw_away(path: str) -> bool { false } }

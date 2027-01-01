@@ -7,6 +7,8 @@ pub enum Ask {
     Find { round: u64, paths: Vec<str> }
     Read { id: u64, path: str }
     Cover { id: u64, path: str }
+    /// The size, time and kind of these files, for the edit of the song at `path`.
+    Weigh { path: str, files: Vec<str> }
     /// Forget everything that is still to be found.
     Stop
 }
@@ -26,6 +28,9 @@ pub enum Found {
     Written { name: str }
     /// The session or a playlist file could not be saved.
     Unsaved { why: str }
+    Weighed { path: str, files: Vec<Weight> }
+    /// The song at `path` was replaced by its edit, or `why` not. `noted`: the next start tries again.
+    Replaced { path: str, why: str, noted: bool }
 }
 
 /// Twice the biggest cover on the glass, for screens with two dots to a point.
@@ -204,6 +209,15 @@ fn answer_to(a: Ask) -> Found needs { std.sys.Fs } {
         .Cover { id, path } => {
             let (rgba, side) = square((tags.cover(path) ?? .None) ?? [])
             .Cover { id, rgba, side }
+        }
+        .Weigh { path, files } => {
+            let out: Vec<Weight> = []
+            for f in files {
+                let stamp = stamp_of(f)
+                let kind: Option<tags.Kind> = if stamp == .None { .None } else { try { .Some(tags.kind(f)?) } catch { _ => .None } }
+                out.push(Weight { path: f.clone(), stamp, kind })
+            }
+            .Weighed { path: path.clone(), files: out }
         }
         _ => .Done { round: 0, skipped: 0, shut: 0 }
     }

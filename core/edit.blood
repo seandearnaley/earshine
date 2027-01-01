@@ -122,6 +122,7 @@ pub fn Edit.from(move t: Take) -> Option<Edit> {
 }
 
 pub fn Edit.take(e: Edit) -> Take { e.now.clone() }
+pub fn Edit.rate(e: Edit) -> u32 { e.now.rate }
 pub fn Edit.len(e: Edit) -> u64 { e.now.len() }
 pub fn Edit.can_undo(e: Edit) -> bool { e.before.len() > 0 }
 pub fn Edit.can_redo(e: Edit) -> bool { e.after.len() > 0 }

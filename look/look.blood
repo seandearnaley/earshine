@@ -19,6 +19,10 @@ pub fn key_hover_low() -> ui.Color { hex(0xdbe0e4) }
 pub fn key_down_top() -> ui.Color { hex(0xc3cacf) }
 pub fn key_down_low() -> ui.Color { hex(0xdde2e5) }
 pub fn key_side() -> ui.Color { hex(0x8d979e) }
+/// A key that does nothing now.
+pub fn off_top() -> ui.Color { hex(0xe6eaec) }
+pub fn off_low() -> ui.Color { hex(0xd3d9dd) }
+pub fn off_ink() -> ui.Color { hex(0x98a2a8) }
 pub fn lamp_on() -> ui.Color { hex(0xff9d1c) }
 pub fn lamp_off() -> ui.Color { hex(0xa9b2b8) }
 pub fn slot() -> ui.Color { hex(0x7d888f) }

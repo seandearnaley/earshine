@@ -186,12 +186,16 @@ pub enum Keep {
     Session { it: Session }
     /// A playlist file. `fresh`: only when there is none of that name.
     List { path: str, text: str, fresh: bool }
+    Edits { it: Edits }
+    /// The finished part beside the song at `path` takes its place.
+    Replace { it: Edits, path: str }
 }
 
 /// Saves what comes in until `saves` is closed, on a task of its own: a safe write can take a tenth of a second. What came
 /// in before that is still written.
-pub fn keep(saves: std.sync.Channel<Keep>, finds: std.sync.Channel<Found>, folder: str) needs { std.sys.Fs } {
+pub fn keep(saves: std.sync.Channel<Keep>, finds: std.sync.Channel<Found>, folder: str) needs { desk.Waste, std.sys.Fs, std.tasks.Tasks } {
     let told = false
+    let told_edits = false
     loop {
         let k = saves.recv() catch { _ => return }
         match k {
@@ -201,6 +205,17 @@ pub fn keep(saves: std.sync.Channel<Keep>, finds: std.sync.Channel<Found>, folde
                 it.save(folder) catch { _ => { bad = true } }
                 if bad && !told { let _ = finds.send(.Unsaved { why: "Your list could not be saved in ${folder}." }) }
                 told = bad
+            }
+            .Edits { it } => {
+                let bad = false
+                it.save(folder) catch { _ => { bad = true } }
+                if bad && !told_edits { let _ = finds.send(.Unsaved { why: "Your edits could not be kept in ${folder}. Save them as files." }) }
+                told_edits = bad
+            }
+            .Replace { it, path } => {
+                let e = it.clone()
+                let why = e.swap(folder, path)
+                let _ = finds.send(.Replaced { path: path.clone(), why, noted: e.drafts.any(|d| d.path == path) })
             }
         }
     }
