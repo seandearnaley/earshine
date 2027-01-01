@@ -6,8 +6,10 @@ It rests on the [first-sound test](../spikes/first-sound/README.md), which playe
 **Status:** approved by the owner on 2026-12-30. Written against Blood 0.0.28.
 
 Everything here is a proposal except where it quotes a Decided item. [Stage 1](plans/stage-1-sound.md),
-[stage 2](plans/stage-2-player.md), [stage 3](plans/stage-3-visualizer.md) and [stage 4](plans/stage-4-visuals-from-anyone.md) are built. Each later stage gets its own detailed plan when the one before it is finished, because Blood
-releases every day or two and the details would be out of date.
+[stage 2](plans/stage-2-player.md), [stage 3](plans/stage-3-visualizer.md), [stage 4](plans/stage-4-visuals-from-anyone.md) and
+[stage 5](plans/stage-5-editor.md) are built. [Stage 6](plans/stage-6-release.md) is planned. Each stage got its own
+detailed plan when the one before it was finished, because Blood releases every day or two and the details would be
+out of date.
 
 ## The approach
 
