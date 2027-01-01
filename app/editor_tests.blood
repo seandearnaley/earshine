@@ -693,7 +693,7 @@ test "a file changed by somebody else while the editor was closed is read anew" 
 
 test "when the song ends just while its file is replaced, it is not over" {
     let a = replacing()
-    on(mut a, .News { news: .Wants { after: now(a) } })
+    on(mut a, .News { news: .Started { id: now(a), seconds: 150.0 } })
     on(mut a, .Press { button: .Sure, by: .Pointer })
     on(mut a, .Heard { id: now(a), seconds: a.ed.cut.edit.len().to_f64() / 5000.0 })
     on(mut a, .Saving { news: .Done { path: "" } })
