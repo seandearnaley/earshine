@@ -127,10 +127,11 @@ fn in_words(e: lua.Error) -> str {
     "${FILE}: ${what}"
 }
 
-priv const REHEARSED: u64 = 60            // pictures
+priv const REHEARSED: u64 = 60            // pictures, in the first second
+priv const SUNG: u64 = 60                 // and then, a tenth of a second apart, without drums
 priv const MARKING: u64 = 30000000        // bytes that may be read to find a line: half a second
 
-/// Runs a script for the first 60 pictures of a made-up song. What is wrong with it, with its line if that is sure, or nothing.
+/// Runs a script for a made-up song: a second with everything, six with a melody only, and single moments until long after. What is wrong with it, with its line if that is sure, or nothing.
 pub fn rehearsed(text: str, v: Visual) -> str {
     let (why, _) = rehearse(text, v)
     // A mistake in what is written knows its line.
@@ -149,9 +150,18 @@ fn rehearse(text: str, v: Visual) -> (str, u64) {
         s.start(text, MEMORY)?
         s.vm.set_limits(lua.Limits { max_steps: TRIAL_STEPS, max_tables: TABLES, max_mem_bytes: MEMORY })
         s.tune(v, [])
-        for i in 0..REHEARSED {
-            let at = i.to_f64() / 60.0
-            g.next(rehearsal(at), at, false)
+        for i in 0..REHEARSED + SUNG + LATER.len() {
+            let (at, heard) = if i < REHEARSED {
+                let at = i.to_f64() / 60.0
+                (at, rehearsal(at))
+            } else if i < REHEARSED + SUNG {
+                let after = (i - REHEARSED).to_f64() / 10.0
+                (1.0 + after, sung(after))
+            } else {
+                let (at, loud) = LATER[i - REHEARSED - SUNG]
+                (at, if loud { all_at_once() } else { ears.Signals.new() })
+            }
+            g.next(heard, at, false)
             s.vm.set_global("line_", .Num(0.0)) catch { _ => {} }
             let _ = s.picture(g)?
         }
@@ -160,6 +170,17 @@ fn rehearse(text: str, v: Visual) -> (str, u64) {
         let mark = s.vm.get_global("line_") catch { _ => lua.Value.Nil }
         (e.text(), (mark.as_num() ?? 0.0).to_u64())
     } }
+}
+
+/// No drums and no beat any more, for `after` seconds.
+fn sung(after: f64) -> ears.Signals {
+    let s = ears.Signals.new()
+    s.loud = 0.6; s.mid = 0.6; s.melody = 0.8
+    let last = ears.Hit { level: 0.0, since: (0.5 + after).to_f32(), count: 2 }
+    s.kick = last
+    s.snare = last
+    s.hat = last
+    s
 }
 
 /// A song with everything in it, at 120 beats a minute.

@@ -1,0 +1,109 @@
+/// Everything that docs/visuals.md shows must work when it is copied.
+namespace visual
+
+fn guide() -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text("docs/visuals.md") catch { _ => std.sys.Fs.read_text("../docs/visuals.md") catch { _ => "" } }
+}
+
+/// The examples that are whole visuals. Lua belongs to the WGSL that comes after it.
+fn examples(text: str) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = []
+    let lua: str = ""
+    for part in text.split("\n```")[1..] {
+        if part.starts_with("lua\n") { lua = part[4..part.len()].clone() }
+        if part.starts_with("wgsl\n") {
+            all.push((part[5..part.len()].clone(), lua.clone()))
+            lua = ""
+        }
+    }
+    all
+}
+
+/// What stands between backticks in the first column of the tables under the heading `title`.
+fn column(text: str, title: str) -> Vec<str> {
+    let names: Vec<str> = []
+    let under = false
+    for line in text.split("\n") {
+        if line.starts_with("#") { under = line.ends_with(" ${title}") }
+        if !under || !line.starts_with("| `") { continue }
+        let first = line.split(" | ")[0].split("`")
+        let i: u64 = 1
+        while i < first.len() { names.push(first[i].clone()); i += 2 }
+    }
+    names
+}
+
+test "every example in the guide works" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        let all = examples(guide())
+        let scripts = 0u64
+        let on = opened()
+        for (wgsl, lua) in all {
+            let v = good("example", wgsl)
+            let s: Vec<Script> = []
+            if lua != "" {
+                assert rehearsed(lua, v) == ""
+                s.push(script(lua))
+                scripts += 1
+            }
+            if !on { continue }
+            ready("example", v.wgsl, v)
+            for one in mut s { one.tune(v, []) }
+            let g = Given.new()
+            let light = 0.0
+            for i in 0..60u64 {
+                let at = i.to_f64() / 30.0
+                g.next(kicked(at), at, false)
+                let p = drawn(mut g, mut s, pack_params(v, []), at, 64, 36)
+                for k in 0..p.rgba.len() { if k % 4 != 3 { light = std.f64.max(light, of(p.rgba[k])) } }
+            }
+            assert light > 0.2
+        }
+        if on { shut() }
+        assert all.len() >= 4 && scripts >= 1
+    }
+}
+
+test "every name in the guide's tables exists" {
+    provide { std.sys.Host } {
+        let text = guide()
+        let calls: str = ""
+        let n: u64 = 0
+        for title in ["What it hears", "Time", "Ready-made functions", "Scripts in the shader"] {
+            let names = column(text, title)
+            assert names.len() >= 2
+            for c in names { calls.push("  let r$n = $c;\n"); n += 1 }
+        }
+        let _ = good("names", "fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let x = uv.x; let t = uv.y; let seconds = 0.5; let i = 0; let angle = 1.0; let size = vec2f(0.2); let round = 0.1;
+  let p = aspect_uv(px); let q = vec3f(p, frame.time); let colour = vec3f(0.5); let other = vec3f(0.2);
+${calls}  return vec4f(1.0);
+}")
+        // A name that is not there is a mistake in a script.
+        let asks: str = ""
+        for c in column(text, "Scripts in Lua") { asks.push("  if ${c} == nil then error('there is no ${c}') end\n") }
+        assert asks != ""
+        let v = good("speed", "struct Params { speed: f32, }\nfn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(params.speed); }")
+        assert rehearsed("function picture(now)\n${asks}  return {}\nend", v) == ""
+    }
+}
+
+test "the guide's way to do something once per hit does it once" {
+    provide { std.sys.Host } {
+        let parts = guide().split("```lua\n")
+        assert parts.len() == 3
+        let s = script(parts[2].split("```")[0])
+        let g = Given.new()
+        let hits = [0.0f32; 3]
+        // It begins within a song, 0.4 s after a hit: that is none. Three follow, then a jump back to where the last one is 0.4 s ago.
+        for i in 0..91u64 {
+            let at = if i < 90 { 10.4 + i.to_f64() / 60.0 } else { 5.4 }
+            g.next(rehearsal(at), i.to_f64() / 60.0, false)
+            let none: Vec<f32> = []
+            let got = s.picture(g) catch { e => { std.test.fail_msg(e.text()); none.clone() } }
+            for k in 0..3 { hits[k] += got[k] }
+            if i == 0 || i == 90 { assert got[0] == 0.0 && got[1] == 0.0 }
+        }
+        assert hits[0] == 3.0 && hits[1] == 3.0 && hits[2] == 3.0
+    }
+}

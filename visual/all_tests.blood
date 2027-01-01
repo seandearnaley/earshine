@@ -40,6 +40,15 @@ fn folder() -> str needs { std.sys.Fs, std.sys.Env } {
 fn text_of(id: str) -> str needs { std.sys.Fs, std.sys.Env } { std.sys.Fs.read_text("${folder()}/${id}/visual.wgsl") catch { _ => "" } }
 fn ids_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [p.id.clone() for p in find(folder, "")] }
 
+/// Its script, if it has one.
+fn script_of(id: str, v: Visual) -> Vec<Script> needs { std.sys.Fs, std.sys.Env, std.test.Asserts } {
+    let lua = std.sys.Fs.read_text("${folder()}/${id}/visual.lua") catch { _ => "" }
+    if id == "" || lua == "" { return [] }
+    let s = script(lua)
+    s.tune(v, [])
+    [move s]
+}
+
 /// Ready to draw this visual, or the end of the test.
 fn ready(id: str, wgsl: str, v: Visual) needs { Gpu, std.tasks.Tasks, std.test.Asserts } {
     if made(wgsl) == 1 { return }
@@ -49,20 +58,24 @@ fn ready(id: str, wgsl: str, v: Visual) needs { Gpu, std.tasks.Tasks, std.test.A
 }
 
 /// Goes on to second `at` of the song, drawing the last `warm` seconds before it, and returns that picture.
-fn picture(mut g: Given, h: Heard, params: [u8], at: f64, warm: f64, w: u32, high: u32) -> Shown needs { Gpu, std.tasks.Tasks } {
+fn picture(mut g: Given, mut s: Vec<Script>, h: Heard, params: [u8], at: f64, warm: f64, w: u32, high: u32) -> Shown needs { Gpu, std.tasks.Tasks, std.test.Asserts } {
     let last = std.num.min((at / h.every).to_u64(), h.all.len() - 1)
     let first = std.num.max(((at - warm) / h.every).to_i64(), 0).to_u64()
     let p = Shown { tag: 0, w: 0, h: 0, took: 0, rgba: [] }
     for i in std.num.max(first.to_i64() - 160, 0).to_u64()..last + 1 {
         let t = i.to_f64() * h.every
         g.next(h.all[i], t, false)
-        if i >= first { p = drawn(mut g, params, t, w, high) }
+        if i >= first { p = drawn(mut g, mut s, params, t, w, high) }
     }
     p
 }
 
 /// Draws what `g` is ready for and waits for it.
-fn drawn(mut g: Given, params: [u8], at: f64, w: u32, h: u32) -> Shown needs { Gpu, std.tasks.Tasks } {
+fn drawn(mut g: Given, mut s: Vec<Script>, params: [u8], at: f64, w: u32, h: u32) -> Shown needs { Gpu, std.tasks.Tasks, std.test.Asserts } {
+    for one in mut s {
+        let none: Vec<f32> = []
+        Gpu.script(one.picture(g) catch { e => { std.test.fail_msg(e.text()); none.clone() } })
+    }
     Gpu.sound(g.heard, g.past)
     let tag = (at * 1.0e6).to_u64() + 1
     let sent = false
@@ -112,10 +125,11 @@ test "every visual shows something at every moment, and not only white" {
             let v = good(id, text_of(id))
             ready(id, v.wgsl, v)
             let g = Given.new()
+            let s = script_of(id, v)
             for i in 0..h.all.len() {
                 g.next(h.all[i], i.to_f64() * h.every, false)
                 if i % 3 != 0 { continue }
-                let p = drawn(mut g, pack_params(v, []), i.to_f64() * h.every, 104, 58)
+                let p = drawn(mut g, mut s, pack_params(v, []), i.to_f64() * h.every, 104, 58)
                 if i < 30 || i % 15 != 0 { continue }
                 let (all, best) = lights(p)
                 if best < 0.004 || all > 0.8 { std.test.fail_msg("$id at ${i / 60} s: all $all, brightest $best") }
@@ -136,8 +150,9 @@ test "every visual follows the sound" {
             ready(id, v.wgsl, v)
             for at in [8.0f64, 12.42] {
                 let (a, b) = (Given.new(), Given.new())
-                let with = picture(mut a, h, pack_params(v, []), at, 6.0, 208, 116)
-                let without = picture(mut b, quiet, pack_params(v, []), at, 6.0, 208, 116)
+                let (s, s2) = (script_of(id, v), script_of(id, v))
+                let with = picture(mut a, mut s, h, pack_params(v, []), at, 6.0, 208, 116)
+                let without = picture(mut b, mut s2, quiet, pack_params(v, []), at, 6.0, 208, 116)
                 let (x, _) = lights(with)
                 let (y, _) = lights(without)
                 // At least 5% of its brightness, wherever that is.
@@ -176,7 +191,8 @@ test "every setting at its least and most still gives numbers" {
             for k in 0..v.settings().len() * 2 + 1 {
                 let params = if k == 0 { pack_params(v, []) } else { turned(v, (k - 1) / 2, k % 2 == 0) }
                 let g = Given.new()
-                let p = picture(mut g, h, params, 8.4, 0.6, 208, 116)
+                let s = script_of(id, v)
+                let p = picture(mut g, mut s, h, params, 8.4, 0.6, 208, 116)
                 let bad: u64 = 0
                 let i: u64 = 0
                 while i < p.rgba.len() { if p.rgba[i] < 3 && p.rgba[i + 1] > 60 && p.rgba[i + 2] < 3 { bad += 1 }; i += 4 }
@@ -188,11 +204,12 @@ test "every setting at its least and most still gives numbers" {
 }
 
 /// All five moments, small, one below the other.
-fn card(h: Heard, v: Visual) -> Shown needs { Gpu, std.tasks.Tasks } {
+fn card(h: Heard, v: Visual) -> Shown needs { Gpu, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.test.Asserts } {
     let all = Shown { tag: 0, w: 208, h: 580, took: 0, rgba: [] }
     for at in MOMENTS {
         let g = Given.new()
-        let p = picture(mut g, h, pack_params(v, []), at, 6.0, 208, 116)
+        let s = script_of(v.id, v)
+        let p = picture(mut g, mut s, h, pack_params(v, []), at, 6.0, 208, 116)
         for b in p.rgba { all.rgba.push(b) }
     }
     all
@@ -227,9 +244,10 @@ test "a film for people" {
             let v = good(id, text_of(id))
             ready(id, v.wgsl, v)
             let g = Given.new()
+            let s = script_of(id, v)
             for i in 1200..2400 {
                 g.next(h.all[i], i.to_f64() * h.every, false)
-                let p = drawn(mut g, pack_params(v, []), i.to_f64() * h.every, 854, 480)
+                let p = drawn(mut g, mut s, pack_params(v, []), i.to_f64() * h.every, 854, 480)
                 if i >= 1440 { std.sys.Fs.write("$to/$id-${i - 1440}.rgba", p.rgba) catch { _ => std.test.fail_msg("cannot write to $to") } }
             }
         }
@@ -251,7 +269,8 @@ test "pictures for people" {
             for (name, w, high) in [("glass", 832u32, 176u32), ("own", 960, 540), ("full", 1720, 720)] {
                 for k in 0..5 {
                     let g = Given.new()
-                    let p = picture(mut g, h, pack_params(v, []), MOMENTS[k], 3.0, w, high)
+                    let s = script_of(id, v)
+                    let p = picture(mut g, mut s, h, pack_params(v, []), MOMENTS[k], 3.0, w, high)
                     std.sys.Fs.write("$to/$id-$name-$k.png", png(p)) catch { _ => std.test.fail_msg("cannot write to $to") }
                 }
             }
@@ -259,9 +278,10 @@ test "pictures for people" {
             for (w, high) in [(1100u32, 720u32), (2200, 1440)] {
                 let all: Vec<u64> = []
                 let g = Given.new()
+                let s = script_of(id, v)
                 for i in 0..90 {
                     g.next(h.all[1980 + i], 33.0 + i.to_f64() * h.every, false)
-                    all.push(drawn(mut g, pack_params(v, []), 33.0 + i.to_f64() * h.every, w, high).took)
+                    all.push(drawn(mut g, mut s, pack_params(v, []), 33.0 + i.to_f64() * h.every, w, high).took)
                 }
                 all.sort()
                 times.push("$id ${w}x$high: ${all[45].to_f64() / 1.0e6} ms\n")

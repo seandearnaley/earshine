@@ -13,6 +13,9 @@ priv const MEGABYTES: u32 = 700
 /// Of the graphics chip for 64x64 points. The smallest picture of a full screen has 110 times as many: that is a second.
 priv const TRIAL_NS: u64 = 9000000
 
+/// Moments that come long after the beginning, with everything as loud as it gets or in silence.
+const LATER: [(f64, bool); 4] = [(10.0, true), (100.0, true), (1000.0, false), (1000.1, true)]
+
 /// Loads the visual in `folder` and draws it small, first tiny, then a little larger. Without `rules` its text may be anything:
 /// that is for trying out this trial. The answer is one line, and the code 0 or 1.
 pub fn try_out(folder: str, rules: bool) -> u8 needs { Gpu, std.sys.Fs, std.tasks.Tasks, std.sys.Stdio } {

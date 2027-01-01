@@ -223,3 +223,12 @@ test "odd answers" {
         if want == 1 { assert got == [0.0] }
     }
 }
+
+test "a mistake that comes late names its line, too" {
+    let v = good("x", "fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(script(0)); }")
+    // Long after the beginning, and after seconds without a hit.
+    for when in ["now.time > 500", "now.kick_since > 4 and now.melody > 0.1"] {
+        let said = rehearsed("function picture(now)\n  if $when then\n    local a = now.nothing + 1\n  end\n  return { 1 }\nend", v)
+        assert said == "visual.lua line 3: it calculates with something that has no value"
+    }
+}

@@ -80,7 +80,7 @@ fn run(o: Options) -> u8
     if o.files.is_empty() { a.resume() } else { on(mut a, .Add { paths: whole_paths(o.files), play: true }) }
     let ours = near_program(["visuals", "../Resources/visuals", "../visuals"], "") ?? ""
     let theirs = if o.visuals != "" { whole_paths([o.visuals.clone()])[0].clone() } else if folder == "" { "" } else { std.path.join_in(std.path.host_flavor(), folder, "visuals") }
-    if theirs != "" { std.sys.Fs.make_dir_all(theirs) ?? () }
+    visual.make_folder(theirs)
     let places = visual.find(ours, theirs)
     a.eyes.offer(places)
     if o.visual is .Some(v) { a.eyes.begin(v.0, v.1) }

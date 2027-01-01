@@ -74,3 +74,24 @@ fn among(id: str, taken: [str]) -> bool {
     for t in taken { if std.text.ascii_lower_str(t) == std.text.ascii_lower_str(id) { return true } }
     false
 }
+
+/// Makes a person's own folder, with a few words on what it is for. Only once: who deletes them does not want them.
+pub fn make_folder(into: str) needs { std.sys.Fs } {
+    if into == "" || (std.sys.Fs.exists(into) ?? true) { return }
+    std.sys.Fs.make_dir_all(into) catch { _ => return }
+    std.sys.Fs.write(std.path.join_in(std.path.host_flavor(), into, "README.txt"), std.bytes.of_str(ABOUT)) ?? ()
+}
+
+priv const ABOUT: str = "Your own visuals for Earshine live here, each in a folder of its own.
+
+To try one: make a folder \"Glow\" here, and in it a file \"visual.wgsl\" with these three lines:
+
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  return vec4f(vec3f(1.0, 0.5, 0.2) * exp(-6.0 * length(aspect_uv(px))) * (0.2 + sound.kick), 1.0);
+}
+
+Earshine then says \"Glow is here. Press X.\" Change the file while it is shown, and the picture follows.
+
+What a visual can hear and do is in the guide: docs/visuals.md in Earshine's project.
+To remove a visual, delete its folder.
+"

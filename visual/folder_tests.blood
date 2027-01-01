@@ -1,0 +1,19 @@
+namespace visual
+
+test "the folder for a person's visuals explains itself, once" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let into = "${dir.path()}/Earshine/visuals"
+        let note = "$into/README.txt"
+        make_folder(into)
+        let first = std.sys.Fs.read_text(note) ?? ""
+        let none = find("", into).is_empty()
+        // Who deletes it does not want it.
+        std.sys.Fs.remove(note) ?? ()
+        make_folder(into)
+        let again = std.sys.Fs.exists(note) ?? true
+        make_folder("")
+        std.r#test.TempDir.close(move dir)?
+        assert first.contains("visual.wgsl") && first.contains("fn shade") && none && !again
+    }
+}

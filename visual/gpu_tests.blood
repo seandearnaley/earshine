@@ -199,6 +199,16 @@ test "a broken visual leaves the one before" {
 /// picture costs 3 MB or more each time, which is 900 MB in these tests.
 const RESERVE: u64 = 100_000_000
 
+/// The memory in use, without what a busy chip borrows for a moment: that is up to 180 MB, and gone again with the next picture.
+fn kept() -> u64 needs { sound.Use, std.tasks.Tasks } {
+    let least = sound.Use.memory()
+    for _ in 0..10 {
+        wait_ms(50)
+        least = std.num.min(least, sound.Use.memory())
+    }
+    least
+}
+
 test "other sizes, also silly ones" {
     provide { Gpu, std.sys.Host, sound.Use, std.tasks.PoolTasks } {
         if !opened() { return () }
@@ -210,9 +220,9 @@ test "other sizes, also silly ones" {
                 let s = shot(w, h, NONE, i * 10 + 1)
                 assert s.w == w && s.h == h && s.rgba[0] == 255 && s.rgba[s.rgba.len() - 2] == 255
             }
-            if i == 9 { start = sound.Use.memory() }
+            if i == 9 { start = kept() }
         }
-        assert sound.Use.memory() < start + RESERVE
+        assert kept() < start + RESERVE
         shut()
     }
 }
@@ -227,9 +237,9 @@ test "closing gives the memory back" {
             assert made(paint("return vec4f(1.0);")) == 1
             assert shot(1100, 720, NONE, 1).tag == 1
             shut()
-            if i == 4 { start = sound.Use.memory() }
+            if i == 4 { start = kept() }
         }
-        assert sound.Use.memory() < start + RESERVE
+        assert kept() < start + RESERVE
     }
 }
 
