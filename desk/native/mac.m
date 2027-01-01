@@ -59,6 +59,59 @@ static NSView *find(NSView *v, Class c) {
     return nil;
 }
 
+// The Finder tells an app by message which files to open, not on its command line. Blood's own delegate does not listen to it.
+static void opened(id self, SEL _cmd, NSApplication *app, NSArray<NSURL *> *urls) {
+    (void)self, (void)_cmd, (void)app;
+    NSData *paths = paths_of(urls);
+    if (paths.length) desk_event('O', 0, 0, paths.bytes, paths.length);
+}
+// Before Blood makes its delegate: a file that starts the app is told while the window opens.
+__attribute__((constructor)) static void hear_opened(void) {
+    Class c = NSClassFromString(@"UiAppDelegate");
+    if (c) class_addMethod(c, @selector(application:openURLs:), (IMP)opened, "v@:@@");
+}
+
+void es_desk_give_front(void) {}
+void es_desk_leave_folder(void) {}  // the Finder starts programs in none, and from a terminal our own path may be a short one
+void es_desk_sorry(const uint8_t *text, size_t len) { (void)text, (void)len; }
+
+// Listens for the Finder's message before there is a window, for a start that gives its songs to another Earshine and ends.
+@interface EsAsked : NSObject <NSApplicationDelegate>
+@property NSData *paths;
+@end
+@implementation EsAsked
+- (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
+    (void)app;
+    self.paths = paths_of(urls);
+}
+@end
+uint64_t es_desk_asked(uint8_t *paths, size_t cap) {
+    // Only an app in a bundle is told that way, and not the tests.
+    if (!pthread_main_np() || !NSBundle.mainBundle.bundleIdentifier) return 0;
+    @autoreleasepool {
+        EsAsked *ear = [EsAsked new];
+        NSApplication *app = [NSApplication sharedApplication];
+        app.delegate = ear;
+        [app finishLaunching];
+        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:0.7];
+        while (!ear.paths && end.timeIntervalSinceNow > 0) {
+            NSEvent *e = [app nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05] inMode:NSDefaultRunLoopMode dequeue:YES];
+            if (e) [app sendEvent:e];
+        }
+        app.delegate = nil;
+        size_t n = ear.paths.length;
+        if (!n || n > cap) return 0;
+        memcpy(paths, ear.paths.bytes, n);
+        return n;
+    }
+}
+void es_desk_to_front(void) {
+    if (!window) return;
+    if (window.miniaturized) [window deminiaturize:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    [window makeKeyAndOrderFront:nil];
+}
+
 uint32_t es_desk_attach(double scale) {
     (void)scale;
     Class c = NSClassFromString(@"UiMetalView");

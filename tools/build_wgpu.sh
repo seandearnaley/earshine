@@ -39,6 +39,10 @@ fi
 git -C "$src" -c core.autocrlf=false submodule --quiet update --init --depth 1 ffi/webgpu-headers
 git -C "$src" checkout -q -- src
 git -C "$src" apply "$tools/wgpu-small-memory.patch" "$tools/wgpu-lost-chip.patch"
+# The library would name the folders it was built in, and with them who built it.
+here() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf %s "$1"; fi; }
+CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037%s' "--remap-path-prefix=$(here "${CARGO_HOME:-$HOME/.cargo}")=cargo" "--remap-path-prefix=$(here "$src")=wgpu-native")"
+export CARGO_ENCODED_RUSTFLAGS
 (cd "$src" && cargo build --release --locked --no-default-features --features "wgsl,$with")
 cp "$src/target/release/$lib" "$into/"
 if [ "$lib" = wgpu_native.dll ]; then

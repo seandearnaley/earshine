@@ -1,0 +1,261 @@
+namespace earshine
+
+priv const MS: u64 = 1000000
+
+/// A start that leaves its songs while the first Earshine takes what comes. What arrived, in its groups of one start each.
+fn left(starts: [[str]], mut how: Vec<Arrival>) -> Vec<Vec<str>> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, desk.Files } {
+    let out: Vec<Vec<str>> = []
+    let dir = std.r#test.TempDir.new() catch { _ => return out }
+    let folder = "${dir.path()}/Earshine"
+    let first = start(folder, [], 100 * MS)
+    for k in 0..starts.len() {
+        scope {
+            let second = fork { start(folder, starts[k], (200 + k) * MS) }
+            while out.len() == k { for got in handed(folder, 300 * MS) { out.push(got.paths.clone()) } }
+            how.push(second.join_ok())
+        }
+    }
+    if first is .First { hold } { desk.let_go(hold) }
+    std.r#test.TempDir.close(move dir) ?? ()
+    out
+}
+
+test "files are handed to the first Earshine" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let how: Vec<Arrival> = []
+        let got = left([["/m/a.mp3", "/m/b.flac"], []], mut how)
+        assert got == [["/m/a.mp3", "/m/b.flac"], []]
+        assert how == [Arrival.Handed, .Handed]
+    }
+}
+
+test "names with spaces, quotes and Japanese letters arrive" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let how: Vec<Arrival> = []
+        let odd = ["/m/a b.mp3", "/m/\"it's\" 100% $$HOME.mp3", "/m/夜の雨.flac", "/m/two\nlines.wav", "C:\\Music\\ä.mp3"]
+        assert left([odd], mut how) == [std.slice.to_vec(odd)]
+    }
+}
+
+test "200 at once come in one group, in order" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = dir.path().clone()
+        // As the folder may list them: in any order.
+        for k in 0..200 { let n = (k * 73) % 200; assert leave(folder, ["/m/${n}.mp3"], (1000 + n) * MS, "${n}") != "" }
+        let got = handed(folder, 1300 * MS)
+        let again = handed(folder, 1300 * MS)
+        std.r#test.TempDir.close(move dir)?
+        assert got.len() == 200 && again.is_empty()
+        for n in 0..200 { assert got[n].paths == ["/m/${n}.mp3"] }
+        // The first one plays, and the rest comes after it.
+        let a = full(2)
+        for n in 0..200 { on(mut a, .Opened { paths: got[n].paths.clone(), begun: got[n].begun }) }
+        let begins = [l.begin for l in a.lookups]
+        assert begins.len() == 200 && begins[0] == .Yes
+        for n in 1..200 { assert begins[n] == .No }
+        // A second later it is another wish.
+        on(mut a, .Opened { paths: ["/m/new.mp3"], begun: 1500 * MS })
+        assert a.lookups[200].begin == .Yes && a.front
+    }
+}
+
+test "nobody there: it opens by itself" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = dir.path().clone()
+        let first = start(folder, [], 100 * MS)
+        assert taken(folder)
+        let second = start(folder, ["/m/a.mp3"], 200 * MS)
+        let after = handed(folder, 300 * MS)
+        // The first one ends while the second one waits.
+        let third: Arrival = .Beside
+        scope {
+            let closing = fork {
+                std.tasks.sleep(std.time.millis(300)) ?? ()
+                if first is .First { hold } { desk.let_go(hold) }
+            }
+            third = start(folder, ["/m/a.mp3"], 400 * MS)
+            let _ = closing.join_ok()
+        }
+        let left_over = handed(folder, 500 * MS)
+        if third is .First { hold } { desk.let_go(hold) }
+        assert !taken(folder) && !taken(folder)
+        std.r#test.TempDir.close(move dir)?
+        assert first is .First { .. }
+        assert second == .Beside && after.is_empty()
+        assert third is .First { .. } && left_over.is_empty()
+    }
+}
+
+test "half written files are not read" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = dir.path().clone()
+        std.sys.Fs.make_dir_all("${folder}/opened") ?? ()
+        write_text("${folder}/opened/00000000000200000000-1.part", "/m/a.m")
+        let none = handed(folder, 300 * MS)
+        // One from before the computer was started again, or from long ago, is nobody's wish any more.
+        let _ = leave(folder, ["/m/old.mp3"], 1000 * MS, "2")
+        let _ = leave(folder, ["/m/later.mp3"], 90000 * MS, "3")
+        let old = handed(folder, 60000 * MS)
+        let kept = files_of("${folder}/opened").len()
+        // Whoever left them has given up long ago.
+        clear_left(folder, files_of("${folder}/opened"))
+        let names = files_of("${folder}/opened")
+        std.r#test.TempDir.close(move dir)?
+        assert none.is_empty() && old.is_empty()
+        assert kept == 3 && names.is_empty()
+    }
+}
+
+test "a song opened while Earshine closes is not lost" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks, sound.Out } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = dir.path().clone()
+        for n in ["one", "two", "three"] { write_text("${folder}/${n}.mp3", "x") }
+        let first = start(folder, [], sound.Out.now())
+        let l = Lines.new()
+        let a = full(2)
+        let how: Vec<Arrival> = []
+        let in_time = false
+        scope {
+            let porter = fork {
+                if first is .First { hold } { door(folder, hold, l.shut, l.calls) }
+                let _ = l.over.try_send(.Door)
+            }
+            let finder = fork { scan(l.asks, l.finds) }
+            // The window's last turn is over.
+            how.push(start(folder, ["${folder}/one.mp3"], sound.Out.now()))
+            how.push(start(folder, ["${folder}/two.mp3"], sound.Out.now()))
+            in_time = last_calls(mut a, l)
+            // From now on nobody takes a song that nobody would play.
+            let third = fork { start(folder, ["${folder}/three.mp3"], sound.Out.now()) }
+            std.tasks.sleep(std.time.millis(300)) ?? ()
+            if first is .First { hold } { desk.let_go(hold) }
+            how.push(third.join_ok())
+            l.asks.close()
+            l.finds.close()
+            let _ = porter.join_ok()
+            let _ = finder.join_ok()
+        }
+        l.release()
+        if how[2] is .First { hold } { desk.let_go(hold) }
+        std.r#test.TempDir.close(move dir)?
+        assert how[0] == .Handed && how[1] == .Handed && how[2] is .First { .. }
+        assert in_time
+        let kept = a.session().tracks
+        assert kept.len() == 4 && kept[2].path.ends_with("one.mp3") && kept[3].path.ends_with("two.mp3")
+    }
+}
+
+test "a song that came in the window's last turn is not lost" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks, sound.Out } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = dir.path().clone()
+        write_text("${folder}/one.mp3", "x")
+        let l = Lines.new()
+        let a = full(2)
+        let in_time = false
+        scope {
+            let finder = fork { scan(l.asks, l.finds) }
+            let _ = l.calls.try_send(Call { begun: sound.Out.now(), paths: ["${folder}/one.mp3"] })
+            // The window hears of it, asks for it, and is closed before there is an answer.
+            let _ = hear(mut a, l.calls)
+            a.asks = send(l.asks, std.mem.take(mut a.asks))
+            let _ = l.over.try_send(.Door)
+            in_time = last_calls(mut a, l)
+            l.asks.close()
+            l.finds.close()
+            let _ = finder.join_ok()
+        }
+        l.release()
+        std.r#test.TempDir.close(move dir)?
+        let kept = a.session().tracks
+        assert in_time && kept.len() == 3 && kept[2].path.ends_with("one.mp3")
+    }
+}
+
+test "with a list from a newer Earshine songs still go to the open window" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks, sound.Out } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = dir.path().clone()
+        write_text("${folder}/session.json", "{\"format\":2}")
+        let first = start(folder, [], sound.Out.now())
+        let second: Arrival = .Beside
+        let locked = false
+        let l = Lines.new()
+        if first is .First { hold } {
+            locked = Session.under(folder, hold).locked
+            scope {
+                let porter = fork { door(folder, hold, l.shut, l.calls) }
+                second = start(folder, ["/m/a.mp3"], sound.Out.now())
+                l.shut.close()
+                let _ = porter.join_ok()
+            }
+            desk.let_go(hold)
+        }
+        let came = l.calls.try_recv()
+        l.release()
+        std.r#test.TempDir.close(move dir)?
+        assert locked && second == .Handed
+        assert came is .Ok(_)
+        // Who only reads beside another one has no door.
+        if came is .Ok(c) { assert c.paths == ["/m/a.mp3"] }
+    }
+}
+
+test "a song from a computer with another clock is given back" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = dir.path().clone()
+        let first = start(folder, [], 100 * MS)
+        let taken: u64 = 0
+        let second: Arrival = .Handed
+        scope {
+            let other = fork { start(folder, ["/m/a.mp3"], 900000 * MS) }
+            for _ in 0..30 { taken += handed(folder, 300 * MS).len(); std.tasks.sleep(std.time.millis(20)) ?? () }
+            second = other.join_ok()
+        }
+        if first is .First { hold } { desk.let_go(hold) }
+        let names = files_of("${folder}/opened")
+        std.r#test.TempDir.close(move dir)?
+        assert taken == 0 && second == .Beside && names.is_empty()
+    }
+}
+
+fn files_of(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir) ?? [] { out.push(e.name.clone()) }
+    out
+}
+
+test "another folder is another Earshine" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let (one, two) = ("${dir.path()}/one", "${dir.path()}/two")
+        let first = start(one, [], 100 * MS)
+        let other = start(two, ["/m/a.mp3"], 200 * MS)
+        for s in [first, other] { if s is .First { hold } { desk.let_go(hold) } }
+        std.r#test.TempDir.close(move dir)?
+        assert first is .First { .. } && other is .First { .. }
+    }
+}
+
+test "what the system opens plays at once, at the end of the list" {
+    let a = full(2)
+    on(mut a, .Opened { paths: ["/m/new.mp3"], begun: 5000 * MS })
+    let round = a.lookups[0].round
+    on(mut a, .Found { found: .Files { round, paths: ["/m/new.mp3"] } })
+    assert a.player.list.track(2).path == "/m/new.mp3" && a.playing && a.player.id_track() == a.player.list.track(2).id
+    // Without a song it only comes to the front.
+    a.front = false
+    let n = a.lookups.len()
+    on(mut a, .Opened { paths: [], begun: 9000 * MS })
+    assert a.front && a.lookups.len() == n
+}
+
+test "only an ordinary start hands its songs over" {
+    assert parse(["a.mp3"]).plain() && parse([]).plain() && parse(["--session", "/x", "a.mp3"]).plain()
+    for (more, value) in [("--report", "x"), ("--seconds", "3"), ("--visual", "off"), ("--scroll", "x"), ("--press", "1:f"), ("--picture", "x.png")] { assert !parse([more.clone(), value.clone()]).plain() }
+}

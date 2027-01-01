@@ -77,7 +77,7 @@ One fresh reviewer read the whole stage and found eight ways to lose or damage s
 - **Edits that wait for a file stay** until that file is back and they are changed, however many newer edits the song gets. Cost: they stay in `edits.json` if the file never comes back.
 - **A finished file that could not get its name is not written again.** "Replace original" only tries the name once more. What was changed since has to be undone first, for the old file is in the wastebasket by then. Cost: a rare case with one more step.
 
-Known and left as they are, because nothing is lost by them:
+Known and left as they were, because nothing is lost by them. **All of them were mended in stage 6:**
 
 - Closing the editor while the original is being replaced leads to a wrong place in the song.
 - A selection made before the song's sample rate is known can move.

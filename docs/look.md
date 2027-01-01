@@ -32,7 +32,7 @@ does all the glowing. The glass is the thing to remember. Everything around it s
 | `slot` | `#7d888f` | the groove of a bar |
 | `position` | `#e08a1e` | the played part, and the line on its knob |
 | `list` | `#eceff1` | the list |
-| `strip` | `#dde2e5` | the line in the list while music is being found |
+| `strip` | `#dde2e5` | the line in the list while music is being found, and the left part of About, which ends in a line of `#c5cdd2` |
 | `selected` | `#c9d3d9` | selected rows |
 | `playing` | `#0d2b2a`, selected `#1d4a47` | the playing row |
 
@@ -222,10 +222,24 @@ Pictures: [wide](look/editor/drawn-wide.png), [narrow](look/editor/drawn-narrow.
 | Delete or Backspace | delete the selection |
 | Escape | take the selection away, then close |
 
+## About Earshine
+
+It takes the place of the list, like the settings. F1 opens and closes it, and so does a small key "?" of 30 beside the count, or alone
+in the bottom row while the list is empty. The small window has F1 only. Escape and "Done" close it. Drawn in `look/release/about.png`.
+
+- **Left, 318 wide on `strip`:** the icon, 66, with "Earshine" (24, semibold), the version and "Made with Blood". Then a row of 34 each for
+  "Lists and edits" and "Your visuals" with a key "Open folder", and one for the page's address with "Copy address". What does not exist
+  has no row: no folders with `--session none`, no address until Earshine has a page (`PAGE` in `app/about.blood`).
+- **Right:** the licences, 15 on 21, paragraphs 10 apart: first what is in Earshine in a few lines, then every licence in full, from
+  `LICENSE` and `NOTICES.txt` beside the program. Line ends made for paper are taken back, so the text fills the width it has.
+- **Bottom row:** "Copy all licences" and "Done".
+- **Small window:** all of it in one column that is scrolled, with "Copy all licences" beside the heading.
+- The arrows, Page Up, Page Down, Home, End, the wheel and the bar at the right scroll it. Tab brings its keys back into view.
+
 ## When there is nothing, or something is wrong
 
 - **Empty list:** in its middle "Nothing to play yet" (18, semibold), "Drop music files or a folder here, or add them:" and the keys
-  "Add files" and "Add folder". The bottom row is not there then. While files hover, a line of 3 in `position` goes around the list.
+  "Add files" and "Add folder". The bottom row has only "?" then. While files hover, a line of 3 in `position` goes around the list.
   What is dropped there plays at once, unless something is still heard. What the keys add waits for Play.
 - **Finding music:** nothing for the first 0.3 s. Then a strip of 42 at the bottom of the list with the count and a key "Stop". The
   list is that much shorter meanwhile: no row is covered, none moves. In an empty list the words in the middle change instead.
@@ -250,7 +264,8 @@ Pictures: [wide](look/editor/drawn-wide.png), [narrow](look/editor/drawn-narrow.
 | Cmd or Ctrl with A, Z, O, Shift+O, S | select all, undo, add files, add a folder, save the playlist |
 | F, W, X, Shift+X, L, C, T | the visualizer, see there |
 | E | the editor, see there for its own keys |
-| Escape | leave full screen, close the settings, give up a drag, stop finding |
+| F1 | About Earshine |
+| Escape | leave full screen, close the settings or About, give up a drag, stop finding |
 | Tab, Shift+Tab | to the next control or the one before. There Space and Enter press it |
 | on a bar: arrows, Page Up, Page Down, Home, End | 5 s or 5%, 30 s or 20%, the start, the end |
 
@@ -264,6 +279,10 @@ Every control has a name and a state for screen readers. What is only drawn is h
 Ours, drawn on a grid of 24 with lines of 2: previous, play, pause, stop, next, shuffle, repeat, repeat one, volume, volume off,
 next visual, window of its own, back into the player, full screen, leave full screen.
 They are in `look/icons.blood`. The same shapes on every system.
+
+**Earshine's own icon** is "Earthshine": a dark disc with a thin rim of light, and on it the rings of the empty cover. Its drawings are in
+`art/`: one for 128 points and up, and one each for 64, 32 and 16, where thin lines would be lost. `python3 art/make_icons.py` makes all
+files in `art/icons` from them. The Mac's has air around it, as icons there do; on Windows and Linux it fills its place.
 
 ## Motion
 

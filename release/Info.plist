@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- release/mac.sh fills in @ID@ and @VERSION@. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleDisplayName</key><string>Earshine</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Music</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<!-- Offered under "Open with", and never the standard by itself. -->
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.mp3</string>
+				<string>com.apple.m4a-audio</string>
+				<string>public.mpeg-4-audio</string>
+				<string>org.xiph.flac</string>
+				<string>com.microsoft.waveform-audio</string>
+				<string>public.aac-audio</string>
+				<string>public.m3u-playlist</string>
+			</array>
+		</dict>
+		<dict>
+			<!-- So that a folder can be dropped on the icon. -->
+			<key>CFBundleTypeName</key><string>Folder</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>None</string>
+			<key>LSItemContentTypes</key><array><string>public.folder</string></array>
+		</dict>
+	</array>
+	<key>CFBundleExecutable</key><string>Earshine</string>
+	<key>CFBundleIconFile</key><string>Earshine</string>
+	<key>CFBundleIdentifier</key><string>@ID@</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>Earshine</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>@VERSION@</string>
+	<key>CFBundleVersion</key><string>@VERSION@</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.music</string>
+	<key>LSMinimumSystemVersion</key><string>15.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<!-- What macOS shows when it asks whether Earshine may read there. -->
+	<key>NSAppleMusicUsageDescription</key><string>Earshine plays the music you keep there.</string>
+	<key>NSDesktopFolderUsageDescription</key><string>Earshine plays the music you keep there.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>Earshine plays the music you keep there.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>Earshine plays the music you keep there.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>Earshine plays the music you keep there.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>Earshine plays the music you keep there.</string>
+</dict>
+</plist>

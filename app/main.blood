@@ -8,6 +8,10 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln(USAGE)
             return 64
         }
+        if o.version {
+            say("Earshine ${VERSION}")
+            return 0
+        }
         o.rules = std.sys.Env.var_non_empty("ES_NO_RULES") is .None
         o.trials = std.sys.Env.var_non_empty("ES_NO_TRIAL") is .None
         o.seen = std.sys.Env.var_non_empty("ES_SEEN") is .Some(_)
@@ -35,24 +39,29 @@ struct Lines {
     orders: std.sync.Channel<Order>
     stops: std.sync.Channel<bool>
     saving: std.sync.Channel<sound.Saved>
+    /// Closed when nothing is taken from other starts any more, and what they ask for.
+    shut: std.sync.Channel<bool>
+    calls: std.sync.Channel<Call>
     /// Each task's name as it ends.
     over: std.sync.Channel<Part>
 }
 
 @derive(Copy, Eq, Show)
-enum Part { Music, Finder, Keeper, Shelf, Trials, Looker, Saver }
+enum Part { Music, Finder, Keeper, Shelf, Trials, Looker, Saver, Door }
 
 fn Lines.new() -> Lines {
     Lines {
         cmds: std.sync.Channel.new(16), news: std.sync.Channel.new(64), asks: std.sync.Channel.new(128)
-        finds: std.sync.Channel.new(256), saves: std.sync.Channel.new(1), over: std.sync.Channel.new(7)
+        finds: std.sync.Channel.new(256), saves: std.sync.Channel.new(1), over: std.sync.Channel.new(8), shut: std.sync.Channel.new(1), calls: std.sync.Channel.new(256)
         looks: std.sync.Channel.new(16), sights: std.sync.Channel.new(16), orders: std.sync.Channel.new(1), stops: std.sync.Channel.new(1), saving: std.sync.Channel.new(16)
         trials: std.sync.Channel.new(4), tried: std.sync.Channel.new(1), cares: std.sync.Channel.new(16), shelf: std.sync.Channel.new(16)
     }
 }
 
 fn Lines.release(move l: Lines) {
-    let Lines { cmds, news, asks, finds, saves, trials, tried, cares, shelf, looks, sights, orders, stops, saving, over } = move l
+    let Lines { cmds, news, asks, finds, saves, trials, tried, cares, shelf, looks, sights, orders, stops, saving, shut, calls, over } = move l
+    std.sync.Channel.release(move shut)
+    std.sync.Channel.release(move calls)
     std.sync.Channel.release(move looks)
     std.sync.Channel.release(move sights)
     std.sync.Channel.release(move orders)
@@ -71,20 +80,52 @@ fn Lines.release(move l: Lines) {
 }
 
 /// Sound, files and the session each have a task of their own; this one only runs the window.
-fn run(o: Options) -> u8
+fn run(move o: Options) -> u8
     needs {
         std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks,
         ui.WindowHost, ui.MacUnsafeHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files, desk.Waste, visual.Gpu
     }
 {
     let begun = sound.Out.now()
+    let folder = place_to_keep(o.session)
+    // The hold ends with the program.
+    let hold: desk.Hold = .Taken
+    if folder != "" && o.plain() {
+        // Only who was just started may let another one come to the front.
+        desk.give_front()
+        // A second copy of the Mac app hears of its songs only now, and it ends before it has a window.
+        if o.files.is_empty() && taken(folder) { o.files = desk.asked() }
+        match start(folder, whole_paths(o.files), begun) {
+            .Handed => return 0
+            .First { hold: h } => hold = h
+            .Beside => ()
+        }
+    } else if folder != "" { hold = held(folder) }
+    let l = Lines.new()
+    let code: u8 = 0
+    scope {
+        let porter = fork {
+            door(folder, hold, l.shut, l.calls)
+            let _ = l.over.try_send(.Door)
+        }
+        code = play(o, l, folder, hold, begun)
+        let _ = porter.join_ok()
+    }
+    l.release()
+    code
+}
+
+/// The same once it is clear that this Earshine opens a window.
+fn play(o: Options, l: Lines, folder: str, hold: desk.Hold, begun: u64) -> u8
+    needs {
+        std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks,
+        ui.WindowHost, ui.MacUnsafeHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files, desk.Waste, visual.Gpu
+    }
+{
     let found = sound.Out.open(sound.OUT_SYSTEM)
     let rate: u32 = if found > 0 { found } else { 48000 }  // the feeder hears of the real one later
     let line = std.sync.Mutex.new(sound.Timeline.new(rate))
-    let l = Lines.new()
-    let folder = place_to_keep(o.session)
-    // The hold ends with the program.
-    let (last, _) = if folder == "" { (Session { locked: true }, desk.Hold.Unknown) } else { Session.open(folder) }
+    let last = if folder == "" { Session { locked: true } } else { Session.under(folder, hold) }
     // While another Earshine has the folder, the mark in it is that one's.
     let marks = if last.locked { "" } else { folder }
     let kept = Edits.load(folder, !last.locked)
@@ -96,10 +137,14 @@ fn run(o: Options) -> u8
     a.ed.kept = move kept
     if o.volume is .Some(v) { a.volume = v }
     a.output = found > 0
-    if o.files.is_empty() { a.resume() } else { on(mut a, .Add { paths: whole_paths(o.files), play: true }) }
-    let ours = near_program(["visuals", "../Resources/visuals", "../visuals"], "") ?? ""
+    if o.files.is_empty() { a.resume() } else { on(mut a, .Opened { paths: whole_paths(o.files), begun }) }
+    let ours = near_program(["visuals", "../Resources/visuals", "../../share/earshine/visuals", "../visuals"], "") ?? ""
     let theirs = if o.visuals != "" { whole_paths([o.visuals.clone()])[0].clone() } else if folder == "" { "" } else { std.path.join_in(std.path.host_flavor(), folder, "visuals") }
     visual.make_folder(theirs)
+    // From here on every path is a whole one.
+    if o.plain() { desk.leave_folder() }
+    a.about.lists = folder.clone()
+    a.about.visuals = theirs.clone()
     let places = visual.find(ours, theirs)
     a.eyes.offer(places)
     if o.visual is .Some(v) { a.eyes.begin(v.0, v.1) }
@@ -138,6 +183,9 @@ fn run(o: Options) -> u8
         pass_on(mut a, l)
         if !o.files.is_empty() { begin(mut a, l) }
         code = window(mut a, o, l, line)
+        // Before the sound fades and the chip rests: no song may come meanwhile and not be heard.
+        let parts: Vec<Part> = [.Music, .Finder, .Keeper, .Shelf, .Trials, .Looker, .Saver]
+        if !last_calls(mut a, l) { parts.push(.Door) }
         sound.fade_out()
         let rests = chip_rests()
         if o.report { report(begun) }
@@ -147,7 +195,7 @@ fn run(o: Options) -> u8
             if a.trials.busy() { drop_mark(marks) } else { let _ = l.trials.try_send(.Forget { id: it.0.clone(), stamp: it.1 }) }
         }
         // A disk that does not answer must not keep the program alive.
-        if !finish(a, l, [.Music, .Finder, .Keeper, .Shelf, .Trials, .Looker, .Saver]) { std.sys.Process.exit(code) }
+        if !finish(a, l, parts) { std.sys.Process.exit(code) }
         // Nor one that holds the graphics chip.
         if !rests { visual.Gpu.leave(code.to_u32()) }
         let _ = feeder.join_ok()
@@ -160,7 +208,6 @@ fn run(o: Options) -> u8
     }
     sound.Out.close()
     let _ = std.sync.Mutex.into_inner(move line)
-    l.release()
     code
 }
 
@@ -184,6 +231,7 @@ fn chip_rests() -> bool needs { visual.Gpu, std.tasks.Tasks } {
 }
 
 priv const REST_TRIES: u64 = 100
+priv const NO_WINDOW: str = "Earshine could not open its window."
 
 /// Opening the window takes a while. A file that is found at once is heard before that.
 fn begin(mut a: App, l: Lines) needs { sound.Out } {
@@ -202,6 +250,8 @@ priv const KEEP_NS: u64 = 5000000000
 /// for the session.
 fn finish(a: App, l: Lines, running: [Part]) -> bool needs { sound.Out } {
     let begun = sound.Out.now()
+    l.shut.close()
+    l.calls.close()
     l.asks.close()
     l.finds.close()
     l.cares.close()
@@ -291,7 +341,8 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         pass_on(mut a, l)
     }) {
         if !r.is_open(.Main) {
-            std.sys.Stdio.eprintln("Earshine could not open its window.")
+            std.sys.Stdio.eprintln(NO_WINDOW)
+            desk.sorry(NO_WINDOW)
             return 2
         }
         if r.window(.Main) is .Some(w) {
@@ -331,8 +382,10 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         }
         while desk.next() is .Some(e) {
             if o.report { say("desk ${brief(e)}") }
-            on(mut a, .Desk { event: move e })
+            if e is .Opened { paths } { on(mut a, .Opened { paths: paths.clone(), begun: sound.Out.now() }) } else { on(mut a, .Desk { event: move e }) }
         }
+        for said in hear(mut a, l.calls) { if o.report { say(said) } }
+        if a.front && scale > 0.0 { a.front = false; desk.to_front() }
         let now = sound.Out.now()
         turn(mut a, l, line, mut ticked)
         while l.shelf.try_recv() is .Ok(n) {
@@ -380,6 +433,14 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         if a.art.number != picture {
             picture = a.art.number
             show_cover(mut r, mut a)
+        }
+        if a.about.open && !a.about.there { fill_about(mut r, mut a) }
+        if a.copies is .Some((text, said)) {
+            let ok = false
+            let _ = r.with_window(.Main) { mut w => ok = w.clipboard_write(text) }
+            a.say(if ok { said } else { "It could not be copied." })
+            a.aloud = a.message.clone()
+            a.copies = .None
         }
         pass_on(mut a, l)
         // Nothing is drawn while nothing shown has changed. What is dragged scrolls as smoothly as the screen can.
@@ -430,6 +491,7 @@ fn Slow.turn(mut s: Slow, ms: f64, id: str) {
 }
 
 fn button_of(key: str) -> Button {
+    if key == "?" { return .About }
     for (ch, button) in LETTERS { if key.byte(0).to_u32() == ch { return button } }
     if key == "n" { return .Next }
     .Small
@@ -459,7 +521,7 @@ fn where_all_is(a: App, r: ui.app.Runner<Win, Msg>) -> str needs { ui.WindowHost
     let main = desk.window(false)
     let size = if r.window(.Visual) is .Some(w) { " ${w.w}x${w.h} at scale ${w.scale}" } else { "" }
     let at = if a.eyes.at is .Some(p) { " at ${p.0},${p.1}" } else { "" }
-    "${what} ${a.eyes.id} (${a.eyes.name})${if a.eyes.broken == "" { "" } else { " broken: ${a.eyes.broken}" }}${if a.eyes.calm() { ", calm" } else { "" }}${if a.panel.open { ", settings" } else { "" }}${if a.ed.cut.open { ", editor" } else { "" }}; player${flags(main)}; own${flags(own)}${size}${at}; pointer ${a.eyes.pointer()}, awake ${a.awake()}"
+    "${what} ${a.eyes.id} (${a.eyes.name})${if a.eyes.broken == "" { "" } else { " broken: ${a.eyes.broken}" }}${if a.eyes.calm() { ", calm" } else { "" }}${if a.panel.open { ", settings" } else { "" }}${if a.ed.cut.open { ", editor" } else { "" }}${if a.about.open { ", about" } else { "" }}; player${flags(main)}; own${flags(own)}${size}${at}; pointer ${a.eyes.pointer()}, awake ${a.awake()}"
 }
 
 fn flags(w: desk.Window) -> str { "${if w.there { "" } else { " not there" }}${if w.full { " full" } else { "" }}${if w.hidden { " hidden" } else { "" }}" }
@@ -481,11 +543,27 @@ fn show_cover(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost 
     a.changes += 1
 }
 
+/// The licences and the icon, which lie beside the program.
+fn fill_about(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
+    a.about.read(licence("LICENSE"), licence("NOTICES.txt"))
+    a.changes += 1
+    let icon = near_program([".", "../Resources", "../../share/icons/hicolor/256x256/apps"], "earshine.png") ?? near_program(["../art/icons"], "256.png") ?? ""
+    let side = std.f32.round(ICON * std.num.max<f32>(a.scale, 1.0)).to_u32()
+    let rgba = small_picture(std.sys.Fs.read(icon) ?? [], side)
+    if rgba.is_empty() { return }
+    let _ = r.with_window(.Main) { mut w => a.about.image = w.replace_image(a.about.image, rgba, side.to_u64(), side.to_u64()) }
+}
+
+fn licence(file: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let .Some(path) = near_program([".", "../Resources", "../../share/doc/earshine", ".."], file) else { return "" }
+    std.sys.Fs.read_text(path) ?? ""
+}
+
 /// The faces, and where their files are: beside the program, or in the folder it was built from.
 fn fonts() -> Vec<(u8, str, u8)> needs { std.sys.Fs, std.sys.Process } {
     let out: Vec<(u8, str, u8)> = []
     for (face, file, weight) in look.FONTS {
-        if near_program(["fonts", "../Resources/fonts", "../look/fonts"], file) is .Some(path) { out.push((face, path, weight)) }
+        if near_program(["fonts", "../Resources/fonts", "../../share/earshine/fonts", "../look/fonts"], file) is .Some(path) { out.push((face, path, weight)) }
     }
     out
 }
@@ -671,6 +749,7 @@ fn brief(e: desk.Event) -> str {
         .Hover { x, y } => "hover ${x} ${y}"
         .Leave => "leave"
         .Drop { paths, x, y } => "drop ${paths.len()} at ${x} ${y}: ${std.text.join(paths, " | ")}"
+        .Opened { paths } => "opened ${paths.len()}: ${std.text.join(paths, " | ")}"
         .Picked { paths } => "picked ${paths.len()}: ${std.text.join(paths, " | ")}"
         .NotPicked { why } => "not picked: ${why}"
         .Media { key } => "media ${key}"

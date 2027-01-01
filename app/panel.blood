@@ -22,7 +22,10 @@ fn App.show_settings(mut a: App) {
     a.eyes.leave()
     if a.picture() == .None { a.eyes.want() }
     a.panel.open = a.eyes.shown() is .Some(_)
-    if a.panel.open { a.hide_editor() }
+    if a.panel.open {
+        a.hide_editor()
+        if a.about.open { a.hide_about() }
+    }
     let _ = a.list.on(.Cancel, a.player.list.ids())
     if a.panel.open { a.aloud = "Settings of ${a.visual_name()}" }
 }
@@ -309,9 +312,7 @@ fn settings_panel(a: App, mut v: ui.View<Msg>, wide: bool, w: f32, h: f32) -> Op
     // From outside one comes to the first or the last, wherever the panel was scrolled to.
     let enter = if tabs.is_empty() { Option<Msg>.None } else { tabs[0].reach(top, room, most) }
     let back = if tabs.is_empty() { Option<Msg>.None } else { tabs[tabs.len() - 1].reach(top, room, most) }
-    for (key, to) in [(ui.KeyIn.Up, top - LINE.to_f64()), (.Down, top + LINE.to_f64()), (.PageUp, top - (room - LINE).to_f64()), (.PageDown, top + (room - LINE).to_f64()), (.Home, 0.0), (.End, most)] {
-        v.key(key, ui.Mods {}, scrolled(to, most))
-    }
+    scroll_keys(mut v, top, room, most)
     v.stack("panel", ui.Box { h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(look.list()), radius: 6.0, clip_children: true, focus_for: me }) }) { mut v =>
         v.describe_label("Settings of ${a.visual_name()}")
         v.col("in", ui.Box { h: .Fill }) { mut v =>
@@ -356,18 +357,30 @@ fn settings_panel(a: App, mut v: ui.View<Msg>, wide: bool, w: f32, h: f32) -> Op
         }
     }
     if wide { if enter is .Some(to) { v.on_key(.Tab, ui.Mods {}, to.clone()) } }
-    let grip = a.panel.grip
+    scroll_input(mut v, w, head, room, top, long.to_f64(), a.panel.grip)
+    back
+}
+
+/// The keys that scroll a panel of which `room` is seen.
+fn scroll_keys(mut v: ui.View<Msg>, top: f64, room: f32, most: f64) {
+    for (key, to) in [(ui.KeyIn.Up, top - LINE.to_f64()), (.Down, top + LINE.to_f64()), (.PageUp, top - (room - LINE).to_f64()), (.PageDown, top + (room - LINE).to_f64()), (.Home, 0.0), (.End, most)] {
+        v.key(key, ui.Mods {}, scrolled(to, most))
+    }
+}
+
+/// The wheel, and the scrollbar at the right edge of a panel `w` wide. What is scrolled begins `head` below its top.
+fn scroll_input(mut v: ui.View<Msg>, w: f32, head: f32, room: f32, top: f64, long: f64, grip: Option<f64>) {
+    let most = std.num.max<f64>(long - room.to_f64(), 0.0)
     v.on_input_masked(ui.InputMask.pointer().with(.Wheel)) { move e =>
         let y = (e.y - head).to_f64()
         match e.kind {
-            .Down { button: .Left, .. } => if most > 0.0 && e.x > w - look.SCROLL_W && y >= 0.0 { .Send(to_handle(y, room.to_f64(), top, long.to_f64(), .None)) } else { .Pass }
-            .Move => if grip != .None { .Send(to_handle(y, room.to_f64(), top, long.to_f64(), grip)) } else { .Pass }
+            .Down { button: .Left, .. } => if most > 0.0 && e.x > w - look.SCROLL_W && y >= 0.0 { .Send(to_handle(y, room.to_f64(), top, long, .None)) } else { .Pass }
+            .Move => if grip != .None { .Send(to_handle(y, room.to_f64(), top, long, grip)) } else { .Pass }
             .Up { button: .Left } | .Cancel => if grip != .None { .Send(.PanelTo { top, grip: .None }) } else { .Pass }
             .Wheel { dy, .. } => .Send(scrolled(top + dy.to_f64(), most))
             _ => .Pass
         }
     }
-    back
 }
 
 fn scrolled(to: f64, most: f64) -> Msg { .PanelTo { top: std.num.max<f64>(0.0, std.num.min<f64>(to, most)), grip: .None } }

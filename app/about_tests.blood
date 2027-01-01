@@ -1,0 +1,236 @@
+namespace earshine
+
+test "--version says the version of the package" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("package.blood") ?? std.sys.Fs.read_text("app/package.blood")?
+        assert std.text.contains(text, "version: \"${VERSION}\"")
+    }
+    assert parse(["--version"]).version && parse(["--version"]).wrong == ""
+    assert !parse(["a.mp3"]).version && !parse(["--version"]).plain()
+}
+
+/// The window with About open, over the licences as they are shipped.
+fn about_open() -> App needs { std.sys.Fs } {
+    let a = full(3)
+    a.about.lists = "/s"
+    a.about.visuals = "/s/visuals"
+    a.about.read(text_near("LICENSE"), text_near("NOTICES.txt"))
+    on(mut a, .Press { button: .About, by: .Key })
+    a
+}
+
+fn text_near(file: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(file) ?? std.sys.Fs.read_text("../${file}") ?? ""
+}
+
+/// What Tab meets from there until it comes around.
+fn round_from(mut a: App, mut w: ui.Scene<Msg>, first: str) -> Vec<str> needs { std.test.Asserts } {
+    assert tab_says(mut a, mut w, first)
+    let out: Vec<str> = []
+    for _ in 0..40 {
+        out.push(w.a11y.speak(w.focused()))
+        strike(mut a, mut w, .Tab, NONE)
+        if w.a11y.speak(w.focused()) == out[0] { break }
+    }
+    out
+}
+
+test "F1 and the small key open and close About" {
+    for (w, h) in SIZES {
+        let a = full(3)
+        let s = shown(mut a, w, h)
+        strike(mut a, mut s, .F { n: 1 }, NONE)
+        assert a.about.open && a.aloud == "About Earshine, version ${VERSION}"
+        assert s.rect_of(at_way("list")) is .None && !(s.rect_of(at_way("about")) is .None)
+        hold(mut a, 4)
+        strike(mut a, mut s, .F { n: 1 }, NONE)
+        assert !a.about.open && a.aloud == "About closed" && !(s.rect_of(at_way("list")) is .None)
+        hold(mut a, 4)
+        strike(mut a, mut s, .F { n: 1 }, NONE)
+        strike(mut a, mut s, .Escape, NONE)
+        assert !a.about.open
+    }
+    // Beside the count, and also where there is no list yet.
+    for n in [0u64, 3] {
+        let a = if n == 0 { App.new(Session {}, 1) } else { full(n) }
+        let s = shown(mut a, 880.0, 600.0)
+        let r = s.rect_of(at_way("words about")) ?? ui.Rect.zero()
+        assert r.w == 30.0 && r.x + r.w == 856.0
+        same_text("its name", says(s, "words about"), "About Earshine, button")
+        press_at(mut a, mut s, at_way("words about"), 0.5)
+        assert a.about.open
+        press_at(mut a, mut s, at_way("words done"), 0.5)
+        assert !a.about.open
+    }
+}
+
+test "only one thing takes the place of the list" {
+    let a = seeing()
+    on(mut a, .Press { button: .Settings, by: .Pointer })
+    on(mut a, .Press { button: .About, by: .Pointer })
+    assert a.about.open && !a.panel.open
+    on(mut a, .Press { button: .Settings, by: .Pointer })
+    assert !a.about.open && a.panel.open
+    on(mut a, .Press { button: .About, by: .Pointer })
+    on(mut a, .Press { button: .Edit, by: .Pointer })
+    assert !a.about.open && a.ed.cut.open
+    on(mut a, .Press { button: .About, by: .Pointer })
+    assert a.about.open && !a.ed.cut.open
+    // From full screen it could not be seen.
+    on(mut a, .Press { button: .Full, by: .Pointer })
+    on(mut a, .Press { button: .About, by: .Pointer })
+    assert a.about.open && a.picture() == .Some(.Glass)
+    // And the keys of the list do nothing behind it.
+    let s = shown(mut a, 880.0, 600.0)
+    strike(mut a, mut s, .Down, NONE)
+    strike(mut a, mut s, .Delete, NONE)
+    assert a.player.list.len() == 3 && chosen(a).is_empty()
+}
+
+/// What `speak` says without the kind of control, which comes last.
+fn before_last(says: str, comma: str) -> str {
+    let parts = says.split(comma)
+    std.text.join(std.slice.to_vec(parts[0..parts.len() - 1]), comma)
+}
+
+/// Without white space, and as `speak` writes it.
+fn packed(text: str) -> str {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(text) { if b > 32 { out.push(if b < 128 { b } else { 63 }) } }
+    std.text.from_utf8_lossy(out)
+}
+
+test "every licence can be read in About" {
+    provide { std.sys.Host } {
+        for (w, h) in [(880.0f32, 600.0f32), (560.0, 360.0), (880.0, 480.0)] {
+            let a = about_open()
+            let s = shown(mut a, w, h)
+            let panel = s.rect_of(at_way("about")) ?? ui.Rect.zero()
+            assert panel.h > 50.0
+            let read: Vec<str> = []
+            let (i, whole): (u64, u64) = (0, 0)
+            for _ in 0..3000 {
+                let top = a.about.top
+                while s.rect_of(at_way("about in rows").index(i)) is .Some(r) {
+                    // A line counts once it was seen whole.
+                    if r.y + LINE_H > panel.y + panel.h + 0.5 { break }
+                    assert r.y >= panel.y - 0.5
+                    for k in 0u64..9 {
+                        let id = at_way("about in rows").index(i).child("${k}").child("text")
+                        let .Some(it) = s.rect_of(id) else { break }
+                        assert it.x >= panel.x + 14.0 && it.x + it.w <= panel.x + panel.w - 14.0
+                        let says = s.a11y.speak(id)
+                        read.push(before_last(says, ", "))
+                    }
+                    i += 1
+                }
+                strike(mut a, mut s, .PageDown, NONE)
+                if a.about.top == top { break }
+            }
+            let all = packed(std.text.join(read, " "))
+            let own = packed(text_near("LICENSE"))
+            if own.len() < 500 || !all.contains(own) { std.test.fail_msg("our own is not all there at ${w}") }
+            let parts = text_near("NOTICES.txt").split("${std.text.repeat("=", 78)}\n")
+            assert parts.len() > 60
+            for p in parts { if !all.contains(packed(p)) { std.test.fail_msg("at ${w} this is not all there: ${p[0..std.num.min<u64>(p.len(), 200)]}") } }
+            // And back.
+            strike(mut a, mut s, .Home, NONE)
+            assert a.about.top == 0.0
+            strike(mut a, mut s, .End, NONE)
+            assert a.about.top > 30000.0
+            send_input(mut a, mut s, .Wheel { x: panel.x + panel.w - 60.0, y: panel.y + 20.0, dx: 0.0, dy: -50.0 })
+            strike(mut a, mut s, .Up, NONE)
+            let was = a.about.top
+            strike(mut a, mut s, .Down, NONE)
+            assert a.about.top > was
+            // The scrollbar, from its upper end to its lower one.
+            strike(mut a, mut s, .Home, NONE)
+            let x = panel.x + panel.w - 7.0
+            send_input(mut a, mut s, .Down { x, y: panel.y + 10.0 })
+            send_input(mut a, mut s, .Move { x, y: panel.y + panel.h / 2.0 })
+            assert a.about.top > 10000.0
+            send_input(mut a, mut s, .Up { x, y: panel.y + panel.h / 2.0 })
+            let there = a.about.top
+            send_input(mut a, mut s, .Move { x, y: panel.y + 20.0 })
+            assert a.about.top == there
+        }
+    }
+}
+
+test "About is closed with Escape, and a screen reader reads it" {
+    provide { std.sys.Host } {
+        for (w, h) in SIZES {
+            let a = about_open()
+            let s = shown(mut a, w, h)
+            let wide = w > 700.0
+            same_text("its name", s.a11y.speak(at_way("about")), "About Earshine, group")
+            let all = round_from(mut a, mut s, "Previous")
+            let keys: Vec<str> = if wide { ["Lists and edits, open folder, button", "Your visuals, open folder, button", "Copy all licences, button", "Done, button"] } else { ["Done, button", "Lists and edits, open folder, button", "Your visuals, open folder, button", "Copy all licences, button"] }
+            let text = std.text.join(all, "\n")
+            if !text.contains(std.text.join(keys, "\n")) { std.test.fail_msg(text) }
+            // Everything has its ring, and nothing that is only drawn is met.
+            for _ in 0..all.len() {
+                if !ringed(s) { std.test.fail_msg("no ring: ${s.a11y.speak(s.focused())}") }
+                strike(mut a, mut s, .Tab, NONE)
+            }
+            let nodes = s.a11y.update.nodes.clone()
+            for n in nodes { if n.role == .Group && n.label_len == 0 && !nodes.any(|m| m.parent == n.id) { std.test.fail_msg("an empty group at ${n.bounds.x}, ${n.bounds.y}") } }
+            // From far below Tab still comes to all of them, and brings them into view.
+            strike(mut a, mut s, .End, NONE)
+            assert tab_says(mut a, mut s, keys[0]) && tab_says(mut a, mut s, keys[3])
+            let r = s.rect_of(s.focused()) ?? ui.Rect.zero()
+            let p = s.rect_of(at_way("about")) ?? ui.Rect.zero()
+            assert wide || r.y >= p.y && r.y + r.h <= p.y + p.h
+            strike(mut a, mut s, .Escape, NONE)
+            assert !a.about.open && !(s.rect_of(at_way("list")) is .None)
+        }
+    }
+}
+
+test "About opens the folders and copies the licences" {
+    provide { std.sys.Host } {
+        let a = about_open()
+        a.about.page = "example.org/earshine"
+        let s = shown(mut a, 880.0, 600.0)
+        for (key, want) in [("Lists", "/s"), ("Your visuals", "/s/visuals")] {
+            assert tab_says(mut a, mut s, key)
+            strike(mut a, mut s, .Space, NONE)
+            assert a.shows.len() == 1 && a.shows[0] == want
+            a.shows.clear()
+            hold(mut a, 4)
+        }
+        assert tab_says(mut a, mut s, "Copy address")
+        strike(mut a, mut s, .Space, NONE)
+        assert a.copies == .Some(("https://example.org/earshine", "The address is copied."))
+        assert tab_says(mut a, mut s, "Copy all licences")
+        strike(mut a, mut s, .Space, NONE)
+        let .Some((text, said)) = a.copies else { std.test.fail_msg("nothing is copied"); return }
+        assert said == "The licences are copied."
+        assert text.contains(text_near("LICENSE").trim_end()) && text.contains(text_near("NOTICES.txt").trim_end())
+    }
+}
+
+test "without a folder of its own About has none to open, and without an address none to copy" {
+    for (w, h) in SIZES {
+        let a = full(3)
+        on(mut a, .Press { button: .About, by: .Pointer })
+        let s = shown(mut a, w, h)
+        let all = std.text.join(round_from(mut a, mut s, "Previous"), "\n")
+        assert !all.contains("folder") && !all.contains("address") && all.contains("Copy all licences")
+        // The file with the licences may be gone.
+        a.about.read("", "")
+        let t = shown(mut a, w, h)
+        strike(mut a, mut t, .End, NONE)
+        let said: Vec<str> = []
+        for i in 0u64..30 { if t.rect_of(at_way("about in rows").index(i)) is .Some(_) { said.push(before_last(t.a11y.speak(at_way("about in rows").index(i).child("0").child("text")), ", ")) } }
+        assert std.text.join(said, " ").contains("but NOTICES.txt is missing. Installing Earshine again brings it back.")
+    }
+}
+
+test "lines that were broken for paper are joined, and others stay" {
+    let text = "Permission is hereby granted, free of charge, to any person obtaining a copy\nof this software.\n\nCopyright (c) 2020 One\nCopyright (c) 2021 Two\n\n    1. The first of two points, which is long enough to be broken at the end\n       of its line.\n"
+    let all = [p.parts[0].1.clone() for p in paragraphs(text)]
+    assert all == ["Permission is hereby granted, free of charge, to any person obtaining a copy of this software.", "Copyright (c) 2020 One", "Copyright (c) 2021 Two"
+        "1. The first of two points, which is long enough to be broken at the end of its line."]
+    assert paragraphs(text)[3].indent > 0.0 && paragraphs(text)[0].indent == 0.0
+}

@@ -1,7 +1,10 @@
 /// What the command line asked for.
 namespace earshine
 
-pub const USAGE: str = "usage: earshine [FILE or FOLDER...] [--volume 0..1] [--session FOLDER or none] [--visuals FOLDER] [--seconds N] [--report] [--scroll] [--picture FILE.png] [--visual off, glass, own or full, and :ID] [--press SECONDS:KEY,...] [--try-visual FOLDER]"
+/// The same as in package.blood.
+pub const VERSION: str = "0.1.0"
+
+pub const USAGE: str = "usage: earshine [FILE or FOLDER...] [--volume 0..1] [--session FOLDER or none] [--visuals FOLDER] [--seconds N] [--report] [--scroll] [--picture FILE.png] [--visual off, glass, own or full, and :ID] [--press SECONDS:KEY,...] [--try-visual FOLDER] [--version]"
 
 pub struct Options {
     pub files: Vec<str> = []
@@ -11,6 +14,8 @@ pub struct Options {
     pub session: str = ""
     /// Where the person's own visuals are instead of beside the session.
     pub visuals: str = ""
+    /// Only says which version this is.
+    pub version: bool = false
     /// Stop after this long; 0 plays to the end.
     pub seconds: f64 = 0.0
     pub report: bool = false
@@ -20,7 +25,7 @@ pub struct Options {
     pub picture: str = ""
     /// Where the visual is instead of where it was, and which one, or empty.
     pub visual: Option<(str, str)> = .None
-    /// For trying out the real windows: seconds, and a key that is pressed then. e stands for Escape, k for the pointer over the picture, j for a jump ahead, and m for the first setting moved a little on.
+    /// For trying out the real windows: seconds, and a key that is pressed then. e opens the editor, k stands for the pointer over the picture, j for a jump ahead, m for the first setting moved a little on, and ? for About.
     pub presses: Vec<(f64, str)> = []
     /// The folder of a visual that is only to be tried, or empty. Earshine starts itself with this.
     pub trial: str = ""
@@ -31,6 +36,11 @@ pub struct Options {
     pub seen: bool = false
     /// What is wrong with the command line, or empty.
     pub wrong: str = ""
+}
+
+/// Nothing is tried out or measured with this one, so another Earshine may take its songs.
+pub fn Options.plain(o: Options) -> bool {
+    !o.version && !o.report && !o.scroll && o.seconds == 0.0 && o.picture == "" && o.visual == .None && o.visuals == "" && o.presses.is_empty() && o.trial == ""
 }
 
 pub fn parse(args: [str]) -> Options {
@@ -44,6 +54,8 @@ pub fn parse(args: [str]) -> Options {
             o.files.push(a.clone())
         } else if a == "--" {
             only_files = true
+        } else if a == "--version" {
+            o.version = true
         } else if a == "--report" {
             o.report = true
         } else if a == "--scroll" {
@@ -85,10 +97,10 @@ pub fn parse(args: [str]) -> Options {
                 for one in args[i].split(",") {
                     let parts = one.split(":")
                     let at = number(parts, 0)
-                    if parts.len() == 2 && at >= 0.0 && parts[1].len == 1 && "fwxlctnekjmqabdvgiouyzhsr".contains(parts[1]) { o.presses.push((at, parts[1].clone())) } else { ok = false }
+                    if parts.len() == 2 && at >= 0.0 && parts[1].len == 1 && "fwxlctnekjm?qabdvgiouyzhsr".contains(parts[1]) { o.presses.push((at, parts[1].clone())) } else { ok = false }
                 }
             }
-            if !ok { o.wrong = "--press needs seconds, a colon and one of the letters fwxlctnekjm or qabdvgiouyzhsr, with commas between." }
+            if !ok { o.wrong = "--press needs seconds, a colon and one of fwxlctnekjm? or qabdvgiouyzhsr, with commas between." }
             i += 1
         } else {
             o.wrong = "There is no option ${a}."
@@ -156,9 +168,9 @@ test "a visual can be tried" {
 }
 
 test "keys can be pressed at set times" {
-    assert parse(["--press", "2:f,3.5:q,4:k,5:n,6:j,7:t,8:m"]).presses == [(2.0, "f"), (3.5, "q"), (4.0, "k"), (5.0, "n"), (6.0, "j"), (7.0, "t"), (8.0, "m")]
+    assert parse(["--press", "2:f,3.5:q,4:k,5:n,6:j,7:t,8:m,9:?"]).presses == [(2.0, "f"), (3.5, "q"), (4.0, "k"), (5.0, "n"), (6.0, "j"), (7.0, "t"), (8.0, "m"), (9.0, "?")]
     assert parse([]).presses.is_empty()
-    let why = "--press needs seconds, a colon and one of the letters fwxlctnekjm or qabdvgiouyzhsr, with commas between."
+    let why = "--press needs seconds, a colon and one of fwxlctnekjm? or qabdvgiouyzhsr, with commas between."
     assert parse(["--press"]).wrong == why
     for bad in ["f", "x:f", "2:p", "2:f,"] { assert parse(["--press", bad.clone()]).wrong == why }
 }

@@ -351,11 +351,24 @@ static int next(Dec *d) {
     return 0;
 }
 
+// The N editions of Windows come without it, and a program that needs it from the start would not even open there.
+// So it is loaded on first use (see package.blood), and only from the system's own folder.
+static int media_there(void) {
+    return !atomic_load(&bare) && LoadLibraryExW(L"mfplat.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32) &&
+           LoadLibraryExW(L"mfreadwrite.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+}
+const char *dec_lacks(void) {
+    return media_there() ? NULL : "Windows lacks its Media Feature Pack. Add it in Settings, under Optional features.";
+}
+static int media_ready(void) {
+    static _Atomic int started;  // starting it twice does no harm
+    if (atomic_load(&bare)) return 0;
+    if (!atomic_load(&started)) atomic_store(&started, media_there() && com_ready() && SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE)));
+    return atomic_load(&started);
+}
+
 Dec *dec_open(const char *path, int all, DecInfo *info) {
     (void)all;
-    static _Atomic int started;  // starting it twice does no harm
-    if (!atomic_load(&started)) atomic_store(&started, com_ready() && SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE)));
-    if (!atomic_load(&started)) return NULL;
     Dec *d = calloc(1, sizeof *d);
     IMFMediaType *t = NULL;
     GUID sub = {0};
@@ -368,6 +381,7 @@ Dec *dec_open(const char *path, int all, DecInfo *info) {
         d->frames = fi.frames;
         if (!grow(d, fi.block)) goto bad;
     }
+    if (!d->flac && !media_ready()) goto bad;
     if (d->flac || mp3_open(d)) {
         if (!next(d)) goto bad;
         *info = (DecInfo){d->rate, d->channels, d->frames, 0, d->mp3 ? 528 : 0};

@@ -350,3 +350,18 @@ test "floating point keeps what is above full level" {
         assert end == "done" && same
     }
 }
+
+test "a name as long as the system allows can be saved" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let path = "${dir.path()}/${std.text.repeat("x", 250)}.wav"
+        let end = saved(job(whole_of("whole.wav").take(), path, 16))
+        let there = files_in(dir.path())
+        std.r#test.TempDir.close(move dir)?
+        assert end == "done" && there.len() == 1 && there[0].len() == 254
+    }
+    // Two such names are two files, and short ones stay readable.
+    let long = std.text.repeat("ż", 120)
+    assert part_of("/m/${long}a.wav") != part_of("/m/${long}b.wav") && part_of("/m/a.wav") == "/m/a.wav.earshine-part"
+    assert (std.path.file_name_in(.Posix, part_of("/m/${long}a.wav")) ?? "").len() <= 255
+}

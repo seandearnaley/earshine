@@ -217,6 +217,13 @@ fn answer_to(a: Ask) -> Found needs { std.sys.Fs } {
     }
 }
 
+/// A square picture of our own, `side` by `side`. Empty when it cannot be read.
+fn small_picture(picture: [u8], side: u32) -> Vec<u8> {
+    let whole = image.decode(picture, image.Caps { max_pixels: 1048576 }) catch { _ => return [] }
+    let small = image.resize(whole, side, side) catch { _ => return [] }
+    std.slice.to_vec(small.pixels[..])
+}
+
 /// The middle of a JPEG or PNG as a square of at most COVER dots, or nothing.
 pub fn square(picture: [u8]) -> (Vec<u8>, u64) {
     let none: (Vec<u8>, u64) = ([], 0)

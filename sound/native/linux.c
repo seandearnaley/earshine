@@ -130,6 +130,8 @@ static int start(Dec *d) {
     return 1;
 }
 
+const char *dec_lacks(void) { return NULL; }
+
 Dec *dec_open(const char *path, int all, DecInfo *info) {
     (void)all;  // FFmpeg is always asked for everything
     av_log_set_level(AV_LOG_QUIET);

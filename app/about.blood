@@ -1,0 +1,395 @@
+/// About Earshine: its version, where it keeps what, and every licence. While it is open it takes the place of the list.
+namespace earshine
+
+/// Where Earshine is at home on the web, without https://. Empty until it has a place there, and then no address is shown.
+const PAGE: str = ""
+
+pub struct About {
+    pub open: bool = false
+    /// How far it is scrolled, in points.
+    pub top: f64 = 0.0
+    /// The folder of the lists and edits, and that of the person's own visuals. Empty when nothing is kept.
+    pub lists: str = ""
+    pub visuals: str = ""
+    pub page: str = PAGE
+    /// The icon, once the window has it.
+    pub image: ui.ImageId = ui.ImageId.none()
+    /// The licences were read. They are only when somebody wants to see them.
+    pub there: bool = false
+    priv grip: Option<f64> = .None  // where the scrollbar is held
+    priv whole: str = ""            // all licences, for the clipboard
+    priv paras: Vec<Para> = []      // and to be read here
+}
+
+@derive(Copy, Eq)
+enum Face { Plain, Quiet, Strong }
+
+/// Text that is broken into lines where it has to be.
+struct Para { parts: Vec<(Face, str)>, heading: bool = false, indent: f32 = 0.0, after: f32 = 0.0 }
+
+// ------------------------------------------------------------------ what it does
+
+/// Opens it, or closes it. From full screen it could not be seen.
+fn App.show_about(mut a: App) {
+    if a.about.open && a.picture() != .Some(.Full) { return a.hide_about() }
+    a.eyes.leave()
+    if a.panel.open { a.hide_settings() }
+    if a.ed.cut.open { a.hide_editor() }
+    let _ = a.list.on(.Cancel, a.player.list.ids())
+    a.about.open = true
+    a.about.top = 0.0
+    a.aloud = "About Earshine, version ${VERSION}"
+}
+
+fn App.hide_about(mut a: App) {
+    a.about.open = false
+    a.about.grip = .None
+    a.aloud = "About closed"
+}
+
+fn App.about_button(mut a: App, button: Button) {
+    match button {
+        .About => a.show_about()
+        .ShowLists => if a.about.lists != "" { a.shows.push(a.about.lists.clone()) }
+        .ShowVisuals => if a.about.visuals != "" { a.shows.push(a.about.visuals.clone()) }
+        .CopyAddress => a.copies = .Some(("https://${a.about.page}", "The address is copied."))
+        .CopyLicences => a.copies = .Some((a.about.whole.clone(), "The licences are copied."))
+        _ => ()
+    }
+}
+
+/// Takes the two files with the licences: our own, and those of what is inside.
+fn About.read(mut a: About, own: str, others: str) {
+    a.there = true
+    a.whole = "Earshine\n\n${own.trim()}\n\n${others.trim()}\n"
+    a.paras = [
+        Para { parts: [(.Strong, "Licences")], heading: true, after: 6.0 }
+        said([(.Strong, "Earshine"), (.Quiet, " MIT Licence")])
+        Para { parts: [(.Plain, "You may use, copy, change and share Earshine, also for money, as long as this notice stays with it. It comes without any warranty.")], after: GAP }
+        said([(.Strong, "Barlow"), (.Plain, " and "), (.Strong, "Doto"), (.Plain, ", the letters"), (.Quiet, " SIL Open Font License 1.1")])
+        Para { parts: [(.Plain, "Copyright 2017 The Barlow Project Authors. Copyright 2024 The Doto Project Authors.")], after: GAP }
+        Para { parts: [(.Strong, "wgpu"), (.Plain, ", which draws the visuals"), (.Quiet, " MIT Licence")], after: GAP }
+        Para { parts: [(.Strong, "Blood"), (.Plain, ", the language Earshine is written in"), (.Quiet, " MIT Licence")], after: GAP }
+        Para { parts: [(.Strong, "FFmpeg"), (.Plain, ", which opens songs on Linux"), (.Quiet, " LGPL 2.1 or later")], after: GAP }
+        Para { parts: [(.Plain, "Many smaller parts are in it too. Here is every licence in full.")], after: GAP * 2.0 }
+    ]
+    if own == "" || others == "" {
+        a.paras.truncate(a.paras.len() - 1)
+        a.paras.push(Para { parts: [(.Plain, "The full texts came with Earshine, but ${if own == "" && others != "" { "LICENSE" } else { "NOTICES.txt" }} is missing. Installing Earshine again brings it back.")], after: GAP })
+    }
+    if own != "" { a.chapter("Earshine", own) }
+    // A title stands between two lines of =.
+    let parts = others.replace("\r\n", "\n").split("${std.text.repeat("=", 78)}\n")
+    if parts[0].trim() != "" { a.paras.append_move(paragraphs(parts[0])) }
+    let i: u64 = 1
+    while i + 1 < parts.len() {
+        a.chapter(parts[i].trim(), parts[i + 1])
+        i += 2
+    }
+}
+
+/// The folders it can show, with their keys.
+fn About.folders(a: About) -> Vec<(str, str, Button)> {
+    let out: Vec<(str, str, Button)> = []
+    if a.lists != "" { out.push(("lists", "Lists and edits", .ShowLists)) }
+    if a.visuals != "" { out.push(("visuals", "Your visuals", .ShowVisuals)) }
+    out
+}
+
+fn About.chapter(mut a: About, title: str, text: str) {
+    // Room before it, which the one above gives.
+    end_at(mut a.paras, GAP * 2.0)
+    a.paras.push(Para { parts: [(.Strong, title.clone())], heading: true, after: 4.0 })
+    a.paras.append_move(paragraphs(text))
+}
+
+fn said(move parts: Vec<(Face, str)>) -> Para { Para { parts } }
+
+/// Takes back the line ends that were made for 80 letters to a line: those where the next word had no room any more.
+fn paragraphs(text: str) -> Vec<Para> {
+    let out: Vec<Para> = []
+    let length: u64 = 0  // of the line before, or 0 when nothing may follow it
+    for line in text.replace("\r\n", "\n").split("\n") {
+        let words = line.trim()
+        if words == "" {
+            length = 0
+            end_at(mut out, GAP)
+            continue
+        }
+        let first = words.split(" ")[0].len()
+        if length > 0 && length + 1 + first > PAPER && !begins(words) {
+            let last = out.len() - 1
+            out[last].parts = [(.Plain, "${out[last].parts[0].1} ${words}")]
+        } else {
+            let space = (line.len() - line.trim_start().len()).to_f32()
+            out.push(Para { parts: [(.Plain, words.clone())], indent: std.num.min<f32>(space * 4.0, 48.0) })
+        }
+        length = line.trim_end().len()
+    }
+    end_at(mut out, GAP)
+    out
+}
+
+/// Leaves so much room after the last one.
+fn end_at(mut all: Vec<Para>, after: f32) {
+    let n = all.len()
+    if n > 0 { all[n - 1].after = after }
+}
+
+/// A point of a list.
+fn begins(words: str) -> bool {
+    let first = words.split(" ")[0].clone()
+    first == "-" || first == "*" || first.len() < 5 && (first.ends_with(".") || first.ends_with(")")) && words.len() > first.len()
+}
+
+// ------------------------------------------------------------------ how it looks
+
+const LINE_H: f32 = 21.0
+priv const HEADING_H: f32 = 24.0
+priv const GAP: f32 = 10.0
+/// Shorter lines were not ended by the edge of the paper.
+priv const PAPER: u64 = 68
+/// Around the licences.
+priv const MARGIN: f32 = 14.0
+/// The part with the version, when there is room for it beside the licences.
+priv const LEFT_W: f32 = 318.0
+/// From the text to the right edge, past the scrollbar.
+priv const RIGHT: f32 = 26.0
+/// From the keys of the narrow window to its right edge.
+priv const KEYS_RIGHT: f32 = 16.0
+
+fn Face.font(f: Face) -> ui.Font { look.font(if f == .Strong { look.STRONG } else { look.PLAIN }, 15.0) }
+
+fn font_of(p: Para, f: Face) -> ui.Font { if p.heading { look.font(look.STRONG, 17.0) } else { f.font() } }
+
+/// How wide each simple letter is, in the three fonts.
+struct Letters { plain: Vec<f32>, strong: Vec<f32>, big: Vec<f32> }
+
+fn Letters.measure(mut v: ui.View<Msg>) -> Letters {
+    Letters { plain: widths(mut v, Face.Plain.font()), strong: widths(mut v, Face.Strong.font()), big: widths(mut v, look.font(look.STRONG, 17.0)) }
+}
+
+fn widths(mut v: ui.View<Msg>, f: ui.Font) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(128, 0.0)
+    for i in 32u8..127 { out[i.to_u64()] = v.measure_text(std.text.from_utf8_lossy([i]), f) }
+    out
+}
+
+fn Letters.of(l: Letters, p: Para, f: Face) -> [f32] { if p.heading { l.big } else if f == .Strong { l.strong } else { l.plain } }
+
+/// A line of text: its paragraph, where in that it begins, and how far down it is.
+@derive(Copy)
+struct TextLine { para: u64, part: u64, at: u64, y: f32 }
+
+/// Breaks the paragraphs from `first` on into lines of at most `w`, the first one at `from`. Also says where the last one ends.
+/// This adds up letters, as `look.fit` does: no line has to be measured as a whole, and one that is scrolled into view is as
+/// quick to draw as one that was there.
+fn lines_of(mut v: ui.View<Msg>, l: Letters, paras: [Para], first: u64, w: f32, from: f32) -> (Vec<TextLine>, f32) {
+    let out: Vec<TextLine> = []
+    let y = from
+    for i in first..paras.len() {
+        let p = paras[i]
+        let h = if p.heading { HEADING_H } else { LINE_H }
+        let room = w - p.indent
+        let x: f32 = 0.0
+        let free: Option<(u64, u64, f32)> = .None  // after the last space: where that is
+        out.push(TextLine { para: i, part: 0, at: 0, y })
+        for k in 0..p.parts.len() {
+            let (face, text) = p.parts[k]
+            let wide = l.of(p, face)
+            let bytes = std.bytes.of_str(text)
+            let at: u64 = 0
+            while at < bytes.len() {
+                let b = bytes[at]
+                if b == 32 {
+                    x += wide[32]
+                    at += 1
+                    free = .Some((k, at, x))
+                    continue
+                }
+                let n: u64 = if b < 128 { 1 } else { std.text.scalar_len(b) }
+                let one = if b < 128 { wide[b.to_u64()] } else { v.measure_text(text[at..at + n], font_of(p, face)) }
+                if x + one > room && x > 0.0 {
+                    // A word that is longer than a line is broken where the line ends.
+                    let (part, begin, used) = free ?? (k, at, x)
+                    y += h
+                    out.push(TextLine { para: i, part, at: begin, y })
+                    x -= used
+                    free = .None
+                }
+                x += one
+                at += n
+            }
+        }
+        y += h + p.after
+    }
+    (out, y)
+}
+
+/// In place of the list, `w` by `h`.
+fn about_panel(a: App, mut v: ui.View<Msg>, wide: bool, w: f32, h: f32) {
+    let l = Letters.measure(mut v)
+    let it = a.about
+    let folders = it.folders()
+    // The narrow window has everything in one column.
+    let (left, right, head) = if wide { (20.0f32, RIGHT, 0.0f32) } else { (EDGE, RIGHT, NAMES_H + (folders.len() + 1).to_f32() * LINE) }
+    let text_w = (if wide { w - LEFT_W } else { w }) - left - right
+    let (all, low) = lines_of(mut v, l, it.paras, if wide { 0 } else { 1 }, text_w, if wide { MARGIN } else { head })
+    let long = low + MARGIN - GAP
+    let most = std.num.max<f64>((long - h).to_f64(), 0.0)
+    let top = std.num.max<f64>(0.0, std.num.min<f64>(it.top, most))
+    let me = v.scope_id().child("about")
+    let tabs: Vec<Stop> = []
+    if !wide {
+        let rows = me.child("in").child("rows").child("head")
+        tabs.push(Stop { id: rows.child("done").child("it"), line: 0, from: 0.0, to: NAMES_H })
+        for i in 0..folders.len() {
+            let y = NAMES_H + i.to_f32() * LINE
+            tabs.push(Stop { id: rows.child(folders[i].0).child("it"), line: 0, from: y, to: y + LINE })
+        }
+        tabs.push(Stop { id: rows.child("copy").child("it"), line: 0, from: head - LINE, to: head })
+    }
+    let enter = if tabs.is_empty() { Option<Msg>.None } else { tabs[0].reach(top, h, most) }
+    scroll_keys(mut v, top, h, most)
+    v.stack("about", ui.Box { h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(look.list()), radius: 6.0, clip_children: true, focus_for: me }) }) { mut v =>
+        v.describe_label("About Earshine")
+        v.row("in", ui.Box { h: .Fill }) { mut v =>
+            if wide { v.stack("left", ui.Box { w: .Fixed { pt: LEFT_W }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(look.strip()) }) }) { mut v => left_part(a, mut v, h) } }
+            let (from, till) = (top.to_f32(), top.to_f32() + h)
+            let (first, end) = (0u64, 0u64)
+            while first + 1 < all.len() && all[first + 1].y <= from { first += 1 }
+            end = first
+            while end < all.len() && all[end].y < till { end += 1 }
+            // In the narrow window what is above the licences is the first row of them all.
+            let more: u64 = if wide { 0 } else { 1 }
+            let heads = !wide && from < head
+            let at = ui.ListAt { first: if heads { 0 } else { first + more }, end: end + more, anchor: if heads { 0 } else { first + more }, top: (if heads || all.is_empty() { 0.0 } else { all[first].y }) - from, sticky: .None, count: all.len() + more }
+            v.list("rows", ui.Box { h: .Fixed { pt: h } }, at) { mut v =>
+                if heads { v.stack("head", ui.Box { h: .Fixed { pt: head } }) { mut v => narrow_head(a, mut v, w, head) { k => ways(tabs, 0, k, top, h, most) } } }
+                for i in first..end {
+                    let high = (if i + 1 < all.len() { all[i + 1].y } else { long }) - all[i].y
+                    v.stack_ix(i, ui.Box { h: .Fixed { pt: high } }) { mut v => text_line(mut v, l, it.paras[all[i].para], all[i], if i + 1 < all.len() { .Some(all[i + 1]) } else { .None }, left, text_w) }
+                }
+            }
+        }
+        look.inner_shade(mut v, "shade", w, h, 6.0, 3.0, 0.22)
+        if most > 0.0 {
+            v.row("side", ui.Box { justify: .End }) { mut v =>
+                v.decorative()
+                look.scrollbar(mut v, "scroll", h.to_f64(), top, long.to_f64())
+            }
+        }
+    }
+    if enter is .Some(to) { v.on_key(.Tab, ui.Mods {}, to.clone()) }
+    scroll_input(mut v, w, 0.0, h, top, long.to_f64(), it.grip)
+}
+
+/// What of a paragraph is on this line: pieces in their own fonts.
+fn text_line(mut v: ui.View<Msg>, l: Letters, p: Para, from: TextLine, next: Option<TextLine>, left: f32, w: f32) {
+    let (last, end) = if next is .Some(n) { if n.para == from.para { (n.part, n.at) } else { (p.parts.len() - 1, p.parts[p.parts.len() - 1].1.len()) } } else { (p.parts.len() - 1, p.parts[p.parts.len() - 1].1.len()) }
+    let x = p.indent
+    let n: u64 = 0
+    for k in from.part..last + 1 {
+        let (face, whole) = p.parts[k]
+        let text = whole[(if k == from.part { from.at } else { 0 })..(if k == last { end } else { whole.len() })]
+        if text.trim() == "" { continue }
+        let f = font_of(p, face)
+        let space = text.len() - text.trim_start().len()
+        x += space.to_f32() * l.of(p, face)[32]
+        v.col("${n}", ui.Box { w: .Hug, pad: ui.Insets { left: std.f32.round(left + x) } }) { mut v =>
+            v.text_box("text", text.trim(), .Fixed { pt: std.f32.floor(w - x) }, .Fixed { pt: if p.heading { HEADING_H } else { LINE_H } }, v.style(ui.Style { font: f, color: .Some(if face == .Quiet { look.quiet() } else { look.ink() }) }))
+            if p.heading { v.describe_heading() }
+        }
+        // Where a line has two fonts, the second one begins just where the first one ends.
+        if last > k { x += v.measure_text(text.trim(), f) + (text.trim_start().len() - text.trim().len()).to_f32() * l.of(p, face)[32] }
+        n += 1
+    }
+}
+
+/// Above the keys of the narrow window.
+priv const NAMES_H: f32 = 68.0
+priv const ROW_KEY_H: f32 = 26.0
+/// The icon's side. In the narrow window it is a little smaller.
+const ICON: f32 = 66.0
+
+/// The icon, what this is, and the three rows below it.
+fn left_part(a: App, mut v: ui.View<Msg>, h: f32) {
+    let (strong, plain) = (look.font(look.STRONG, 15.5), look.font(look.PLAIN, 15.5))
+    icon_of(a, mut v, 19.0, 18.0, ICON)
+    row_text(mut v, "name", "Earshine", 100.0, 22.0, 200.0, 28.0, look.font(look.STRONG, 24.0), look.ink())
+    v.describe_heading()
+    row_text(mut v, "version", "Version ${VERSION}", 100.0, 50.0, 200.0, 22.0, plain, look.quiet())
+    row_text(mut v, "blood", "Made with Blood", 100.0, 72.0, 200.0, 22.0, plain, look.quiet())
+    let end = LEFT_W - EDGE
+    let y: f32 = 116.0
+    for (key, words, button) in a.about.folders() {
+        row_text(mut v, "${key} words", words, 16.0, y, 170.0, 28.0, strong, look.ink())
+        v.decorative()
+        row_key(mut v, key, "Open folder", "${words}, open folder", end, y, button, Ways {})
+        y += LINE
+    }
+    if y > 116.0 { y += 4.0 }
+    if a.about.page != "" {
+        let text = look.fit(mut v, a.about.page, plain, end - 16.0 - look.word_key_w(mut v, "Copy address") - 8.0)
+        row_text(mut v, "page", text, 16.0, y, 190.0, 28.0, plain, look.quiet())
+        row_key(mut v, "address", "Copy address", "Copy address", end, y, .CopyAddress, Ways {})
+    }
+    look.divider(mut v, "edge", LEFT_W - 1.0, 0.0, h)
+}
+
+/// The same for the narrow window, above the licences and scrolled with them.
+fn narrow_head(a: App, mut v: ui.View<Msg>, w: f32, head: f32, way: |u64| -> Ways) {
+    let (strong, plain, big) = (look.font(look.STRONG, 15.5), look.font(look.PLAIN, 15.5), look.font(look.STRONG, 19.0))
+    icon_of(a, mut v, 12.0, 10.0, 50.0)
+    // Without an address the one line is beside the middle of the icon.
+    let y: f32 = if a.about.page != "" { 12.0 } else { 23.0 }
+    let name_w = std.f32.ceil(v.measure_text("Earshine", big))
+    row_text(mut v, "name", "Earshine", 74.0, y, name_w + 2.0, 24.0, big, look.ink())
+    v.describe_heading()
+    row_text(mut v, "version", "${VERSION}, made with Blood", 74.0 + name_w + 4.0, y + 1.0, 220.0, 24.0, plain, look.quiet())
+    if a.about.page != "" { row_text(mut v, "page", look.fit(mut v, a.about.page, plain, w - 74.0 - KEYS_RIGHT - DONE_W - 10.0), 74.0, y + 23.0, w - 74.0 - KEYS_RIGHT - DONE_W - 10.0, 22.0, plain, look.quiet()) }
+    let end = w - KEYS_RIGHT
+    row_key(mut v, "done", "Done", "Done", end, 12.0, .Done, way(0))
+    let k: u64 = 1
+    for (key, words, button) in a.about.folders() {
+        let at = NAMES_H + (k - 1).to_f32() * LINE
+        row_text(mut v, "${key} words", words, EDGE, at, 200.0, 28.0, strong, look.ink())
+        v.decorative()
+        row_key(mut v, key, "Open folder", "${words}, open folder", end, at, button, way(k))
+        k += 1
+    }
+    row_text(mut v, "licences", "Licences", EDGE, head - LINE + 2.0, 200.0, HEADING_H, look.font(look.STRONG, 17.0), look.ink())
+    v.describe_heading()
+    row_key(mut v, "copy", "Copy all licences", "Copy all licences", end, head - LINE, .CopyLicences, way(k))
+}
+
+/// A key that ends at `end`.
+fn row_key(mut v: ui.View<Msg>, key: str, words: str, label: str, end: f32, y: f32, button: Button, way: Ways) {
+    let w = look.word_key_w(mut v, words)
+    v.col(key, ui.Box { w: .Hug, pad: ui.Insets { left: end - w, top: y } }) { mut v =>
+        look.word_key(mut v, "it", words, label, w, ROW_KEY_H, .None) { by => .Press { button, by } }
+        goes(mut v, "it", way)
+    }
+}
+
+/// One line of text, in the middle of its height.
+fn row_text(mut v: ui.View<Msg>, key: str, text: str, x: f32, y: f32, w: f32, h: f32, f: ui.Font, ink: ui.Color) {
+    v.col(key, ui.Box { w: .Hug, pad: ui.Insets { left: x, top: y } }) { mut v =>
+        v.text_box("text", text, .Fixed { pt: w }, .Fixed { pt: h }, v.style(ui.Style { font: f, color: .Some(ink) }))
+    }
+}
+
+fn icon_of(a: App, mut v: ui.View<Msg>, x: f32, y: f32, side: f32) {
+    if a.about.image.is_none() { return }
+    v.col("icon", ui.Box { w: .Hug, pad: ui.Insets { left: x, top: y } }) { mut v =>
+        v.decorative()
+        v.image("it", ui.Size { w: side, h: side }, a.about.image)
+    }
+}
+
+/// The row below the panel, in the wide window.
+fn about_words(mut v: ui.View<Msg>) {
+    look.word_button(mut v, "copy", "Copy all licences", "Copy all licences") { by => .Press { button: .CopyLicences, by } }
+    v.space()
+    look.word_button(mut v, "done", "Done", "Done") { by => .Press { button: .Done, by } }
+}

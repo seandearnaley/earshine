@@ -119,10 +119,19 @@ pub fn Cutter.show(mut c: Cutter, move edit: core.Edit) {
 pub fn Cutter.settle(mut c: Cutter, move edit: core.Edit) {
     let whole = c.view == View.all(c.width, c.edit.len())
     let picked = c.edit.picked
+    // Frames are counted in the song's sample rate, which was a guess until now.
+    let (was, is) = (c.edit.rate(), edit.rate())
     c.edit = move edit
-    if picked is .Some((a, b)) { c.pick(a, b) }
+    if picked is .Some((a, b)) { c.pick(at_rate(a, was, is), at_rate(b, was, is)) }
+    if was != is {
+        let by = is.to_f64() / was.to_f64()
+        c.view = View { from: c.view.from * by, per: c.view.per * by }
+        if c.pull is .Some(p) { c.pull = .Some(Pull { fixed: at_rate(p.fixed, was, is), before: if p.before is .Some((a, b)) { .Some((at_rate(a, was, is), at_rate(b, was, is))) } else { .None }, ..p }) }
+    }
     if whole { c.view = View.all(c.width, c.edit.len()) } else { c.view.hold(c.width, c.edit.len()) }
 }
+
+priv fn at_rate(frame: u64, was: u32, is: u32) -> u64 { if was == is { frame } else { (frame * is.to_u64() + was.to_u64() / 2) / was.to_u64() } }
 
 /// Whether the beginning is in view, and the end.
 pub fn Cutter.ends(c: Cutter) -> (bool, bool) { (c.view.from <= 0.0, c.view.from + c.width * c.view.per >= c.edit.len().to_f64() - 0.5) }
@@ -280,6 +289,8 @@ pub fn Cutter.act(mut c: Cutter, act: Act, at: u64) -> Came {
     if act == .Copy || act == .Cut { c.clip = .Some(c.edit.part(a, b)) }
     if act == .Copy { return .Nothing { why: "" } }
     if act == .Normalize {
+        // It is being looked for already.
+        if c.busy is .Some(.Measures { .. }) && c.part == .Some((a, b)) { return .Nothing { why: "" } }
         c.asked += 1
         c.part = .Some((a, b))
         c.busy = .Some(.Measures { number: c.asked })

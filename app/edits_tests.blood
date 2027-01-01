@@ -73,7 +73,7 @@ test "a changed file does not get an old edit" {
         assert again == .Aside { why: "" } && !marked
         assert two == 2 && own == .Fits { take: new.take(), saved: false }
         assert back == .Fits { take: some_edit(song, other).take(), saved: false }
-        assert elsewhere == .Aside { why: "Beta was changed by another program, so the edit of Ripples no longer fits." }
+        assert elsewhere == .Aside { why: "Beta is another file now, so the edit of Ripples no longer fits." }
     }
 }
 

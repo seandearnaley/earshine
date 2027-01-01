@@ -67,6 +67,8 @@ typedef struct {
     uint32_t dropped;         // frames of decoder delay it has already left out
 } DecInfo;
 Dec *dec_open(const char *path, int all, DecInfo *info);
+const char *dec_lacks(void);  // NULL, or the sentence about what the system lacks to open more than FLAC
+extern _Atomic uint32_t bare;  // a test pretends that it does
 size_t dec_read(Dec *d, float *dst, size_t frames);
 int dec_seek(Dec *d, uint64_t frame);  // the next read starts exactly there
 void dec_close(Dec *d);
