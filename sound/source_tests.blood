@@ -171,6 +171,26 @@ test "any file name opens" {
     }
 }
 
+test "Windows without its media part says so, and still plays FLAC" {
+    provide { Source } {
+        let here = std.os.target() == .Windows
+        Source.bare(1)
+        for name in ["whole.mp3", "whole.m4a", "whole.wav"] {
+            let src = open(data(name))
+            if src != 0 { Source.close(src) }
+            assert (src == 0) == here
+            if here { std.test.assert_eq(name, source_error(), "Windows lacks its Media Feature Pack. Add it in Settings, under Optional features.") }
+        }
+        let flac = open(data("whole.flac"))
+        Source.bare(0)
+        assert flac != 0
+        Source.close(flac)
+        let again = open(data("whole.mp3"))
+        assert again != 0
+        Source.close(again)
+    }
+}
+
 test "bad files say why" {
     provide { Source } {
         let rate: u32 = 0

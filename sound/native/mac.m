@@ -16,6 +16,8 @@ void dec_close(Dec *d) {
     free(d);
 }
 
+const char *dec_lacks(void) { return NULL; }
+
 Dec *dec_open(const char *path, int all, DecInfo *info) {
     Dec *d = calloc(1, sizeof *d);
     if (!d) return NULL;

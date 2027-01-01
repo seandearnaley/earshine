@@ -57,6 +57,8 @@ pub shareable extern service Source {
     /// The next read starts exactly at `frame`. 1 on success.
     fn seek(src: u64, frame: u64) -> u32 = "es_src_seek"
     fn close(src: u64) = "es_src_close"
+    /// For a test: 1 is a Windows without its media part. Other systems always have theirs.
+    fn bare(on: u32) = "es_src_bare"
 }
 
 /// What `source_error` says when there is no such file.

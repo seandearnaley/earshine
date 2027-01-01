@@ -209,6 +209,9 @@ static uint64_t flac_frames(const char *path, uint32_t rate) {
     return flac && info.rate == rate ? info.frames : 0;
 }
 
+_Atomic uint32_t bare;
+void es_src_bare(uint32_t on) { atomic_store(&bare, on); }
+
 uint64_t es_src_open(const uint8_t *path, size_t len, uint32_t *rate, uint64_t *frames) {
     char *p = malloc(len + 1);
     uint64_t id = p ? 0 : SLOTS;
@@ -238,7 +241,8 @@ uint64_t es_src_open(const uint8_t *path, size_t len, uint32_t *rate, uint64_t *
         if (!dec || info.rate < 1000 || info.rate > 1000000 || !info.channels || info.channels > 8) {
             if (dec) dec_close(dec);
             dec = NULL;
-            why = "This is not a sound file Earshine can read.";
+            why = dec_lacks();
+            if (!why) why = "This is not a sound file Earshine can read.";
         } else if (!info.frames) info.frames = flac_frames(p, info.rate);
     }
     free(p);

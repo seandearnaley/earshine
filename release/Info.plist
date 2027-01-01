@@ -19,6 +19,7 @@
 				<string>public.mpeg-4-audio</string>
 				<string>org.xiph.flac</string>
 				<string>com.microsoft.waveform-audio</string>
+				<string>public.aac-audio</string>
 				<string>public.m3u-playlist</string>
 			</array>
 		</dict>
