@@ -19,6 +19,7 @@ pub enum Chip {
 }
 
 pub const NO_CHIP: str = "Visuals need a graphics card that Earshine can use. The music plays on."
+pub const NO_VISUALS: str = "There are no visuals. Put Earshine's own back, or add one."
 
 /// So long the system has to make a window full, or to take it back.
 pub const FULL_TICKS: u64 = 3 * TICKS_PER_SECOND
@@ -43,6 +44,8 @@ pub struct Eyes {
     pub calmed: Option<bool> = .None
     /// Why there is no picture, or empty. It is cleared by asking for one.
     pub why: str = ""
+    /// What is wrong with the visual itself, or empty. It stands where the picture was until the file is right.
+    pub broken: str = ""
     /// The last picture, in the window it is shown in.
     pub image: ui.ImageId = ui.ImageId.none()
     /// Its own window's size, 0 for the usual one, and its place.
@@ -51,7 +54,9 @@ pub struct Eyes {
     pub at: Option<(f64, f64)> = .None
     /// The player's window is known to the system, so that a second one is not taken for it.
     pub apart: bool = false
-    priv ids: Vec<str> = []
+    priv places: Vec<visual.Place> = []
+    priv broken_at: u64 = 0           // the stamp of the file that was wrong
+    priv fresh: str = ""              // the newest one, to which X leads next
     priv turned: bool = false         // its name is to be said when it is there
     priv telling: str = ""
     priv telling_left: u64 = 0
@@ -73,9 +78,60 @@ pub struct Eyes {
 }
 
 /// The visuals there are. The one from the last session may be gone.
-pub fn Eyes.offer(mut e: Eyes, ids: [str]) {
-    e.ids = std.slice.to_vec(ids)
-    if !e.ids.contains(e.id) { e.id = if e.ids.is_empty() { "" } else { e.ids[0].clone() } }
+pub fn Eyes.offer(mut e: Eyes, places: [visual.Place]) {
+    e.places = std.slice.to_vec(places)
+    if e.shown() == .None { e.id = if e.places.is_empty() { "" } else { e.places[0].id.clone() } }
+    if e.places.is_empty() { e.why = NO_VISUALS } else if e.why == NO_VISUALS { e.why = "" }
+}
+
+/// The one that is shown, or would be.
+pub fn Eyes.shown(e: Eyes) -> Option<visual.Place> { if e.at_id(e.id) is .Some(i) { .Some(e.places[i].clone()) } else { .None } }
+
+fn Eyes.at_id(e: Eyes, id: str) -> Option<u64> {
+    for i in 0..e.places.len() { if e.places[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Its file is wrong as it is now, so there is no use in trying it again.
+pub fn Eyes.waits_for_file(e: Eyes) -> bool { e.broken != "" && (match e.shown() { .Some(p) => p.stamp, .None => 0 }) == e.broken_at }
+
+/// Something is new in the folders. What there is to say about it.
+fn Eyes.learn(mut e: Eyes, news: [News]) -> str {
+    let (count, name) = (0u64, "")
+    for n in news {
+        match n {
+            .New { place, name: called } => {
+                let low = std.text.ascii_lower_str(place.id)
+                let at: u64 = 0
+                while at < e.places.len() && std.text.ascii_lower_str(e.places[at].id) < low { at += 1 }
+                e.places.insert(at, place.clone()) ?? ()
+                if count == 0 { e.fresh = place.id.clone() }
+                count += 1
+                name = called.clone()
+            }
+            .Changed { place } => {
+                if e.at_id(place.id) is .Some(i) { e.places[i] = place.clone() }
+                // It was too much before. It may not be now.
+                if place.id == e.id && e.why != NO_CHIP { e.why = "" }
+            }
+            .Gone { id } => {
+                let .Some(i) = e.at_id(id) else { continue }
+                let _ = try e.places.remove(i)
+                if id != e.id || e.places.is_empty() { continue }
+                e.id = e.places[i % e.places.len()].id.clone()
+                e.broken = ""
+                if e.why != NO_CHIP { e.why = "" }
+            }
+        }
+    }
+    let had = e.why != NO_VISUALS
+    let all = std.mem.take(mut e.places)
+    e.offer(all)
+    if e.places.is_empty() {
+        e.fail(NO_VISUALS)
+        return if had { NO_VISUALS } else { "" }
+    }
+    if count == 0 { "" } else if count == 1 { "${name} is here. Press X." } else { "${count} new visuals are here. Press X." }
 }
 
 /// Where the picture is, or would be as soon as there is one.
@@ -99,6 +155,7 @@ fn Eyes.tell(mut e: Eyes, what: str) {
 
 /// The picture is wanted here from now on.
 fn Eyes.go(mut e: Eyes, to: Spot) {
+    if e.places.is_empty() { return e.want() }
     if to == .Full && e.spot != .Full { e.back = e.spot }
     if to != e.spot {
         e.near = false
@@ -115,10 +172,11 @@ fn Eyes.go(mut e: Eyes, to: Spot) {
 /// Someone asked for it, so it is tried again, and shown even while the music rests.
 fn Eyes.want(mut e: Eyes) {
     if e.why != "" {
-        e.why = ""
+        e.why = if e.places.is_empty() { NO_VISUALS } else { "" }
         e.tries = 0
         e.wait = 0
     }
+    e.broken = ""
     e.on = true
     e.settle = SETTLE_TICKS
 }
@@ -130,10 +188,13 @@ fn Eyes.leave(mut e: Eyes) {
 }
 
 fn Eyes.turn(mut e: Eyes, by: u64) {
-    let n = e.ids.len()
-    if n == 0 { return }
+    let n = e.places.len()
+    if n == 0 { return e.want() }
     let old = e.id.clone()
-    if e.on { for i in 0..n { if e.ids[i] == e.id { e.id = e.ids[(i + by) % n].clone(); break } } }
+    if e.on {
+        if by == 1 && e.at_id(e.fresh) is .Some(_) { e.id = e.fresh.clone() } else if e.at_id(e.id) is .Some(i) { e.id = e.places[(i + by) % n].id.clone() }
+        e.fresh = ""
+    }
     e.turned = true
     e.telling_left = 0
     // Nothing new is made ready then, which would say it.
@@ -163,13 +224,18 @@ fn Eyes.hear(mut e: Eyes, news: Chip) {
     match news {
         .Ready { name } => {
             e.ready = true
+            e.broken = ""
             e.well = 0
             e.name = name.clone()
             if e.turned { e.tell(name) }
             e.turned = false
         }
-        .Refused { why } => e.fail("${e.id} cannot be shown. ${why}")
-        .TooMuch => e.fail("${e.name} is too much for this computer.${if e.ids.len() > 1 { " Press X for another visual." } else { "" }}")
+        .Refused { why } => {
+            e.broken = "${e.id} cannot be shown. ${why}"
+            e.broken_at = if e.shown() is .Some(p) { p.stamp } else { 0 }
+            e.gone()
+        }
+        .TooMuch => e.fail("${e.name} is too much for this computer.${if e.places.len() > 1 { " Press X for another visual." } else { "" }}")
         .None | .Lost => {
             e.gone()
             if news is .None && e.tries == 0 || e.tries == WAITS.len() { return e.fail(NO_CHIP) }
@@ -207,7 +273,7 @@ pub fn Eyes.waits(e: Eyes) -> bool { e.asked is .Some(_) || (e.spot == .Full) !=
 pub fn Eyes.begin(mut e: Eyes, place: str, id: str) {
     e.on = place != "off"
     e.spot = if place == "own" { .Own } else if place == "full" { .Full } else { .Glass }
-    if e.ids.contains(id) { e.id = id.clone() }
+    if e.at_id(id) is .Some(_) { e.id = id.clone() }
 }
 
 /// Its window was just opened.
@@ -258,11 +324,11 @@ pub fn App.shows_levels(a: App) -> bool { look.sizes(a.w(), a.h()).wide && (a.pi
 /// Whether the next picture is wanted.
 pub fn App.paints(a: App) -> bool {
     let .Some(spot) = a.picture() else { return false }
-    a.eyes.wait == 0 && !a.eyes.unseen[if spot == .Glass { 0u64 } else { 1 }] && (a.playing || a.eyes.settle > 0)
+    a.eyes.wait == 0 && a.eyes.broken == "" && !a.eyes.unseen[if spot == .Glass { 0u64 } else { 1 }] && (a.playing || a.eyes.settle > 0)
 }
 
 /// The display is not to go dark: there is music to look at, all over the screen.
-pub fn App.awake(a: App) -> bool { a.playing && a.picture() == .Some(.Full) }
+pub fn App.awake(a: App) -> bool { a.playing && a.picture() == .Some(.Full) && a.eyes.broken == "" }
 
 /// What is said over the picture in the visual's window: two lines, or none.
 pub fn App.strip(a: App) -> (str, str) {
@@ -280,7 +346,7 @@ fn App.look_at(mut a: App, button: Button) {
         .Small => a.eyes.leave()
         .Another => a.eyes.turn(1)
         .Earlier => {
-            let last = std.num.max<u64>(a.eyes.ids.len(), 1) - 1
+            let last = std.num.max<u64>(a.eyes.places.len(), 1) - 1
             a.eyes.turn(last)
         }
         .Visuals => if a.picture() == .None { a.eyes.want() } else {
@@ -295,6 +361,7 @@ fn App.look_at(mut a: App, button: Button) {
         }
         _ => ()
     }
+    if a.eyes.why == NO_VISUALS && button != .Calm { a.say(NO_VISUALS) }
     // Eyes see it. For ears it has to be said.
     a.aloud = match button {
         .Visuals => if a.eyes.on { "Visual on" } else { "Visual off" }

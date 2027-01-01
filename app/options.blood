@@ -1,7 +1,7 @@
 /// What the command line asked for.
 namespace earshine
 
-pub const USAGE: str = "usage: earshine [FILE or FOLDER...] [--volume 0..1] [--session FOLDER or none] [--seconds N] [--report] [--scroll] [--picture FILE.png] [--visual off, glass, own or full, and :ID] [--press SECONDS:KEY,...] [--try-visual FOLDER]"
+pub const USAGE: str = "usage: earshine [FILE or FOLDER...] [--volume 0..1] [--session FOLDER or none] [--visuals FOLDER] [--seconds N] [--report] [--scroll] [--picture FILE.png] [--visual off, glass, own or full, and :ID] [--press SECONDS:KEY,...] [--try-visual FOLDER]"
 
 pub struct Options {
     pub files: Vec<str> = []
@@ -9,6 +9,8 @@ pub struct Options {
     pub volume: Option<f64> = .None
     /// Where the list is kept instead of the usual place. "none" keeps nothing.
     pub session: str = ""
+    /// Where the person's own visuals are instead of beside the session.
+    pub visuals: str = ""
     /// Stop after this long; 0 plays to the end.
     pub seconds: f64 = 0.0
     pub report: bool = false
@@ -53,6 +55,10 @@ pub fn parse(args: [str]) -> Options {
         } else if a == "--session" {
             if i < args.len() { o.session = args[i].clone() }
             if o.session == "" { o.wrong = "--session needs a folder, or none." }
+            i += 1
+        } else if a == "--visuals" {
+            if i < args.len() { o.visuals = args[i].clone() }
+            if o.visuals == "" { o.wrong = "--visuals needs a folder." }
             i += 1
         } else if a == "--picture" {
             if i < args.len() { o.picture = args[i].clone() } else { o.wrong = "--picture needs a file name." }
@@ -132,6 +138,11 @@ test "a visual can be asked for" {
     assert parse([]).visual == .None
     let why = "--visual needs off, glass, own or full, and after a colon which one."
     assert parse(["--visual"]).wrong == why && parse(["--visual", "there"]).wrong == why
+}
+
+test "visuals can come from another folder" {
+    assert parse(["--visuals", "/v"]).visuals == "/v" && parse([]).visuals == ""
+    assert parse(["--visuals"]).wrong == "--visuals needs a folder."
 }
 
 test "a visual can be tried" {

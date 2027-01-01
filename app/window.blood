@@ -43,6 +43,10 @@ pub enum Msg {
     Press { button: Button, by: look.By }
     Turn { bar: Bar, turn: look.Turn }
     Chip { news: Chip }
+    /// Something is new in the folders with visuals.
+    Shelf { news: Vec<News> }
+    /// How a visual's trial went.
+    Tried { it: Tried }
     /// The visual's window is to be closed.
     Shut
     /// And the player's.
@@ -104,6 +108,7 @@ pub struct App {
     pub list: List = List {}
     pub art: Art = Art {}
     pub eyes: Eyes = Eyes {}
+    pub trials: Trials = Trials {}
     /// A file dialog to open.
     pub dialog: Option<Dialog> = .None
     /// The window's size, or 0 for the usual one.
@@ -240,7 +245,7 @@ pub fn App.title(a: App) -> str {
     if a.player.now() == .None { own } else { "${a.name()} – ${own}" }
 }
 
-priv fn App.say(mut a: App, text: str) {
+fn App.say(mut a: App, text: str) {
     a.message = text.clone()
     a.message_left = MESSAGE_TICKS
 }
@@ -755,6 +760,17 @@ fn take(mut a: App, m: Msg) {
             let why = a.eyes.why.clone()
             if why != "" { a.say(why) }
         }
+        .Shelf { news } => {
+            let what = a.eyes.learn(news)
+            if what != "" && a.eyes.on { a.say(what); if what != NO_VISUALS { a.message_left = MESSAGE_TICKS / 2 } }
+            a.changes += 1
+        }
+        .Tried { it } => {
+            let .Some((id, stamp, how)) = a.trials.next(it) else { return }
+            // Meanwhile another one may be wanted, or its file changed. Then it is asked for again.
+            let .Some(p) = a.eyes.shown() else { return }
+            if p.id == id && p.stamp == stamp { if how is .Refused { why } { on(mut a, .Chip { news: .Refused { why } }) } }
+        }
         .Shut => {
             a.eyes.go(.Glass)
             a.changed()
@@ -998,6 +1014,10 @@ pub fn draw_visual(a: App, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(look.glass_low()) }) }) { mut v =>
         let there = a.picture() != .None && a.picture() != .Some(.Glass)
         if there && !a.eyes.image.is_none() { v.image("visual", ui.Size { w, h }, a.eyes.image) }
+        if there && a.eyes.broken != "" {
+            look.middle(mut v, "broken", a.eyes.broken, w, h)
+            v.describe_live_polite()
+        }
         let (first, second) = a.strip()
         if first != "" {
             look.caption(mut v, "strip", first, second, w, h)
@@ -1011,7 +1031,8 @@ pub fn draw_visual(a: App, mut v: ui.View<Msg>) {
 /// Makes the last node the picture's control: Enter or two clicks make it full, and the small keys come with the pointer.
 /// In full screen every move counts, because the pointer hides when it rests.
 fn near(a: App, mut v: ui.View<Msg>) {
-    if a.picture() == .None || a.eyes.image.is_none() { return }
+    // Where the picture should be in its own window, there are the same keys.
+    if a.picture() == .None || a.eyes.image.is_none() && (a.eyes.broken == "" || a.picture() == .Some(.Glass)) { return }
     let (is, all) = (a.eyes.near, a.picture() == .Some(.Full))
     v.describe_label("Visual ${a.eyes.name}")
     v.on_key(.Enter, ui.Mods {}, .Press { button: .Full, by: .Key })
@@ -1190,7 +1211,7 @@ fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
 pub fn App.note(a: App) -> str {
     if !a.output { return "There is nothing to play sound through. Waiting for a device." }
     let end = a.dead_end()
-    if end != "" { end } else { a.message.clone() }
+    if end != "" { end } else if a.message == "" && a.picture() == .Some(.Glass) { a.eyes.broken.clone() } else { a.message.clone() }
 }
 
 /// Why nothing in the list can be played, or empty while something can. This does not go away by itself.

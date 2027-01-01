@@ -11,6 +11,19 @@ test "each ending has its sentence" {
     assert why(.Some(0), "") == "It made its test run crash."
 }
 
+test "a real process is heard out" {
+    provide { std.sys.Host } {
+        let windows = std.os.target() is .Windows
+        for (script, want) in [("echo fine", "fine"), ("echo Line 7: a typo& exit 1", "Line 7: a typo"), ("exit 77", "It made its test run crash."), ("exit 78", "It takes too long to get ready.")] {
+            let cmd = std.sys.command(if windows { "cmd.exe" } else { "/bin/sh" })
+            std.sys.arg(mut cmd, if windows { "/c" } else { "-c" })
+            std.sys.arg(mut cmd, if windows { script } else { script.replace("&", ";") })
+            assert (match run_trial(cmd) { .Fine => "fine", .Refused { why } => why.clone() }) == want
+        }
+        assert run_trial(std.sys.command("no such program")) == .Refused { why: "It could not be tried." }
+    }
+}
+
 test "half a line is not an answer" {
     assert why(.Some(0), "fine") == "It made its test run crash."
     assert why(.Some(1), "Line 7: no def") == "It made its test run crash."

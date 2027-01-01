@@ -3,18 +3,20 @@ namespace earshine
 /// Three tracks, the first one playing, and three visuals of which the first one shows on the glass.
 fn seeing() -> App {
     let a = full(3)
-    a.eyes.offer(["aurora", "corona", "ink"])
+    a.eyes.offer(places_named(["aurora", "corona", "ink"]))
     on(mut a, .Chip { news: .Ready { name: "Aurora" } })
     a.eyes.image = ui.ImageId.external(ui.ExternalSlot { raw: 1u32 })
     a
 }
+
+fn places_named(ids: [str]) -> Vec<visual.Place> { [visual.Place { id: id.clone(), folder: "/v/${id}", ours: true, stamp: 1 } for id in ids] }
 
 /// The same with one track of this name.
 fn seeing_song(name: str) -> App {
     let a = App.new(Session { tracks: [core.Track { id: 0, path: "/m/a.mp3", state: .Ready, info: core.Info { title: name.clone(), artist: "Band", album: "Record", seconds: 200.0 } }] }, 1)
     on(mut a, .Play { id: 1 })
     started(mut a, now(a), 200.0)
-    a.eyes.offer(["aurora"])
+    a.eyes.offer(places_named(["aurora"]))
     on(mut a, .Chip { news: .Ready { name: "Aurora" } })
     a.eyes.image = ui.ImageId.external(ui.ExternalSlot { raw: 1u32 })
     a
@@ -180,7 +182,7 @@ test "visual: closing its window puts the visual back on the glass" {
 
 test "visual: no graphics device" {
     let a = full(3)
-    a.eyes.offer(["corona"])
+    a.eyes.offer(places_named(["corona"]))
     on(mut a, .Chip { news: .None })
     assert a.eyes.why == "Visuals need a graphics card that Earshine can use. The music plays on."
     assert a.note() == a.eyes.why && a.picture() == .None && !a.eyes.opens() && a.playing
@@ -224,21 +226,21 @@ test "visual: a device that works again may be lost again" {
 test "visual: one that cannot be shown says why, and the next one is tried" {
     let a = seeing()
     on(mut a, .Chip { news: .Refused { why: "Line 7: this ( is never closed" } })
-    assert a.note() == "aurora cannot be shown. Line 7: this ( is never closed" && a.picture() == .None
+    assert a.note() == "aurora cannot be shown. Line 7: this ( is never closed" && a.picture() == .Some(.Glass)
     tap(mut a, 'x')
-    assert a.eyes.id == "corona" && a.picture() == .Some(.Glass)
+    assert a.eyes.id == "corona" && a.picture() == .Some(.Glass) && a.note() == ""
 }
 
 test "visual: an unknown visual in the session" {
     let a = App.new(Session { visual: "gone", ..some_session() }, 1)
-    a.eyes.offer(["aurora", "corona"])
+    a.eyes.offer(places_named(["aurora", "corona"]))
     assert a.eyes.id == "aurora"
     let b = App.new(Session { visual: "corona", ..some_session() }, 1)
-    b.eyes.offer(["aurora", "corona"])
+    b.eyes.offer(places_named(["aurora", "corona"]))
     assert b.eyes.id == "corona"
     // Without any the player is as it was.
     let c = App.new(some_session(), 1)
-    c.eyes.offer([])
+    c.eyes.offer(places_named([]))
     assert c.picture() == .None && !c.eyes.opens()
 }
 
@@ -252,7 +254,7 @@ test "visual: the session remembers it, but not full screen" {
     assert s.visuals && s.visual == "corona" && s.own && s.calm == .Some(true)
     assert s.own_at == .Some((40.0, 50.0)) && s.own_w == 640.0 && s.own_h == 360.0
     let b = App.new(move s, 1)
-    b.eyes.offer(["aurora", "corona", "ink"])
+    b.eyes.offer(places_named(["aurora", "corona", "ink"]))
     assert b.picture() == .Some(.Own) && b.eyes.id == "corona" && b.eyes.calm()
     tap(mut a, 'w')
     tap(mut a, 'f')
@@ -656,7 +658,7 @@ test "visual: a message is said in full screen only, where the player is hidden,
 
 test "visual: one that is too much gives the glass back, and X leads to another" {
     let a = seeing()
-    a.eyes.offer(["corona", "tunnel"])
+    a.eyes.offer(places_named(["corona", "tunnel"]))
     on(mut a, .Chip { news: .Ready { name: "Corona" } })
     on(mut a, .Press { button: .Full, by: .Key })
     on(mut a, .Chip { news: .TooMuch })
@@ -668,7 +670,7 @@ test "visual: one that is too much gives the glass back, and X leads to another"
 
 test "visual: when there is no other one, X is not spoken of" {
     let a = seeing()
-    a.eyes.offer(["corona"])
+    a.eyes.offer(places_named(["corona"]))
     on(mut a, .Chip { news: .Ready { name: "Corona" } })
     on(mut a, .Chip { news: .TooMuch })
     assert a.message == "Corona is too much for this computer."

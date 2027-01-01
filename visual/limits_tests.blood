@@ -22,7 +22,7 @@ fn about(n: u64, want: u64) -> bool { n > want - want / 10 && n < want + want / 
 test "what we ship keeps to the rules" {
     provide { std.sys.Host } {
         for (id, want) in [("beam", 1864u64), ("corona", 10959)] {
-            let text = std.sys.Fs.read_text("../visuals/${id}.wgsl") catch { _ => std.sys.Fs.read_text("visuals/${id}.wgsl") ?? "" }
+            let text = std.sys.Fs.read_text("../visuals/${id}/visual.wgsl") catch { _ => std.sys.Fs.read_text("visuals/${id}/visual.wgsl") ?? "" }
             assert text != ""
             assert rule(text) == ""
             assert about(steps(text), want)

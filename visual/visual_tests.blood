@@ -389,16 +389,16 @@ test "nonsense numbers stay off the screen" {
 test "the visuals that come with Earshine" {
     provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
         let folder = if (std.sys.Fs.exists("visuals") catch { _ => false }) { "visuals" } else { "../visuals" }
-        let ids = find(folder)
+        let ids = ids_in(folder)
         assert ids.contains("corona")
         for i in 1..ids.len() { assert ids[i - 1] < ids[i] }
         if !opened() { return () }
         for id in ids {
-            let v = good(id, std.sys.Fs.read_text("${folder}/${id}.wgsl") catch { _ => "" })
+            let v = good(id, std.sys.Fs.read_text("${folder}/${id}/visual.wgsl") catch { _ => "" })
             assert !v.name.is_empty() && !v.about.is_empty()
             assert made(v.wgsl) == 1
         }
         Gpu.close()
-        assert find("no such folder").is_empty()
+        assert find("no such folder", "").is_empty()
     }
 }

@@ -24,7 +24,7 @@ pub fn try_out(folder: str, rules: bool) -> u8 needs { Gpu, std.sys.Fs, std.task
 }
 
 fn tried(folder: str, rules: bool) -> str needs { Gpu, std.sys.Fs, std.tasks.Tasks } {
-    let text = std.sys.Fs.read_text("${folder}/visual.wgsl") catch { _ => return "Its file cannot be read." }
+    let (text, _) = read(Place { id: "x", folder: folder.clone(), ours: false, stamp: 0 }) catch { e => return e.text() }
     let v = try { if rules { load("x", text)? } else { load_unchecked("x", text)? } } catch { e => return e.text() }
     loop {
         match Gpu.open(1) { 0 => nap(), 1 => { break }, _ => { return "" } }      // no chip: that is not the visual's fault

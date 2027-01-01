@@ -37,7 +37,8 @@ fn folder() -> str needs { std.sys.Fs, std.sys.Env } {
     if (std.sys.Fs.exists("visuals") catch { _ => false }) { "visuals" } else { "../visuals" }
 }
 
-fn text_of(id: str) -> str needs { std.sys.Fs, std.sys.Env } { std.sys.Fs.read_text("${folder()}/${id}.wgsl") catch { _ => "" } }
+fn text_of(id: str) -> str needs { std.sys.Fs, std.sys.Env } { std.sys.Fs.read_text("${folder()}/${id}/visual.wgsl") catch { _ => "" } }
+fn ids_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [p.id.clone() for p in find(folder, "")] }
 
 /// Ready to draw this visual, or the end of the test.
 fn ready(id: str, wgsl: str, v: Visual) needs { Gpu, std.tasks.Tasks, std.test.Asserts } {
@@ -107,7 +108,7 @@ test "every visual shows something at every moment, and not only white" {
     provide { Gpu, songs.Songs, std.sys.Host, std.tasks.PoolTasks } {
         if !opened() { return () }
         let h = listen(songs.FOUR, 60)
-        for id in find(folder()) {
+        for id in ids_in(folder()) {
             let v = good(id, text_of(id))
             ready(id, v.wgsl, v)
             let g = Given.new()
@@ -130,7 +131,7 @@ test "every visual follows the sound" {
         let h = listen(songs.FOUR, 13)
         let quiet = Heard { all: [], every: h.every }
         for _ in h.all { quiet.all.push(ears.Signals.new()) }
-        for id in find(folder()) {
+        for id in ids_in(folder()) {
             let v = good(id, text_of(id))
             ready(id, v.wgsl, v)
             for at in [8.0f64, 12.42] {
@@ -167,7 +168,7 @@ test "every setting at its least and most still gives numbers" {
         let real = "return select(clamp(c, vec4f(0.0, 0.0, 0.0, -1000.0), vec4f(1000.0)), vec4f(0.0), bits > vec4u(0x7f800000u));"
         let told = "return select(clamp(c, vec4f(0.0, 0.0, 0.0, -1000.0), vec4f(1000.0)), vec4f(0.0, 0.6, 0.0, 0.0), vec4<bool>(any(bits > vec4u(0x7f800000u))));"
         assert GIVEN.contains(real)
-        let ids = find(folder())
+        let ids = ids_in(folder())
         ids.push("")               // one that is wrong on purpose
         for id in ids {
             let v = good(id, if id == "" { "fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(sqrt(uv.x - 0.99)); }" } else { text_of(id) })
@@ -201,7 +202,7 @@ test "every visual looks as approved" {
     provide { Gpu, songs.Songs, std.sys.Host, std.tasks.PoolTasks } {
         if !opened() { return () }
         let h = listen(songs.FOUR, 42)
-        for id in find(folder()) {
+        for id in ids_in(folder()) {
             let file = "${folder()}/../docs/look/visuals/${id}.png"
             if !(std.sys.Fs.exists(file) catch { _ => false }) { continue }
             let bytes: Vec<u8> = std.sys.Fs.read(file) catch { _ => Vec.new() }
@@ -221,7 +222,7 @@ test "a film for people" {
         if to == "" || !opened() { return () }
         let h = listen(songs.FOUR, 41)
         let only = std.sys.Env.var_non_empty("ES_ONLY") ?? ""
-        for id in find(folder()) {
+        for id in ids_in(folder()) {
             if only != "" && only != id { continue }
             let v = good(id, text_of(id))
             ready(id, v.wgsl, v)
@@ -243,7 +244,7 @@ test "pictures for people" {
         let h = listen(songs.FOUR, 42)
         let only = std.sys.Env.var_non_empty("ES_ONLY") ?? ""
         let times: str = ""
-        for id in find(folder()) {
+        for id in ids_in(folder()) {
             if only != "" && only != id { continue }
             let v = good(id, text_of(id))
             ready(id, v.wgsl, v)

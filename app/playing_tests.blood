@@ -248,7 +248,7 @@ test "a hanging disk does not keep the program alive" {
         let _ = l.over.try_send(.Keeper)
         for _ in 0..16 { let _ = l.cmds.try_send(.Quit) }  // no room for another command either
         let begun = sound.Out.now()
-        let all = finish(some_app(), l)
+        let all = finish(some_app(), l, [.Music, .Finder, .Keeper])
         let took = sound.Out.now() - begun
         let kept = l.saves.try_recv()
         assert !all && took >= FINISH_NS && took < FINISH_NS + 300000000
@@ -257,7 +257,7 @@ test "a hanging disk does not keep the program alive" {
         l.release()
         let m = Lines.new()
         for p in [Part.Finder, .Keeper, .Music] { let _ = m.over.try_send(p) }
-        assert finish(some_app(), m)
+        assert finish(some_app(), m, [.Music, .Finder, .Keeper])
         m.release()
     }
 }
@@ -356,7 +356,7 @@ test "a playlist saved just before closing is written" {
                 keep(l.saves, l.finds, folder)
                 let _ = l.over.try_send(.Keeper)
             }
-            all = finish(a, l)
+            all = finish(a, l, [.Music, .Finder, .Keeper])
             let _ = finder.join_ok()
             let _ = keeper.join_ok()
         }

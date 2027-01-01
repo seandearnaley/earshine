@@ -132,7 +132,11 @@ One picture, in one of three places. It is on at the first start.
 - **Paused**, the picture comes to rest in 2 s and then costs nothing. A covered or minimised window is not drawn for.
 - **Turned off**, the level display is back and the graphics memory is given back.
 - **Without a usable graphics card** the glass says "Visuals need a graphics card that Earshine can use. The music plays on." once, and
-  the level display is there. A card that goes away is asked for again after 1, 2 and 4 s. A visual that cannot be shown says why.
+  the level display is there. A card that goes away is asked for again after 1, 2 and 4 s.
+- **A visual with a mistake:** "ripples cannot be shown. Line 7: no definition in scope for `colr`" stands where the picture was: under the track's name on the glass, in
+  the middle of its own window or the full screen. It stays until the file is right, and then the picture is back by itself. No window closes for it.
+- **A new visual:** "Ripples is here. Press X." for 4 s, and X leads to it first. Several: "3 new visuals are here. Press X."
+- **No visual at all:** "There are no visuals. Put Earshine's own back, or add one."
 
 | Keys | |
 |---|---|

@@ -1,0 +1,91 @@
+/// Keeps an eye on the folders with visuals, on a task of its own: a slow disk holds up nothing else.
+namespace earshine
+
+pub enum News {
+    /// `name` is what it is called in its notes, or its id.
+    New { place: visual.Place, name: str }
+    Changed { place: visual.Place }
+    Gone { id: str }
+}
+
+/// The visual that is shown is looked at 4 times a second, all the others once.
+pub const LOOK_AT_NS: u64 = 250000000
+priv const LOOK_ALL_NS: u64 = 1000000000
+
+pub struct Shelf {
+    pub places: Vec<visual.Place>
+    priv ours: str
+    priv theirs: str
+    priv seen: Map<str, u64> = Map.new()   // what the last look found where something is other than in `places`; 0: nothing
+    priv all: u64 = 0                      // when all were looked at
+}
+
+pub fn Shelf.new(ours: str, theirs: str) -> Shelf needs { std.sys.Fs } { Shelf { places: visual.find(ours, theirs), ours: ours.clone(), theirs: theirs.clone() } }
+
+/// What is other than before. It counts when two looks in a row find the same: a file may be half written, and many editors
+/// delete the old one before they write the new.
+pub fn Shelf.look(mut s: Shelf, now: u64, shown: str) -> Vec<News> needs { std.sys.Fs } {
+    let news: Vec<News> = []
+    if now - s.all < LOOK_ALL_NS {
+        if s.at(shown) is .Some(_) { s.compare(visual.find_one(s.ours, s.theirs, shown), shown, mut news) }
+        return news
+    }
+    s.all = now
+    let found = visual.find(s.ours, s.theirs)
+    let there: Set<str> = Set.new()
+    for p in found { let _ = there.insert(p.id.clone()) }
+    let old: Vec<str> = [p.id.clone() for p in s.places]
+    for id in old { if !there.contains(id) { s.compare(.None, id, mut news) } }
+    for p in found {
+        let id = p.id.clone()
+        s.compare(.Some(p.clone()), id, mut news)
+    }
+    news
+}
+
+fn Shelf.at(s: Shelf, id: str) -> Option<u64> {
+    for i in 0..s.places.len() { if s.places[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn Shelf.compare(mut s: Shelf, found: Option<visual.Place>, id: str, mut news: Vec<News>) needs { std.sys.Fs } {
+    let is = match found { .Some(p) => p.stamp, .None => 0 }
+    let at = s.at(id)
+    let was = match at { .Some(i) => s.places[i].stamp, .None => 0 }
+    if is == was { let _ = s.seen.remove(id); return }
+    if (s.seen.get(id) ?? was) != is { s.seen.insert(id.clone(), is); return }
+    let _ = s.seen.remove(id)
+    match found {
+        .None => {
+            if at is .Some(i) { let _ = try s.places.remove(i) }
+            news.push(.Gone { id: id.clone() })
+        }
+        .Some(p) => if at is .Some(i) {
+            s.places[i] = p.clone()
+            news.push(.Changed { place: p.clone() })
+        } else {
+            s.places.push(p.clone())
+            news.push(.New { place: p.clone(), name: name_in(p) })
+        }
+    }
+}
+
+fn name_in(p: visual.Place) -> str needs { std.sys.Fs } {
+    try {
+        let (text, _) = visual.read(p)?
+        visual.load(p.id, text)?.name
+    } catch { _ => p.id.clone() }
+}
+
+/// Looks after these places until `shown` is closed, which says which visual is shown.
+pub fn watch(places: [visual.Place], ours: str, theirs: str, shown: std.sync.Channel<str>, news: std.sync.Channel<Vec<News>>) needs { std.sys.Fs, sound.Out } {
+    let s = Shelf { places: std.slice.to_vec(places), ours: ours.clone(), theirs: theirs.clone() }
+    let id: str = ""
+    loop {
+        let heard = shown.recv_timeout(LOOK_AT_NS)
+        if heard is .Ok(new) { id = new.clone(); continue }
+        if heard is .Err(.Closed) { return }
+        let some = s.look(sound.Out.now(), id)
+        if !some.is_empty() && news.send(move some) is .Err(_) { return }
+    }
+}

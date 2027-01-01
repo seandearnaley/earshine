@@ -1,0 +1,93 @@
+/// Where visuals are: each is a folder with a `visual.wgsl`, and perhaps a `visual.lua`.
+namespace visual
+
+@derive(Eq, Show)
+pub struct Place {
+    /// The folder's name.
+    pub id: str
+    pub folder: str
+    /// It came with Earshine.
+    pub ours: bool
+    /// Another number when one of its files is another. Never 0.
+    pub stamp: u64
+}
+
+/// So many folders are looked at, and so large may each file be.
+priv const FOLDERS: u64 = 500
+priv const LARGEST: u64 = 65536
+
+/// The visuals in two folders, which may be empty or missing, by their ids. A person's own takes the place of ours.
+pub fn find(ours: str, theirs: str) -> Vec<Place> needs { std.sys.Fs } {
+    let all = visuals_in(theirs, false)
+    let own: Set<str> = Set.new()
+    for p in all { let _ = own.insert(p.id.clone()) }
+    for p in visuals_in(ours, true) { if !own.contains(p.id) { all.push(p.clone()) } }
+    all.sort_by(|a: Place, b: Place| {
+        let (x, y) = (std.text.ascii_lower_str(a.id), std.text.ascii_lower_str(b.id))
+        if x == y { a.id.cmp(b.id) } else { x.cmp(y) }
+    })
+    all
+}
+
+/// Only this one of them.
+pub fn find_one(ours: str, theirs: str, id: str) -> Option<Place> needs { std.sys.Fs } {
+    let own = place_in(theirs, id, false)
+    if own is .Some(_) { own } else { place_in(ours, id, true) }
+}
+
+fn visuals_in(root: str, ours: bool) -> Vec<Place> needs { std.sys.Fs } {
+    let out: Vec<Place> = []
+    if root == "" { return out }
+    let all = std.sys.Fs.list_lossless(root) catch { _ => return out }
+    let looked: u64 = 0
+    for e in all.entries {
+        if e.hidden || e.name.starts_with(".") || e.kind != .Dir && e.kind != .Symlink { continue }
+        looked += 1
+        if looked > FOLDERS { break }
+        if place_in(root, e.name, ours) is .Some(p) { out.push(p) }
+    }
+    out
+}
+
+fn place_in(root: str, id: str, ours: bool) -> Option<Place> needs { std.sys.Fs } {
+    if root == "" || id == "" { return .None }
+    let p = Place { id: id.clone(), folder: std.path.join_in(std.path.host_flavor(), root, id), ours, stamp: 0 }
+    p.stamp = p.now()
+    if p.stamp == 0 { .None } else { .Some(p) }
+}
+
+/// The stamp that it would have now, 0 when it is gone.
+pub fn Place.now(p: Place) -> u64 needs { std.sys.Fs } {
+    let first = seal(p.file(TEXT), if p.ours { 1 } else { 2 })
+    if first == 0 { return 0 }
+    let both = seal(p.file(SCRIPT), first)
+    if both == 0 { first } else { both }
+}
+
+priv const TEXT: str = "visual.wgsl"
+priv const SCRIPT: str = "visual.lua"
+
+fn Place.file(p: Place, name: str) -> str { std.path.join_in(std.path.host_flavor(), p.folder, name) }
+
+/// One number for which file this is, when it was written and how long it is, on top of `on`. 0 when it is no file.
+fn seal(path: str, on: u64) -> u64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return 0 }
+    if st.kind != .File { return 0 }
+    let n = on
+    for x in [(st.modified.ns / 100).to_u64(), st.len, st.inode, st.inode_hi] { n = std.u64.wrapping_mul(n ^ x ^ (n >> 29), 0x9e3779b97f4a7c15) }
+    if n == 0 { 1 } else { n }
+}
+
+/// Its two texts. The second one is empty when it has no script.
+pub fn read(p: Place) -> (str, str) needs { std.sys.Fs } fails { Error } {
+    (text_of_file(p.file(TEXT), TEXT)?, if std.sys.Fs.exists(p.file(SCRIPT)) ?? false { text_of_file(p.file(SCRIPT), SCRIPT)? } else { "" })
+}
+
+fn text_of_file(path: str, name: str) -> str needs { std.sys.Fs } fails { Error } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, LARGEST) catch { e =>
+        fail Error { said: if e.kind == .Invalid { "${name} is larger than 64 KB." } else { "${name} cannot be read." } }
+    }
+    let text = std.text.from_utf8_slice(bytes.view_of()) catch { _ => fail Error { said: "${name} is not saved as UTF-8 text." } }
+    // Some editors on Windows put this mark before every text.
+    if text.starts_with("\u{feff}") { text[3..text.len()].clone() } else { text }
+}

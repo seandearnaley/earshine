@@ -1,0 +1,240 @@
+namespace earshine
+
+const TINY: str = "fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(uv, 0.0, 1.0); }"
+
+fn put_visual(folder: str, id: str, text: str) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all("${folder}/${id}") ?? ()
+    write_text("${folder}/${id}/visual.wgsl", text)
+}
+fn ids_of(places: [visual.Place]) -> Vec<str> { [p.id.clone() for p in places] }
+
+/// What the shelf says in one word each.
+fn told(news: [News]) -> str {
+    std.text.join([match n { .New { place, name } => "new ${place.id} ${name}", .Changed { place } => "changed ${place.id}${if place.ours { " ours" } else { "" }}", .Gone { id } => "gone ${id}" } for n in news], ", ")
+}
+
+/// Looks every quarter of a second, that many times.
+fn looks(mut s: Shelf, mut now: u64, shown: str, times: u64) -> str needs { std.sys.Fs } {
+    let all: Vec<str> = []
+    for _ in 0..times {
+        now += 250000000
+        let t = told(s.look(now, shown))
+        if t != "" { all.push(t) }
+    }
+    std.text.join(all, "; ")
+}
+
+test "folders are visuals, and nothing else is" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let f = dir.path().clone()
+        for id in ["Zebra", "apple pie", "波", ".hidden"] { put_visual(f, id, TINY) }
+        std.sys.Fs.make_dir_all("${f}/empty") ?? ()
+        std.sys.Fs.make_dir_all("${f}/deep/inside") ?? ()
+        write_text("${f}/deep/inside/visual.wgsl", TINY)
+        write_text("${f}/lone.wgsl", TINY)
+        write_text("${f}/visual.wgsl", TINY)
+        std.sys.Fs.make_dir_all("${f}/odd/visual.wgsl") ?? ()
+        let found = visual.find("", f)
+        let none = visual.find("${f}/no such", "")
+        std.r#test.TempDir.close(move dir)?
+        assert ids_of(found) == ["apple pie", "Zebra", "波"] && none.is_empty()
+        for p in found { assert !p.ours && p.stamp != 0 }
+    }
+}
+
+test "a visual's files are read" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let f = dir.path().clone()
+        put_visual(f, "a", "\u{feff}${TINY}")
+        write_text("${f}/a/visual.lua", "-- hello")
+        put_visual(f, "b", " ".repeat(65537))
+        put_visual(f, "c", TINY)
+        let all = visual.find(f, "")
+        let a = visual.read(all[0]) ?? ("", "")
+        let c = visual.read(all[2]) ?? ("", "")
+        let why: str = ""
+        try { let _ = visual.read(all[1])? } catch { e => why = e.text() }
+        std.r#test.TempDir.close(move dir)?
+        assert a == (TINY, "-- hello") && c == (TINY, "")
+        assert why == "visual.wgsl is larger than 64 KB."
+    }
+}
+
+test "a person's own takes the place of ours" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let (ours, theirs) = ("${dir.path()}/ours", "${dir.path()}/theirs")
+        put_visual(ours, "beam", TINY)
+        put_visual(ours, "corona", TINY)
+        put_visual(theirs, "beam", "${TINY} ")
+        let s = Shelf.new(ours, theirs)
+        let first = s.places.clone()
+        let now: u64 = 0
+        let quiet = looks(mut s, mut now, "beam", 8)
+        std.sys.Fs.remove("${theirs}/beam/visual.wgsl") ?? ()
+        let then = looks(mut s, mut now, "beam", 8)
+        std.r#test.TempDir.close(move dir)?
+        assert ids_of(first) == ["beam", "corona"] && !first[0].ours && first[1].ours
+        assert quiet == "" && then == "changed beam ours"
+    }
+}
+
+test "a file that is still being written is left alone" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let f = dir.path().clone()
+        put_visual(f, "a", TINY)
+        let s = Shelf.new("", f)
+        let now: u64 = 0
+        let early: str = ""
+        for i in 0..8 {
+            write_text("${f}/a/visual.wgsl", "${TINY}${"/".repeat(i + 2)}")
+            early.push(looks(mut s, mut now, "a", 1))
+        }
+        let one = looks(mut s, mut now, "a", 1)
+        let after = looks(mut s, mut now, "a", 12)
+        std.r#test.TempDir.close(move dir)?
+        assert early == "" && one == "changed a" && after == ""
+    }
+}
+
+test "delete and write again is one change" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let f = dir.path().clone()
+        put_visual(f, "a", TINY)
+        put_visual(f, "b", TINY)
+        let s = Shelf.new("", f)
+        let now: u64 = 0
+        let _ = looks(mut s, mut now, "a", 4)
+        std.sys.Fs.remove("${f}/a/visual.wgsl") ?? ()
+        let gone = looks(mut s, mut now, "a", 1)
+        write_text("${f}/a/visual.wgsl", "${TINY}\n")
+        let back = looks(mut s, mut now, "a", 12)
+        std.sys.Fs.remove("${f}/a/visual.wgsl") ?? ()
+        let over = looks(mut s, mut now, "a", 12)
+        std.r#test.TempDir.close(move dir)?
+        assert gone == "" && back == "changed a" && over == "gone a" && ids_of(s.places) == ["b"]
+    }
+}
+
+test "a new folder is told of by its name" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let f = "${dir.path()}/later"
+        let s = Shelf.new("", f)
+        let now: u64 = 0
+        let none = looks(mut s, mut now, "", 5)
+        put_visual(f, "ripples", "// @shader name(\"Ripples on water\")\n${TINY}")
+        put_visual(f, "broken", "fn shade(")
+        let some = looks(mut s, mut now, "", 12)
+        std.r#test.TempDir.close(move dir)?
+        assert none == "" && some == "new broken broken, new ripples Ripples on water"
+    }
+}
+
+test "many folders, and one that cannot be read" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let f = dir.path().clone()
+        for i in 0..1000 { put_visual(f, "v${i}", TINY) }
+        // A link to its own parent. On Windows links need a right that few have.
+        std.sys.Fs.symlink(f, "${f}/a loop") ?? ()
+        std.sys.Fs.create_dir_mode("${f}/a wall", 0) ?? ()
+        let begun = std.sys.Clock.now()
+        let found = visual.find("", f)
+        let took = std.sys.Clock.now() - begun
+        std.r#test.TempDir.close(move dir)?
+        assert found.len() <= 500 && found.len() >= 498
+        assert took < 500000000
+    }
+}
+
+// ------------------------------------------------------------------ what the player makes of it
+
+fn place(id: str, stamp: u64) -> visual.Place { visual.Place { id: id.clone(), folder: "/v/${id}", ours: false, stamp } }
+
+test "a mistake is shown where the picture was" {
+    for spot in [Spot.Glass, .Own, .Full] {
+        let a = seeing()
+        a.eyes.spot = spot
+        on(mut a, .Chip { news: .Refused { why: "Line 7: no definition in scope for `colr`" } })
+        let text = "aurora cannot be shown. Line 7: no definition in scope for `colr`"
+        assert a.picture() == .Some(spot) && a.eyes.image.is_none() && !a.paints() && a.eyes.opens() && !a.awake()
+        // It does not go away by itself.
+        hold(mut a, 30 * TICKS_PER_SECOND)
+        let main = shown(mut a, 880.0, 600.0)
+        let own = own_window(mut a)
+        assert (main.rect_of(at_way("glass on text note")) is .Some(_)) == (spot == .Glass)
+        assert (own.rect_of(at_way("broken text")) is .Some(_)) == (spot != .Glass)
+        assert says(if spot == .Glass { main } else { own }, if spot == .Glass { "glass on text note" } else { "broken text" }).contains(text)
+        // Another mistake: another line. The file is right again: the picture is back without a key.
+        on(mut a, .Shelf { news: [News.Changed { place: place("aurora", 2) }] })
+        on(mut a, .Chip { news: .Refused { why: "Line 9: too" } })
+        assert a.eyes.broken == "aurora cannot be shown. Line 9: too"
+        on(mut a, .Shelf { news: [News.Changed { place: place("aurora", 3) }] })
+        assert a.eyes.broken != ""
+        on(mut a, .Chip { news: .Ready { name: "Aurora" } })
+        assert a.eyes.broken == "" && a.picture() == .Some(spot) && a.paints() && a.note() == ""
+    }
+}
+
+test "a new visual is said, and X leads to it" {
+    let a = seeing()
+    on(mut a, .Shelf { news: [News.New { place: place("spark", 1), name: "Spark" }] })
+    assert a.eyes.id == "aurora" && a.note() == "Spark is here. Press X."
+    hold(mut a, 4 * TICKS_PER_SECOND)
+    assert a.note() == ""
+    tap(mut a, 'x')
+    assert a.eyes.id == "spark"
+    // From there on in alphabetical order.
+    tap(mut a, 'x')
+    assert a.eyes.id == "aurora"
+    on(mut a, .Shelf { news: [News.New { place: place("b1", 1), name: "B1" }, News.New { place: place("b2", 1), name: "B2" }] })
+    assert a.note() == "2 new visuals are here. Press X."
+    tap(mut a, 'x')
+    assert a.eyes.id == "b1"
+}
+
+test "one that is gone gives way to the next" {
+    let a = seeing()
+    on(mut a, .Shelf { news: [News.Gone { id: "corona" }] })
+    assert a.eyes.id == "aurora" && a.note() == ""
+    on(mut a, .Shelf { news: [News.Gone { id: "aurora" }] })
+    assert a.eyes.id == "ink" && a.picture() == .Some(.Glass)
+    on(mut a, .Shelf { news: [News.Gone { id: "ink" }] })
+    assert a.eyes.id == "" && a.picture() == .None && a.note() == "There are no visuals. Put Earshine's own back, or add one."
+    hold(mut a, MESSAGE_TICKS)
+    assert a.note() == ""
+    // Whoever asks for one hears it again, and nothing opens.
+    tap(mut a, 'f')
+    assert a.note() == NO_VISUALS && a.picture() == .None && a.eyes.spot == .Glass
+    on(mut a, .Shelf { news: [News.New { place: place("spark", 1), name: "Spark" }] })
+    assert a.eyes.id == "spark" && a.picture() == .Some(.Glass)
+}
+
+test "one that was too much is tried again when its file changes" {
+    let a = seeing()
+    on(mut a, .Chip { news: .TooMuch })
+    assert a.picture() == .None
+    on(mut a, .Shelf { news: [News.Changed { place: place("corona", 2) }] })
+    assert a.picture() == .None
+    on(mut a, .Shelf { news: [News.Changed { place: place("aurora", 2) }] })
+    assert a.picture() == .Some(.Glass)
+    // Nor does it switch on what the person switched off.
+    tap(mut a, 'l')
+    on(mut a, .Shelf { news: [News.Changed { place: place("aurora", 3) }] })
+    assert a.picture() == .None
+}
+
+test "the same visual goes on" {
+    let p = Paint.new()
+    p.begins("aurora")
+    p.time = 12.5
+    p.begins("aurora")
+    assert p.time == 12.5
+    p.begins("corona")
+    assert p.time == 0.0
+}

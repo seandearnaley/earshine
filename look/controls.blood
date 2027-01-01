@@ -426,6 +426,19 @@ pub fn caption<Msg>(mut v: ui.View<Msg>, key: str, first: str, second: str, w: f
     }
 }
 
+/// Words in the middle of a dark window, in up to five lines.
+pub fn middle<Msg>(mut v: ui.View<Msg>, key: str, text: str, w: f32, h: f32) {
+    let k = std.f32.min(std.f32.max(h / 720.0, 0.75), 2.0)
+    let f = font(PLAIN, 20.0 * k)
+    let line = 27.0 * k
+    let wide = std.f32.min(w - 56.0 * k, 620.0 * k)
+    let fits = fit(mut v, text, f, wide * 4.5)
+    let lines = std.f32.min(std.f32.ceil(v.measure_text(fits, f) / (wide * 0.92)), 5.0)
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, pad: ui.Insets { left: (w - wide) / 2.0, top: std.f32.max((h - lines * line) / 2.0, 0.0) } }) { mut v =>
+        v.text_box("text", fits, .Fixed { pt: wide }, .Fixed { pt: lines * line }, v.style(ui.Style { font: f, color: .Some(glow()), text_align: .Some(.Center) }))
+    }
+}
+
 priv const SMALL_W: f32 = 36.0
 priv const SMALL_H: f32 = 28.0
 

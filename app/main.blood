@@ -20,27 +20,37 @@ struct Lines {
     asks: std.sync.Channel<Ask>
     finds: std.sync.Channel<Found>
     saves: std.sync.Channel<Keep>
+    trials: std.sync.Channel<Trial>
+    tried: std.sync.Channel<Tried>
+    /// Which visual is shown, and what is new with the visuals.
+    shown: std.sync.Channel<str>
+    shelf: std.sync.Channel<Vec<News>>
     /// Each task's name as it ends.
     over: std.sync.Channel<Part>
 }
 
 @derive(Copy, Eq, Show)
-enum Part { Music, Finder, Keeper }
+enum Part { Music, Finder, Keeper, Shelf, Trials }
 
 fn Lines.new() -> Lines {
     Lines {
         cmds: std.sync.Channel.new(16), news: std.sync.Channel.new(64), asks: std.sync.Channel.new(128)
-        finds: std.sync.Channel.new(256), saves: std.sync.Channel.new(1), over: std.sync.Channel.new(3)
+        finds: std.sync.Channel.new(256), saves: std.sync.Channel.new(1), over: std.sync.Channel.new(5)
+        trials: std.sync.Channel.new(1), tried: std.sync.Channel.new(1), shown: std.sync.Channel.new(4), shelf: std.sync.Channel.new(16)
     }
 }
 
 fn Lines.release(move l: Lines) {
-    let Lines { cmds, news, asks, finds, saves, over } = move l
+    let Lines { cmds, news, asks, finds, saves, trials, tried, shown, shelf, over } = move l
     std.sync.Channel.release(move cmds)
     std.sync.Channel.release(move news)
     std.sync.Channel.release(move asks)
     std.sync.Channel.release(move finds)
     std.sync.Channel.release(move saves)
+    std.sync.Channel.release(move trials)
+    std.sync.Channel.release(move tried)
+    std.sync.Channel.release(move shown)
+    std.sync.Channel.release(move shelf)
     std.sync.Channel.release(move over)
 }
 
@@ -63,6 +73,13 @@ fn run(o: Options) -> u8
     if o.volume is .Some(v) { a.volume = v }
     a.output = found > 0
     if o.files.is_empty() { a.resume() } else { on(mut a, .Add { paths: whole_paths(o.files), play: true }) }
+    let ours = near_program(["visuals", "../Resources/visuals", "../visuals"], "") ?? ""
+    let theirs = if o.visuals != "" { whole_paths([o.visuals.clone()])[0].clone() } else if folder == "" { "" } else { std.path.join_in(std.path.host_flavor(), folder, "visuals") }
+    if theirs != "" { std.sys.Fs.make_dir_all(theirs) ?? () }
+    let places = visual.find(ours, theirs)
+    a.eyes.offer(places)
+    if o.visual is .Some(v) { a.eyes.begin(v.0, v.1) }
+    if a.eyes.on && a.eyes.why != "" && a.message == "" { on(mut a, .Shelf { news: [] }) }
     let code: u8 = 0
     scope {
         let feeder = fork {
@@ -77,16 +94,26 @@ fn run(o: Options) -> u8
             keep(l.saves, l.finds, folder)
             let _ = l.over.try_send(.Keeper)
         }
+        let watcher = fork {
+            watch(places, ours, theirs, l.shown, l.shelf)
+            let _ = l.over.try_send(.Shelf)
+        }
+        let trier = fork {
+            try_them(l.trials, l.tried)
+            let _ = l.over.try_send(.Trials)
+        }
         pass_on(mut a, l)
         if !o.files.is_empty() { begin(mut a, l) }
         code = window(mut a, o, l, line)
         sound.fade_out()
         if o.report { report(begun) }
         // A disk that does not answer must not keep the program alive.
-        if !finish(a, l) { std.sys.Process.exit(code) }
+        if !finish(a, l, [.Music, .Finder, .Keeper, .Shelf, .Trials]) { std.sys.Process.exit(code) }
         let _ = feeder.join_ok()
         let _ = finder.join_ok()
         let _ = keeper.join_ok()
+        let _ = watcher.join_ok()
+        let _ = trier.join_ok()
     }
     sound.Out.close()
     let _ = std.sync.Mutex.into_inner(move line)
@@ -109,14 +136,21 @@ priv const KEEP_NS: u64 = 5000000000
 
 /// Saves the session and ends the tasks. False when one of them did not end in time: a second for music and files, five
 /// for the session.
-fn finish(a: App, l: Lines) -> bool needs { sound.Out } {
+fn finish(a: App, l: Lines, running: [Part]) -> bool needs { sound.Out } {
     let begun = sound.Out.now()
     l.asks.close()
     l.finds.close()
+    l.shown.close()
+    l.shelf.close()
+    l.trials.close()
+    l.tried.close()
     let told = false
     let saved = false
     let lists = a.lists.clone()
-    let left: Vec<Part> = [.Music, .Finder, .Keeper]
+    let left = std.slice.to_vec(running)
+    // A trial ends by itself, but not at once.
+    let tries = a.trials.busy()
+    if tries { left.retain(|x| x != Part.Trials) }
     loop {
         if !told { told = l.cmds.try_send(.Quit) is .Ok(_) }
         lists = send(l.saves, move lists)
@@ -125,7 +159,7 @@ fn finish(a: App, l: Lines) -> bool needs { sound.Out } {
             if saved { l.saves.close() }
         }
         if l.over.recv_timeout(10000000) is .Ok(p) { left.retain(|x| x != p) }
-        if left.is_empty() { return true }
+        if left.is_empty() { return !tries }
         let took = sound.Out.now() - begun
         if took > (if left.contains(.Keeper) { KEEP_NS } else { FINISH_NS }) { return false }
     }
@@ -170,14 +204,12 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
     let frames: Vec<u64> = []
     let down = true
     let picture: u64 = 0  // the number of the cover the window has
-    let folder = near_program(["visuals", "../Resources/visuals", "../visuals"], "") ?? ""
-    let paint = Paint.new(folder)
+    let paint = Paint.new()
     paint.notes.on = o.report
-    a.eyes.offer(visual.find(folder))
-    if o.visual is .Some(v) { a.eyes.begin(v.0, v.1) }
     let around = Around {}
     let pressed: u64 = 0
     let state = ""
+    let shown = ""   // the visual that the shelf keeps an eye on
     let told: u64 = 0
     let failed: u64 = 0  // when the picture of the window could not be saved at first
     while r.next(mut a, shell, { win, a, mut v => if win == .Main { draw(a, mut v) } else { draw_visual(a, mut v) } }, { mut a, move m, mut c =>
@@ -221,6 +253,15 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         }
         let now = sound.Out.now()
         turn(mut a, l, line, mut ticked)
+        while l.shelf.try_recv() is .Ok(n) {
+            if o.report { say("shelf ${n.len()} new") }
+            on(mut a, .Shelf { news: move n })
+        }
+        while l.tried.try_recv() is .Ok(t) {
+            if o.report { say("trial of ${t.it.id}: ${t.how}") }
+            on(mut a, .Tried { it: move t })
+        }
+        if shown != a.eyes.id && l.shown.try_send(a.eyes.id.clone()) is .Ok(_) { shown = a.eyes.id.clone() }
         if telling.due(a, now.to_f64() / 1.0e9) {
             if telling.some { desk.playing(telling.info, telling.playing, telling.at) } else { desk.nothing() }
         }
@@ -257,6 +298,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         pass_on(mut a, l)
         // Nothing is drawn while nothing shown has changed. What is dragged scrolls as smoothly as the screen can.
         paint.turn(mut a, mut r, sound.Out.now())
+        if a.trials.start() is .Some(t) { let _ = l.trials.try_send(move t) }
         if a.stale() {
             r.invalidate(.Main)
             if r.is_open(.Visual) { r.invalidate(.Visual) }
@@ -275,7 +317,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
                 }
             }
             if o.scroll { say(evenly(frames)) }
-            if o.report { say("visual ${a.eyes.id}: ${paint.shown} pictures, ${(paint.took / std.num.max<u64>(paint.shown, 1)).to_f64() / 1.0e6} ms each on the graphics chip${if a.eyes.why == "" { "" } else { ". ${a.eyes.why}" }}")
+            if o.report { say("visual ${a.eyes.id}: ${paint.shown} pictures, ${(paint.took / std.num.max<u64>(paint.shown, 1)).to_f64() / 1.0e6} ms each on the graphics chip. ${a.eyes.why}${a.eyes.broken}")
                 say(paint.notes.told()) }
             paint.close(mut a, mut r)
             return 0
@@ -298,7 +340,7 @@ fn where_all_is(a: App, r: ui.app.Runner<Win, Msg>) -> str needs { ui.WindowHost
     let main = desk.window(false)
     let size = if r.window(.Visual) is .Some(w) { " ${w.w}x${w.h} at scale ${w.scale}" } else { "" }
     let at = if a.eyes.at is .Some(p) { " at ${p.0},${p.1}" } else { "" }
-    "${what} ${a.eyes.id}${if a.eyes.calm() { ", calm" } else { "" }}; player${flags(main)}; own${flags(own)}${size}${at}; pointer ${a.eyes.pointer()}, awake ${a.awake()}"
+    "${what} ${a.eyes.id} (${a.eyes.name})${if a.eyes.broken == "" { "" } else { " broken: ${a.eyes.broken}" }}${if a.eyes.calm() { ", calm" } else { "" }}; player${flags(main)}; own${flags(own)}${size}${at}; pointer ${a.eyes.pointer()}, awake ${a.awake()}"
 }
 
 fn flags(w: desk.Window) -> str { "${if w.there { "" } else { " not there" }}${if w.full { " full" } else { "" }}${if w.hidden { " hidden" } else { "" }}" }

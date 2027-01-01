@@ -1,8 +1,8 @@
 namespace visual
 
-/// A visual: one file of WGSL, with notes for its name and its settings as Blood's `shader` package reads them.
+/// A visual: a text in WGSL, with notes for its name and its settings as Blood's `shader` package reads them.
 pub struct Visual {
-    /// The file's name, without the ending.
+    /// The name of its folder.
     pub id: str
     pub name: str
     pub about: str
@@ -99,16 +99,6 @@ fn between(s: str, a: str, b: str) -> Option<str> {
         let to = from + s[from..s.len()].find(b)?
         .Some(s[from..to].trim())
     } catch { _ => .None }
-}
-
-/// The ids of the visuals in a folder, by name. None when there is no such folder.
-pub fn find(folder: str) -> Vec<str> needs { std.sys.Fs } {
-    let ids: Vec<str> = []
-    for e in std.sys.Fs.list(folder) catch { _ => return ids } {
-        if e.name.ends_with(".wgsl") && !e.name.starts_with(".") { ids.push(e.name[0..e.name.len() - 5].clone()) }
-    }
-    ids.sort()
-    ids
 }
 
 priv const ROW: f64 = 0.010       // seconds between two rows of the past

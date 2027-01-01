@@ -30,7 +30,14 @@ pub fn outcome(code: Option<u8>, line: str) -> Outcome {
 pub struct Trials {
     priv waits: Option<Trial> = .None
     priv runs: Option<Trial> = .None
+    priv good: Map<str, u64> = Map.new()   // the stamps that went well: once is enough
 }
+
+/// Whether this visual, as its files are now, went well before.
+pub fn Trials.passed(t: Trials, id: str, stamp: u64) -> bool { (t.good.get(id) ?? 0) == stamp }
+
+/// One is running now.
+pub fn Trials.busy(t: Trials) -> bool { t.runs is .Some(_) }
 
 pub fn Trials.ask(mut t: Trials, id: str, folder: str, stamp: u64) {
     let new = Trial { id: id.clone(), folder: folder.clone(), stamp }
@@ -48,8 +55,15 @@ pub fn Trials.start(mut t: Trials) -> Option<Trial> {
 /// Takes in how it went. None when something newer is wanted by now.
 pub fn Trials.next(mut t: Trials, it: Tried) -> Option<(str, u64, Outcome)> {
     t.runs = .None
+    if it.how == .Fine { t.good.insert(it.it.id.clone(), it.it.stamp) }
     if t.waits is .Some(_) { return .None }
     .Some((it.it.id.clone(), it.it.stamp, it.how.clone()))
+}
+
+/// Runs it and waits.
+fn run_trial(cmd: std.sys.Command) -> Outcome needs { std.sys.Process } {
+    let o = std.sys.Process.run_status(cmd) catch { e => return if e.kind == .TimedOut { outcome(.None, "") } else { .Refused { why: "It could not be tried." } } }
+    outcome(if o.timed_out { .None } else { match o.status { .Code { code } => .Some(code), .Signal { .. } => .Some(visual.CRASHED), .Unknown => .Some(visual.CRASHED) } }, o.stdout)
 }
 
 /// Works until `asks` is closed.
@@ -59,12 +73,8 @@ pub fn try_them(asks: std.sync.Channel<Trial>, answers: std.sync.Channel<Tried>)
         let cmd = std.sys.command(std.sys.Process.self_path() ?? "")
         std.sys.arg(mut cmd, "--try-visual")
         std.sys.arg(mut cmd, it.folder)
-        cmd.stderr = .Null
         std.sys.timeout(mut cmd, KILL_NS)
-        let how = try {
-            let o = std.sys.Process.run(cmd)?
-            outcome(if o.timed_out { .None } else { match o.status { .Code { code } => .Some(code), .Signal { number } => .Some(128 + number % 100), .Unknown => .Some(255) } }, o.stdout)
-        } catch { _ => outcome(.None, "") }
+        let how = run_trial(cmd)
         if answers.send(Tried { it, how }) is .Err(_) { return }
     }
 }

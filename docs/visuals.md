@@ -1,7 +1,7 @@
 # Writing a visual
 
-A visual is one text file in WGSL, the language of graphics chips. It looks the same on macOS, Linux and Windows. The files are in `visuals/`; a file's name without `.wgsl` is
-the visual's id. [corona.wgsl](../visuals/corona.wgsl) is one to learn from.
+A visual is a folder with a text file `visual.wgsl` in it, in WGSL, the language of graphics chips. It looks the same on macOS, Linux and Windows. The folders are in `visuals/`; a
+folder's name is the visual's id. [Corona](../visuals/corona/visual.wgsl) is one to learn from.
 
 ```wgsl
 // @shader name("Pulse") tags(animated)
