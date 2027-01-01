@@ -303,12 +303,21 @@ fn App.open(mut a: App, at: f64) {
 }
 
 /// After the window or the list became longer or shorter.
-priv fn App.fit(mut a: App) {
-    let h = list_place(a.w(), a.h()).h - (if a.seeks() && a.player.list.len() > 0 { FINDING_H } else { 0.0 })
+fn App.fit(mut a: App) {
+    let h = list_place(a.w(), a.h()).h - (if a.player.list.len() > 0 && a.low_strip() is .Some(_) { FINDING_H } else { 0.0 })
     let _ = a.list.on(.Fit { height: h.to_f64() }, a.player.list.ids())
 }
 
 /// Music is being found, and it is worth telling.
+/// What goes on, at the foot of the list, and what its key Stop is called and does.
+fn App.low_strip(a: App) -> Option<(str, str, Button)> {
+    if a.seeks() { return .Some(("Looking for music, ${tracks(a.lookups.fold(0u64, |n, l| n + l.added))} so far", "Stop looking", .Enough)) }
+    let .Some(s) = a.ed.saving else { return .None }
+    if a.ed.cut.open { return .None }
+    let name = ui.tokens.fit(std.path.file_name_in(std.path.host_flavor(), s.to) ?? "", 40, .Right)
+    .Some(("Saving ${name}, ${(s.done * 100.0).to_u64()}%", "Stop saving", .StopSaving))
+}
+
 pub fn App.seeks(a: App) -> bool { a.lookups.len() > 0 && a.finding >= FINDING_TICKS }
 
 /// Leaves it at what was found so far.
@@ -1223,15 +1232,15 @@ fn list_panel(a: App, mut v: ui.View<Msg>, w: f32, h: f32) {
                 look.scrollbar(mut v, "scroll", rows_h, a.list.top, all)
             }
         }
-        if a.seeks() && count > 0 {
+        if count > 0 { if a.low_strip() is .Some((text, label, button)) {
             v.col("low", ui.Box { pad: ui.Insets { top: h - FINDING_H } }) { mut v =>
                 v.row("finding", ui.Box { h: .Fixed { pt: FINDING_H }, pad: ui.Insets { left: look.LIST_EDGE, right: 6.0, top: 5.0 }, gap: 12.0, style: v.style(ui.Style { bg: .Some(look.strip()) }) }) { mut v =>
                     let f = look.font(look.PLAIN, 15.0)
-                    v.text_box("count", "Looking for music, ${tracks(a.lookups.fold(0u64, |n, l| n + l.added))} so far", .Fill, .Fixed { pt: look.WORD_KEY_H }, v.style(ui.Style { font: f, color: .Some(look.ink()) }))
-                    look.word_button(mut v, "stop", "Stop", "Stop looking") { by => .Press { button: .Enough, by } }
+                    v.text_box("count", text, .Fill, .Fixed { pt: look.WORD_KEY_H }, v.style(ui.Style { font: f, color: .Some(look.ink()) }))
+                    look.word_button(mut v, "stop", "Stop", label) { by => .Press { button, by } }
                 }
             }
-        }
+        } }
     }
     let held = a.list.held()
     let (top, grip) = (a.list.top, a.grip)

@@ -885,3 +885,116 @@ test "what was changed after a file was finished is not lost to it" {
     a.start_saving("/m/0.flac", true)
     assert a.ed.swaps() && a.ed.orders.is_empty()
 }
+
+// ------------------------------------------------------------------ small things, mended for the release
+
+test "closing the editor while the original is replaced keeps the place" {
+    // 50 s are gone from the middle: what is at 100 s of the edit is at 150 s of the old file.
+    for (swaps, why, to) in [(true, "", 100.0f64), (true, "No.", 150.0), (false, "", 100.0), (false, "No.", 150.0)] {
+        let a = replacing()
+        started(mut a, now(a), 150.0)
+        on(mut a, .Heard { id: now(a), seconds: 100.0 })
+        on(mut a, .Press { button: .Sure, by: .Pointer })
+        if !swaps { on(mut a, .Press { button: .Edit, by: .Pointer }) }
+        on(mut a, .Saving { news: .Done { path: "" } })
+        if swaps { on(mut a, .Press { button: .Edit, by: .Pointer }) }
+        for m in [Msg.News { news: .Free }, .Looked { news: .Free }] { on(mut a, m) }
+        on(mut a, .Found { found: .Replaced { path: "/m/0.flac", why: why.clone(), noted: false } })
+        std.test.assert_eq("${swaps} ${why}: ${a.at}", std.f64.abs(a.at - to) < 0.3 && !a.ed.cut.open && !a.ed.hears, true)
+    }
+}
+
+test "what is done to the song is said aloud" {
+    let a = open_song()
+    let s = shown(mut a, 880.0, 600.0)
+    pick(mut a, 50.0, 100.0)
+    strike(mut a, mut s, .Char { ch: 'c' }, CMD)
+    assert a.aloud == "Copied, 50.000 s" || a.aloud.starts_with("Copied, ")
+    strike(mut a, mut s, .Delete, NONE)
+    assert a.aloud.starts_with("Deleted. The song is 2:")
+    strike(mut a, mut s, .Char { ch: 'z' }, CMD)
+    std.test.assert_eq("undo", a.aloud, "Undone. The song is 3:20.000 long.")
+    act(mut a, .Normalize)
+    a.aloud = ""
+    on(mut a, .Looked { news: .Peak { number: 1, peak: 0.5 } })
+    std.test.assert_eq("normalize", a.aloud, "Normalized. The song is 3:20.000 long.")
+    // What did not happen is not said.
+    a.aloud = ""
+    act(mut a, .Redo)
+    assert a.aloud == ""
+}
+
+test "a song that other edits use is not replaced" {
+    let a = open_as("flac", kind_of(.Flac, 2))
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Copy)
+    on(mut a, .Next)
+    weigh_in(mut a, "/m/1.flac", 20, kind_of(.Flac, 2))
+    wave_of(mut a, "/m/1.flac", 1000000)
+    act(mut a, .Paste)
+    on(mut a, .Play { id: a.player.list.track(0).id })
+    weigh_in(mut a, "/m/0.flac", 10, kind_of(.Flac, 2))
+    wave_of(mut a, "/m/0.flac", 1000000)
+    pick(mut a, 0.0, 10.0)
+    act(mut a, .Delete)
+    on(mut a, .Press { button: .SaveEdit, by: .Pointer })
+    std.test.assert_eq("why", a.words().text, "Your edit of 1 uses this song. Save that first, or save a copy.")
+    assert [k.name.clone() for k in a.words().keys] == ["copy", "cancel"]
+    // Once that edit is in a file, nothing is lost any more.
+    for c in mut a.ed.kept.cuts { if c.path == "/m/1.flac" { c.saved = true } }
+    assert a.words().keys.len() == 3
+}
+
+test "a long search for the loudest point shows how far it is" {
+    for (w, h) in SIZES {
+        let a = open_song()
+        act(mut a, .Normalize)
+        assert a.words().done == .None
+        on(mut a, .Looked { news: .Search { number: 7, done: 0.2 } })
+        assert a.words().done == .None
+        on(mut a, .Looked { news: .Search { number: 1, done: 0.37 } })
+        assert a.words().done == .Some(0.37) && a.words().text == "Finding the loudest point" && [k.name.clone() for k in a.words().keys] == ["stop"]
+        let s = shown(mut a, w, h)
+        press_at(mut a, mut s, at_way(if w > 700.0 { "editor foot it keys stop" } else { "asks keys stop" }), 0.5)
+        assert a.ed.cut.busy == .None && a.words().done == .None
+        on(mut a, .Looked { news: .Peak { number: 1, peak: 0.5 } })
+        assert !a.ed.cut.edit.changed()
+    }
+}
+
+test "with the editor closed the list shows how far the saving is" {
+    for (w, h) in SIZES {
+        let a = open_song()
+        a.start_saving("/m/new.flac", false)
+        let _ = shown(mut a, w, h)
+        on(mut a, .Saving { news: .Part { done: 0.37 } })
+        let high = a.list.height
+        on(mut a, .Press { button: .Edit, by: .Pointer })
+        let s = shown(mut a, w, h)
+        same_text("how far", s.a11y.speak(at_way("list low finding count")), "Saving new.flac, 37%, text")
+        assert a.list.height < list_place(w, h).h.to_f64() - 30.0
+        press_at(mut a, mut s, at_way("list low finding stop"), 0.5)
+        assert a.ed.stop
+        on(mut a, .Saving { news: .Stopped })
+        assert shown(mut a, w, h).rect_of(at_way("list low finding")) == .None && a.list.height == list_place(w, h).h.to_f64()
+    }
+}
+
+test "why only a copy can be saved is said in good English" {
+    for (ending, says) in [("mp3", "An MP3 can only be saved as a copy."), ("m4a", "An M4A can only be saved as a copy."), ("wav", "A WAV can only be saved as a copy.")] {
+        let a = open_as(ending, kind_of(.Lossy, 2))
+        pick(mut a, 50.0, 100.0)
+        act(mut a, .Delete)
+        std.test.assert_eq(ending, a.ed.only_copy(), says)
+        a.ed.path = "/m/0"
+        a.ed.files[0].path = "/m/0"
+        std.test.assert_eq("without", a.ed.only_copy(), "A file without an ending can only be saved as a copy.")
+    }
+}
+
+test "a very long name leaves room for what is added" {
+    let a = open_song()
+    a.ed.path = "/m/${std.text.repeat("ż", 125)}.mp3"
+    let name = std.path.file_name_in(std.path.host_flavor(), a.song_name()) ?? ""
+    assert name.len() <= 255 && name.ends_with("ż (edited).flac")
+}

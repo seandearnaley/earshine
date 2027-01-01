@@ -230,3 +230,26 @@ test "a song that ends too early says so" {
         std.test.assert_eq(out, out, "")
     }
 }
+
+test "a long search says how far it is" {
+    let all = core.Edit.of(data("whole.wav"), 44100, 264600)
+    let t = all.take()
+    // An hour of the same six seconds.
+    for _ in 0..600 { assert all.paste(all.len(), all.len(), t) }
+    provide { Out, Source, std.tasks.PoolTasks } {
+        watch { asks, news =>
+            let n = all.len()
+            let _ = asks.send(.Peak { number: 1, take: all.take(), from: 0, to: n })
+            let before: f64 = 0.0
+            let told: u64 = 0
+            loop {
+                match seen(news) {
+                    .Search { number, done } => { assert number == 1 && done > before && done < 1.0; before = done; told += 1 }
+                    .Peak { .. } => break
+                    _ => { assert false }
+                }
+            }
+            assert told > 0
+        }
+    }
+}

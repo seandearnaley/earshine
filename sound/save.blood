@@ -39,8 +39,25 @@ pub enum Saved {
     Changed { path: str }
 }
 
-/// What a file is called until it is whole.
-pub fn part_of(path: str) -> str { "${path}.earshine-part" }
+/// What a file is called until it is whole. A long name is cut, for the systems allow 255 bytes or letters.
+pub fn part_of(path: str) -> str {
+    let name = std.path.file_name_in(std.path.host_flavor(), path) ?? ""
+    if name.len() + PART.len() <= LONGEST { return "${path}${PART}" }
+    "${path[0..path.len() - name.len()]}${cut_to(name, 200)}-${std.hash.fnv1a(std.bytes.of_str(name))}${PART}"
+}
+
+priv const PART: str = ".earshine-part"
+/// Of a file's name, in bytes.
+pub const LONGEST: u64 = 255
+
+/// The beginning of a text, at most so many bytes, in whole letters.
+pub fn cut_to(text: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    let bytes = std.bytes.of_str(text)
+    let n = most
+    while n > 0 && bytes[n] & 192 == 128 { n -= 1 }
+    text[0..n]
+}
 
 /// Bits, and whether as floating point: what a song is saved as when its file is like this.
 pub fn fitting(k: tags.Kind, flac: bool) -> (u8, bool) {

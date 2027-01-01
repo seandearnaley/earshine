@@ -132,6 +132,12 @@ pub fn Edits.save(e: Edits, folder: str) needs { std.sys.Fs } fails { std.sys.Io
 /// This song's row says that there is an edit.
 pub fn Edits.has(e: Edits, path: str) -> bool { e.cuts.any(|c| c.path == path && !c.aside) }
 
+/// The song of an edit that uses this file, is not that file's own, and is in no file of its own yet.
+pub fn Edits.user_of(e: Edits, path: str) -> Option<str> {
+    for c in e.cuts { if c.path != path && !c.saved && !c.aside && c.take.files.any(|f| f.path == path) { return .Some(c.path.clone()) } }
+    .None
+}
+
 /// All files that have to be looked at before this song's edit can come back.
 pub fn Edits.files_of(e: Edits, path: str) -> Vec<str> {
     let out: Vec<str> = [path.clone()]
@@ -157,7 +163,7 @@ pub fn Edits.find(mut e: Edits, path: str, now: [(str, Option<sound.Stamp>)]) ->
             let name = track_name(f)
             odd = if there == .None { "${name} is not there, so the edit of ${track_name(path)} cannot be shown." }
                 else if i == 0 { "${name} was changed by another program, so its edit no longer fits." }
-                else { "${name} was changed by another program, so the edit of ${track_name(path)} no longer fits." }
+                else { "${name} is another file now, so the edit of ${track_name(path)} no longer fits." }
             break
         }
         if odd == "" {

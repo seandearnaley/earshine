@@ -78,6 +78,7 @@ pub struct Editor {
     priv asked: Option<Close> = .None
     priv close: Option<Close> = .None
     priv count: u64 = 0
+    priv sought: f64 = 0.0            // how far the search for the loudest point is, once that is told
     priv grip: Option<f64> = .None    // where the handle under the waveform is held
     priv keep_left: u64 = 0
     priv wants: Option<Origin> = .None  // what the dialog was opened for
@@ -143,6 +144,9 @@ fn App.hide_editor(mut a: App) {
     a.ed.grip = .None
     a.player.alone = false
     a.aloud = "Editor closed"
+    a.fit()
+    // While the file is replaced nothing can be opened. `replaced` finds the place.
+    if a.ed.swaps() { return }
     if a.ed.hears {
         // The list plays the song's own file, from the same place in it.
         let rate = a.ed.cut.edit.rate().to_f64()
@@ -351,7 +355,12 @@ fn App.see(mut a: App, news: sound.Seen) {
             a.ed.close = .Some(Close { number, rev: c.rev, from, frames: c.frames, stereo: stereo.clone() })
             a.ed.drawn += 1
         }
-        .Peak { number, peak } => a.came(a.ed.cut.measured(number, peak, a.here()))
+        .Search { number, done } => if a.ed.cut.busy == .Some(.Measures { number }) { a.ed.sought = done }
+        .Peak { number, peak } => {
+            let rev = a.ed.rev
+            a.came(a.ed.cut.measured(number, peak, a.here()))
+            if a.ed.rev != rev { a.aloud = "Normalized. ${a.long_now()}" }
+        }
         .Failed { path, why } => {
             if path == a.ed.reading {
                 a.ed.reading = ""
@@ -473,11 +482,17 @@ priv fn App.drag_along(mut a: App, x: f64, grip: f64) {
 /// Every key of the editor, on the screen or not.
 fn App.edit_button(mut a: App, b: Button, by: look.By) {
     if b == .Edit { return a.show_editor() }
+    // The list has this one too.
+    if b == .StopSaving && !a.ed.cut.open { a.ed.stop = a.ed.saving is .Some(_); return }
     if !a.ed.cut.open || a.ed.why != "" { return }
     match b {
         .Closer => return a.stroke(.Zoom { by: NEARER * NEARER, around: .None })
         .Further => return a.stroke(.Zoom { by: 1.0 / NEARER / NEARER, around: .None })
-        .StopSaving => { a.ed.stop = a.ed.saving is .Some(_); return }
+        .StopSaving => {
+            a.ed.stop = a.ed.saving is .Some(_)
+            if a.ed.cut.busy is .Some(.Measures { .. }) { a.ed.cut.busy = .None }
+            return
+        }
         .NoSave => { a.ed.asks = .Nothing; return }
         _ => ()
     }
@@ -488,7 +503,10 @@ fn App.edit_button(mut a: App, b: Button, by: look.By) {
     }
     match b {
         .Act { act } => {
+            let rev = a.ed.rev
+            if act == .Copy { if a.ed.cut.edit.picked is .Some((x, y)) { a.aloud = "Copied, ${long_exact(y - x, a.ed.cut.edit.rate())}" } }
             a.came(a.ed.cut.act(act, a.here()))
+            if a.ed.rev != rev { a.aloud = "${told_act(act)}. ${a.long_now()}" }
             // Somebody may have written the other file since the copy.
             if act == .Paste { if a.ed.cut.clip is .Some(t) {
                 let files: Vec<str> = []
@@ -524,6 +542,16 @@ fn App.edit_button(mut a: App, b: Button, by: look.By) {
     }
 }
 
+/// For a screen reader, which sees no waveform.
+fn App.long_now(a: App) -> str { "The song is ${exact(a.ed.cut.edit.len(), a.ed.cut.edit.rate())} long." }
+
+fn told_act(act: Act) -> str {
+    match act {
+        .Trim => "Trimmed", .Copy => "Copied", .Cut => "Cut", .Paste => "Pasted", .Delete => "Deleted", .Normalize => "Normalized"
+        .FadeIn => "Faded in", .FadeOut => "Faded out", .Undo => "Undone", .Redo => "Done again", .StartOver => "As it was at first"
+    }
+}
+
 /// What a change came to.
 priv fn App.came(mut a: App, c: Came) {
     match c {
@@ -536,7 +564,10 @@ priv fn App.came(mut a: App, c: Came) {
             a.play_cut(std.num.min<u64>(at, a.ed.cut.edit.len()), a.ed.cut.edit.len())
             a.changed()
         }
-        .Measure { number, take, from, to } => a.ed.looks.push(.Peak { number: number.clone(), take: take.clone(), from: from.clone(), to: to.clone() })
+        .Measure { number, take, from, to } => {
+            a.ed.sought = 0.0
+            a.ed.looks.push(.Peak { number: number.clone(), take: take.clone(), from: from.clone(), to: to.clone() })
+        }
     }
 }
 
@@ -599,11 +630,14 @@ fn Editor.only_copy(e: Editor) -> str {
     let .Some(w) = e.weight(e.path) else { return "This song can only be saved as a copy." }
     let .Some(k) = w.kind else { return "This song can only be saved as a copy." }
     if k.form != .Wav && k.form != .Flac {
-        let kind = std.path.extension_in(std.path.host_flavor(), e.path) ?? ""
-        return "An ${std.text.ascii_upper_str(kind)} can only be saved as a copy."
+        let kind = std.text.ascii_upper_str(std.path.extension_in(std.path.host_flavor(), e.path) ?? "")
+        if kind == "" { return "A file without an ending can only be saved as a copy." }
+        // An M, an A: these are spelled.
+        return "${if kind.starts_with("A") || kind.starts_with("M") { "An" } else { "A" }} ${kind} can only be saved as a copy."
     }
     if k.channels > 2 { return "A song with more than two channels can only be saved as a copy." }
     if e.kept.locked { return "Earshine keeps no notes at the moment, so only a copy can be saved." }
+    if e.kept.user_of(e.path) is .Some(p) { return "Your edit of ${ui.tokens.fit(track_name(p), 24, .Right)} uses this song. Save that first, or save a copy." }
     ""
 }
 
@@ -611,7 +645,8 @@ fn Editor.only_copy(e: Editor) -> str {
 fn App.song_name(a: App) -> str {
     let own = std.path.host_flavor()
     let wav = if a.ed.weight(a.ed.path) is .Some(w) { w.kind is .Some(k) && k.form == .Wav } else { false }
-    std.path.join_in(own, std.path.parent_in(own, a.ed.path) ?? "", "${track_name(a.ed.path)} (edited).${if wav { "wav" } else { "flac" }}")
+    let end = " (edited).${if wav { "wav" } else { "flac" }}"
+    std.path.join_in(own, std.path.parent_in(own, a.ed.path) ?? "", "${sound.cut_to(track_name(a.ed.path), sound.LONGEST - end.len())}${end}")
 }
 
 /// What is saved when that is asked for now.
@@ -684,6 +719,7 @@ priv fn App.save_as(mut a: App, o: Origin, path: str, replaces: bool) {
         return a.say("The new file still waits for its name. Undo what you changed since, and replace again.")
     }
     a.ed.saving = .Some(move s)
+    a.fit()
     a.ed.works()
     a.ed.kept.note_draft(to, false)
     a.ed.due = true
@@ -749,6 +785,7 @@ fn App.hear_saving(mut a: App, news: sound.Saved) {
 priv fn App.end_saving(mut a: App, tidy: bool) {
     if a.ed.saving is .Some(s) { if tidy { a.ed.kept.end_draft(s.to) } }
     a.ed.saving = .None
+    a.fit()
     a.ed.stop = false
     a.ed.works()
     a.ed.due = true
@@ -782,6 +819,13 @@ fn App.let_go(mut a: App) {
 /// The original was replaced, or `why` not. `noted`: the next start tries once more.
 fn App.replaced(mut a: App, path: str, why: str, noted: bool) {
     let at = if a.player.ended { 0.0 } else { a.at }
+    // What was heard until now, and what is opened next: the old file or its edit, which is the new file.
+    let current = if a.player.now() is .Some(t) { t.path == path } else { false }
+    if current { if a.ed.saving is .Some(s) { if core.Edit.from(s.take.clone()) is .Some(e) {
+        let rate = e.rate().to_f64()
+        if why == "" && !a.ed.hears { at = e.from_file((at * rate).to_u64()).to_f64() / rate }
+        if why != "" && a.ed.hears && !a.ed.cut.open { at = e.to_file((at * rate).to_u64()).to_f64() / rate }
+    } } }
     a.ed.waits = if noted { a.ed.saving.clone() } else { .None }
     a.end_saving(why == "" || !noted)
     if noted { a.ed.kept.note_draft(path, true) }
@@ -1012,6 +1056,7 @@ fn App.words(a: App) -> Words {
         return Words { text: "Saving ${name}", done: .Some(s.done), keys }
     }
     if a.ed.why != "" { return Words {} }
+    if a.seeks_peak() { return Words { text: "Finding the loudest point", done: .Some(a.ed.sought), keys: [Key { name: "stop", words: "Stop", button: .StopSaving }] } }
     let cancel = Key { name: "cancel", words: "Cancel", button: .NoSave }
     match a.ed.asks {
         .How => {
@@ -1037,6 +1082,9 @@ fn App.words(a: App) -> Words {
     Words { strong: [exact(c.edit.len(), rate)], quiet: if a.ed.is_saved() { "Edited and saved" } else { "Edited, not saved" }, keys }
 }
 
+/// Only a long search is worth telling.
+fn App.seeks_peak(a: App) -> bool { a.ed.cut.busy is .Some(.Measures { .. }) && a.ed.sought > 0.0 }
+
 fn foot_strip(a: App, mut v: ui.View<Msg>, w: f32) {
     let it = a.words()
     let (strong, plain) = (look.font(look.STRONG, 15.0), look.font(look.PLAIN, 15.0))
@@ -1058,7 +1106,7 @@ fn foot_strip(a: App, mut v: ui.View<Msg>, w: f32) {
         }
     }
     if it.done is .Some(d) {
-        v.col("bar", ui.Box { w: .Hug, pad: ui.Insets { left: 330.0, top: 18.0 } }) { mut v => look.progress(mut v, "it", "Saved so far", d.to_f32(), 300.0) }
+        v.col("bar", ui.Box { w: .Hug, pad: ui.Insets { left: 330.0, top: 18.0 } }) { mut v => look.progress(mut v, "it", if a.seeks_peak() { "Looked through so far" } else { "Saved so far" }, d.to_f32(), 300.0) }
         v.row("percent", ui.Box { w: .Hug, pad: ui.Insets { left: 644.0, top: 11.0 } }) { mut v => piece(mut v, "it", "${(d * 100.0).to_u64()}%", plain, look.quiet()) }
     }
     question_keys(mut v, it.keys, w - 8.0 - keys_w + 6.0, 5.0)
@@ -1089,7 +1137,7 @@ priv const DEEDS: [(str, str, look.Icon, Act); 9] = [
 
 /// What can be done, below the panel: words in the wide window, icons in the narrow one.
 fn editor_keys(a: App, mut v: ui.View<Msg>, wide: bool, w: f32) {
-    let busy = a.ed.saving is .Some(_)
+    let busy = a.ed.saving is .Some(_) || a.seeks_peak()
     if !wide && (busy || a.ed.asks != .Nothing) { return narrow_question(a, mut v, w) }
     let at = a.here()
     v.row(if wide { "words" } else { "icons" }, ui.Box { h: .Fixed { pt: (if wide { look.WORD_KEY_H } else { ICON_KEY_H }) + look.KEY_SIDE }, gap: if wide { 5.0 } else { 4.0 } }) { mut v =>

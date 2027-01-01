@@ -287,7 +287,7 @@ test "normalize says why it did nothing" {
 }
 
 test "another change makes the answer worthless" {
-    for act in [Act.Delete, .FadeIn, .Undo, .Normalize] {
+    for act in [Act.Delete, .FadeIn, .Undo, .StartOver] {
         let c = with_part(2000, 6000)
         let _ = c.act(.FadeOut, 0)
         let .Measure { number, .. } = c.act(.Normalize, 0) else { assert false; return }
@@ -341,4 +341,33 @@ test "undo shows what it brings back" {
     c.scroll(-100000.0, 0)
     let _ = c.act(.Undo, 0)
     assert c.edit.picked == .Some((8000, 9000)) && c.view.x(8000) >= 0.0 && c.view.x(8000) <= 500.0
+}
+
+test "what was selected stays there when the song's sample rate is known" {
+    let c = Cutter.new(core.Edit.of("/m/song.wav", 44100, 441000))
+    c.fit(500.0)
+    c.zoom(2.0, 0.0, 0)
+    let _ = sweep(mut c, 100.0, 200.0, false, 0)
+    assert c.edit.picked == .Some((44100, 88200))
+    c.press(300.0, false, 0)
+    c.turn(310.0)
+    c.settle(core.Edit.of("/m/song.wav", 96000, 960000))
+    c.cancel()
+    assert c.edit.picked == .Some((96000, 192000)) && std.f64.abs(c.view.x(96000) - 100.0) < 0.01
+    // One that is still being dragged, too.
+    let d = Cutter.new(core.Edit.of("/m/song.wav", 44100, 441000))
+    d.fit(500.0)
+    d.press(100.0, false, 0)
+    d.turn(150.0)
+    d.settle(core.Edit.of("/m/song.wav", 96000, 960000))
+    d.turn(200.0)
+    assert d.edit.picked == .Some((192000, 384000))
+}
+
+test "normalize is not started again while it searches" {
+    let c = cutting()
+    assert c.act(.Normalize, 0) is .Measure { .. }
+    assert c.act(.Normalize, 0) == .Nothing { why: "" } && c.busy == .Some(.Measures { number: 1 })
+    let _ = sweep(mut c, 100.0, 200.0, false, 0)
+    assert c.act(.Normalize, 0) is .Measure { number: 2, .. }
 }
