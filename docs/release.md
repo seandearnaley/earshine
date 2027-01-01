@@ -29,6 +29,7 @@ Two things are public: the app's id (`release/id.txt`, for good, the same on the
 Release, started by hand under Actions, only tries the building. Nothing is signed or drafted then.
 
 GitHub's Windows computers have no graphics chip and no Vulkan. `ES_NO_CHIP` says so there, and the tests that look at a picture have nothing to do. On Linux Mesa draws without a chip, so they do run.
+The sound is also tested on Windows Server 2022, since each version of Windows has its own decoders.
 None of GitHub's computers has anybody who listens or looks: that stays with a person.
 
 `release/get.sh` fetches Blood, Inno Setup, the two sources and Apple's certificates. Each is known by its SHA-256, and so is every action by its commit.

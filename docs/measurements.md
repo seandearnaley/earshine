@@ -298,3 +298,15 @@ The limit was 25 MB.
 - **Mac:** tried from the read-only disk image on the computer that built it, not on a clean one.
 - **Mac, signed and approved by Apple** (2027-01-01): accepted in under half a minute, no remarks. macOS takes the image and the app as "Notarized Developer ID", also when marked as downloaded.
   Beam in the glass from the image: 1,054 pictures in 12 s, 109 MB, 0 gaps. The very first start took 2.8 s to the first sound, probably while macOS looked at the new app; ten more took 0.24 to 0.44 s.
+
+### M4A on different versions of Windows (2027-01-01)
+
+An M4A made by FFmpeg, and many others, say where the song starts. What Windows makes of that, in samples at 44.1 kHz with a start at 1024:
+
+| | Windows 11 (26100.9711) | Server 2022 (20348) | Server 2025 (26100) |
+|---|---|---|---|
+| The clock at the first sample | 0 | 1024 | -1024, shown as 0 |
+| The song began, before | exactly | 23 ms of silence first | 23 ms cut off |
+| The song begins, now | exactly | exactly | exactly |
+
+Every version gives all samples, so Earshine now measures how far the clock is off when it opens the file. Found by the first run of the tests on GitHub.
