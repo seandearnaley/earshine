@@ -14,6 +14,11 @@
 static HWND window;  // the player's
 static double points = 1;  // pixels in a point
 
+__attribute__((constructor)) static void prepare(void) {
+    // Blood's coloured letters need 32 MB of memory, and it only draws the list with them: the same window then has two kinds.
+    if (!GetEnvironmentVariableA("BLOOD_UI_CLEARTYPE", NULL, 0)) SetEnvironmentVariableA("BLOOD_UI_CLEARTYPE", "0");
+}
+
 static char *utf8(const wchar_t *w, size_t *len) {  // with its zero
     int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
     char *s = n > 0 ? malloc((size_t)n) : NULL;
