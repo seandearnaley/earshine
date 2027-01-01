@@ -1,0 +1,319 @@
+namespace core
+
+fn song() -> Edit { Edit.of("/a.wav", 44100, 1000) }
+fn piece(from: u64, len: u64) -> Piece { Piece { file: 0, from, len } }
+
+test "a new edit is the plain file" {
+    let e = song()
+    assert !e.changed() && e.len() == 1000
+    assert e.take() == Take { rate: 44100, files: [File { path: "/a.wav", frames: 1000 }], pieces: [piece(0, 1000)] }
+}
+
+test "deleting the middle leaves two pieces" {
+    let e = song()
+    assert e.delete(300, 500)
+    assert e.take().pieces == [piece(0, 300), piece(500, 500)]
+    assert e.len() == 800 && e.changed()
+    assert e.follow(700) == 500 && e.follow(400) == 300 && e.follow(100) == 100
+}
+
+test "trimming keeps the middle" {
+    let e = song()
+    assert e.trim(300, 500)
+    assert e.take().pieces == [piece(300, 200)]
+    assert e.follow(100) == 0 && e.follow(350) == 50 && e.follow(900) == 200
+    assert e.trim(50, 60) && e.take().pieces == [piece(350, 10)]
+}
+
+test "pasting puts a copy in, or in place of something" {
+    let e = song()
+    let c = e.part(100, 200)
+    assert !e.changed()
+    assert e.paste(900, 900, c)
+    assert e.take().pieces == [piece(0, 900), piece(100, 100), piece(900, 100)]
+    assert e.follow(950) == 1050 && e.follow(899) == 899
+    assert e.paste(0, 950, c)
+    assert e.take().pieces == [piece(100, 100), piece(150, 50), piece(900, 100)]
+    assert e.follow(40) == 40 && e.follow(500) == 100 && e.follow(950) == 100 && e.follow(960) == 110
+}
+
+test "a copy from another song brings its file along" {
+    let e = song()
+    let other = Edit.of("/b.wav", 44100, 500)
+    assert e.paste(1000, 1000, other.part(0, 500))
+    assert e.paste(0, 0, other.part(10, 20))
+    let t = e.take()
+    assert t.files.len() == 2 && t.files[1].path == "/b.wav"
+    assert t.pieces == [Piece { file: 1, from: 10, len: 10 }, piece(0, 1000), Piece { file: 1, from: 0, len: 500 }]
+}
+
+test "a paste from 48,000 to 44,100 has the nearest length" {
+    let e = song()
+    let other = Edit.of("/b.wav", 48000, 48000)
+    assert other.delete(100, 200)
+    assert e.paste(1000, 1000, other.part(0, 1100))
+    let t = e.take()
+    assert t.rate == 44100
+    assert t.files[1].frames == 44100
+    // 100 is 91.9 there, 200 is 183.8, 1,200 is 1,102.5
+    assert t.pieces == [piece(0, 1000), Piece { file: 1, from: 0, len: 92 }, Piece { file: 1, from: 184, len: 919 }]
+}
+
+test "one frame can be selected, deleted and pasted" {
+    let e = song()
+    let one = e.part(999, 1000)
+    assert e.delete(999, 1000) && e.len() == 999
+    assert e.paste(0, 0, one) && e.len() == 1000
+    assert e.take().pieces == [piece(999, 1), piece(0, 999)]
+    let tiny = Edit.of("/c.wav", 44100, 1)
+    assert !tiny.delete(0, 1) && !tiny.trim(0, 1)
+    assert tiny.fade(0, 1, false) && tiny.take().pieces[0].level(0) == 0.0
+}
+
+test "what cannot be done changes nothing" {
+    let e = song()
+    assert !e.delete(0, 1000)
+    assert !e.trim(0, 1000)
+    assert !e.delete(5, 5) && !e.delete(6, 5) && !e.delete(5, 1001) && !e.trim(1000, 1001)
+    assert !e.louder(0, 1000, 1.0) && !e.louder(0, 10, 0.0) && !e.louder(0, 10, std.f32.NAN)
+    assert !e.fade(7, 7, true)
+    assert !e.paste(1001, 1001, song().part(0, 1))
+    assert !e.start_over() && !e.undo() && !e.redo()
+    assert !e.changed()
+}
+
+test "cutting and pasting back is the plain file again" {
+    let e = song()
+    let c = e.part(300, 500)
+    assert e.delete(300, 500) && e.paste(300, 300, c)
+    assert e.take().pieces == [piece(0, 1000)] && !e.changed()
+}
+
+test "undo gives back exactly what was there" {
+    let e = song()
+    let was: Vec<Take> = [e.take()]
+    assert e.delete(300, 500)
+    was.push(e.take())
+    assert e.fade(0, 400, false)
+    was.push(e.take())
+    assert e.louder(100, 300, 0.5)
+    was.push(e.take())
+    for i in 0..3 { assert e.take() == was[3 - i]; assert e.undo() }
+    assert e.take() == was[0] && !e.undo()
+    for i in 1..4 { assert e.redo(); assert e.take() == was[i] }
+    assert !e.redo()
+}
+
+test "undo brings a place and the selection back" {
+    let e = song()
+    e.picked = .Some((300, 500))
+    assert e.delete(300, 500)
+    assert e.picked == .None
+    e.picked = .Some((10, 20))
+    assert e.undo()
+    assert e.picked == .Some((300, 500))
+    assert e.follow(300) == 500 && e.follow(299) == 299 && e.follow(600) == 800
+    assert e.redo()
+    assert e.picked == .Some((10, 20)) && e.follow(800) == 600
+}
+
+test "redo ends with the next change" {
+    let e = song()
+    assert e.delete(0, 10) && e.undo() && e.delete(0, 20)
+    assert !e.redo()
+    assert e.len() == 980
+}
+
+test "a failed change keeps redo" {
+    let e = song()
+    assert e.delete(0, 10) && e.undo() && !e.delete(0, 1000) && e.redo()
+}
+
+test "at most 200 steps back" {
+    let e = song()
+    for _ in 0..250 { assert e.delete(0, 1) }
+    let n: u64 = 0
+    while e.undo() { n += 1 }
+    assert n == 200 && e.len() == 950
+}
+
+test "starting over can be undone" {
+    let e = song()
+    assert e.delete(0, 500)
+    assert e.start_over() && !e.changed()
+    assert e.follow(100) == 600
+    assert e.undo() && e.len() == 500
+    assert e.follow(600) == 100 && e.follow(20) == 0
+}
+
+/// How loud every frame of an edit is.
+fn levels(e: Edit) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for p in e.take().pieces { for i in 0..p.len { out.push(p.level(i)) } }
+    out
+}
+
+test "a fade goes from nothing to all, softly" {
+    let e = song()
+    assert e.fade(100, 300, false)
+    let l = levels(e)
+    assert l[99] == 1.0 && l[100] == 0.0 && l[300] == 1.0
+    assert l[200] > 0.499 && l[200] < 0.501 && l[299] > 0.9999
+    for i in 101..300 { assert l[i] > l[i - 1] }
+    let out = song()
+    assert out.fade(100, 300, true)
+    let m = levels(out)
+    for i in 0..200 { assert m[299 - i] == l[100 + i] }
+    assert m[99] == 1.0 && m[300] == 1.0
+}
+
+test "a cut through a fade in a fade changes no loudness" {
+    let e = song()
+    assert e.fade(0, 800, false) && e.fade(200, 1000, true) && e.louder(300, 400, 0.5)
+    let was = levels(e)
+    assert e.delete(350, 360) && e.delete(700, 800)
+    let is = levels(e)
+    assert is.len() == 890
+    for i in 0..350 { assert is[i] == was[i] }
+    for i in 350..700 { assert is[i] == was[i + 10] }
+    for i in 700..890 { assert is[i] == was[i + 110] }
+}
+
+test "a place in the edit and in the file lead to each other" {
+    let e = song()
+    assert e.delete(300, 500)
+    assert e.to_file(299) == 299 && e.to_file(300) == 500 && e.to_file(800) == 1000
+    assert e.from_file(299) == 299 && e.from_file(500) == 300 && e.from_file(999) == 799 && e.from_file(1000) == 800
+    assert e.from_file(400) == 300
+    let other = Edit.of("/b.wav", 44100, 500)
+    assert e.paste(100, 100, other.part(0, 50))
+    assert e.to_file(120) == 100 && e.to_file(150) == 100 && e.to_file(99) == 99
+    assert e.from_file(100) == 150
+    assert e.paste(0, 0, other.part(0, 50))
+    assert e.to_file(20) == 0
+}
+
+fn bad(rate: u32, pieces: Vec<Piece>) -> bool {
+    Edit.from(Take { rate, files: [File { path: "/a.wav", frames: 1000 }], pieces: pieces.clone() }) == .None
+}
+
+test "only whole edits are taken over" {
+    let t = Take { rate: 44100, files: [File { path: "/a.wav", frames: 1000 }], pieces: [piece(0, 300), piece(500, 500)] }
+    assert Edit.from(t) is .Some(e) && e.len() == 800 && e.changed()
+    assert bad(0, [piece(0, 10)])
+    assert bad(44100, [])
+    assert bad(44100, [piece(0, 0)])
+    assert bad(44100, [piece(999, 2)])
+    assert bad(44100, [piece(u64.MAX, 2)])
+    assert bad(44100, [Piece { file: 1, from: 0, len: 1 }])
+    assert bad(44100, [Piece { file: 0, from: 0, len: 1, gain: 0.0 - 1.0 }])
+    assert bad(44100, [Piece { file: 0, from: 0, len: 10, fades: [Fade { at: 5, all: 10, out: false }] }])
+}
+
+/// The same edits on a plain list: which frame, and how loud.
+struct Plain { frames: Vec<(u64, f64)> }
+
+fn same(e: Edit, p: Plain) -> bool {
+    if e.len() != p.frames.len() { return false }
+    let i: u64 = 0
+    for piece in e.take().pieces {
+        for k in 0..piece.len {
+            let (frame, level) = p.frames[i]
+            let off = piece.level(k) - level
+            if piece.from + k != frame || off > 0.0001 || off < -0.0001 { return false }
+            i += 1
+        }
+    }
+    true
+}
+
+fn three(a: [(u64, f64)], b: [(u64, f64)], c: [(u64, f64)]) -> Vec<(u64, f64)> {
+    let out = a.to_vec()
+    for x in b { out.push(x) }
+    for x in c { out.push(x) }
+    out
+}
+
+fn random_edits(seed: u64) -> bool {
+    let rng = std.rand.seeded(seed)
+    let e = Edit.of("/a.wav", 44100, 2000)
+    let p = Plain { frames: [(i, 1.0) for i in 0..2000u64] }
+    let clip = e.part(0, 100)
+    let held: Vec<(u64, f64)> = [(i, 1.0) for i in 0..100u64]
+    let all: Vec<Vec<(u64, f64)>> = [p.frames.clone()]
+    for _ in 0..50 {
+        let n = e.len()
+        let a = rng.next() % n
+        let b = a + 1 + rng.next() % (n - a)
+        let done = match rng.next() % 7 {
+            0 => {
+                if b - a > n / 2 { b = a + 1 }
+                p.frames = three(p.frames[0..a], [], p.frames[b..n])
+                e.delete(a, b)
+            }
+            1 => {
+                if b - a == n || b - a < 200 { false } else {
+                    p.frames = p.frames[a..b].to_vec()
+                    e.trim(a, b)
+                }
+            }
+            2 => {
+                p.frames = three(p.frames[0..a], held, p.frames[a..n])
+                e.paste(a, a, clip)
+            }
+            3 => {
+                p.frames = three(p.frames[0..a], held, p.frames[b..n])
+                e.paste(a, b, clip)
+            }
+            4 => {
+                for i in a..b { p.frames[i].1 *= 0.9 }
+                e.louder(a, b, 0.9)
+            }
+            5 => {
+                let all = (b - a).to_f64()
+                for i in a..b { p.frames[i].1 *= 0.5 - 0.5 * std.f64.cos(std.f64.PI * (i - a).to_f64() / all) }
+                e.fade(a, b, false)
+            }
+            _ => {
+                clip = e.part(a, b)
+                held = p.frames[a..b].to_vec()
+                false
+            }
+        }
+        if done { all.push(p.frames.clone()) }
+        if !same(e, p) { return false }
+    }
+    for k in 1..all.len() {
+        if !e.undo() || !same(e, Plain { frames: all[all.len() - 1 - k].clone() }) { return false }
+    }
+    if e.undo() || e.changed() { return false }
+    for k in 1..all.len() {
+        if !e.redo() || !same(e, Plain { frames: all[k].clone() }) { return false }
+    }
+    true
+}
+
+test "a thousand random changes" {
+    for seed in 1..21u64 { std.test.assert_eq("seed ${seed}", random_edits(seed), true) }
+}
+
+test "an edit cannot grow without end" {
+    let e = Edit.of("/a.wav", 1000, 80000000)  // 22 hours
+    assert !e.paste(0, 0, e.part(0, 80000000)) && !e.changed()
+    let many = Edit.of("/a.wav", 44100, 100000)
+    for i in 0..9999 { assert many.delete(i * 2 + 1, i * 2 + 2) }
+    assert many.take().pieces.len() == 10000
+    assert !many.delete(50001, 50002)
+    assert many.delete(0, 2)
+}
+
+test "editing stays quick with 10,000 pieces" {
+    provide { std.sys.Host } {
+        let e = Edit.of("/a.wav", 44100, 100000)
+        for i in 0..9990 { assert e.delete(i * 2 + 1, i * 2 + 2) }
+        let begun = std.sys.Clock.now()
+        for i in 0..10 { assert e.louder(5000, 5001 + i, 0.5) }
+        let took = (std.sys.Clock.now() - begun) / 1000000
+        std.test.assert_eq("10 edits took ${took} ms", took < 1000, true)  // 5 ms each when optimised, more in a test
+    }
+}
