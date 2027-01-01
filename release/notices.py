@@ -197,7 +197,8 @@ def write(args):
             "You may replace them with your own. Their source, and how they were built, lie beside each download of Earshine.",
             read(given["ffmpeg"]))
     chapter("The start of an AppImage", "https://github.com/AppImage/type2-runtime\n\nOnly Earshine's AppImage contains it, unchanged. The LGPL is the one above.",
-            read(ROOT / "release/appimage-LICENSE.txt"))
+            "libfuse is one of its parts, and its source lies beside each download of Earshine. How the start is built from it is at the address above.",
+            read(ROOT / "release/appimage-LICENSE.txt"), read(ROOT / "release/appimage-parts.txt"))
     chapter("wgpu-native: draws the visuals", "https://github.com/gfx-rs/wgpu-native, with small changes of ours (tools/*.patch)", read(WGPU / "LICENSE.MIT"))
     chapter("The Rust standard library",
             "https://www.rust-lang.org\nCopyright The Rust Project Developers (https://thanks.rust-lang.org), under the Apache licence at the end.\n"
