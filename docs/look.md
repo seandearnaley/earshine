@@ -96,7 +96,7 @@ Wide from 700 pt of width and 480 of height, narrow below. The window opens at 8
 - A row: number (right-aligned at 38, further right from 1,000 tracks on), title (42% of the width), artist, length. The list's own edge is 14.
 - The scrollbar lies in the list's right edge: 6 wide, 4 from the edges, `slot` coloured, at least 28 long.
   It is there when the list is longer than its place.
-- A visual fills the glass (see The visualizer). Later, stage 5's editor takes the place of the list. The keys stay where they are.
+- A visual fills the glass (see The visualizer). The editor takes the place of the list (see The editor). The keys stay where they are.
 
 ## Shapes
 
@@ -185,6 +185,43 @@ list is as it was. From full screen T brings the picture back to where it was be
 - **Nothing to set:** "Corona has nothing to set." in the middle. One that cannot be shown says why there.
 - **The keys of the list** do nothing meanwhile, and dropped files go to its end.
 
+## The editor
+
+It takes the place of the list. The glass, the position bar and the keys stay where they are, and show the edit: its length and its place.
+Pictures: [wide](look/editor/drawn-wide.png), [narrow](look/editor/drawn-narrow.png), [all states](look/editor/drawn-states.png).
+
+| | 880x600 | 560x360 |
+|---|---|---|
+| ruler with the times | 22 high | 22 high |
+| strip at the foot: what is selected, and what can be done with it | 42 high | not there. Questions and the saving stand where the keys were |
+| keys below | words | icons, 38x28 |
+
+- **It shows the playing track,** and the music stops at the song's end while it is open. Next and Previous take the editor along.
+- **The waveform** is `ink`. With a selection, the rest is `quiet`. It goes along with the music, unless someone looks elsewhere or sees less than 2 s.
+- **A selection** has an edge with a small grip on each side, which can be dragged. The grey handle at the bottom moves along the song and is there when not all of it is shown.
+- **The strip** says the exact times of the selection and its length, or the song's length and "Edited, not saved" or "Edited and saved".
+- **Keys that can do nothing now** are dimmed, and screen readers say so.
+- **Nothing is asked when it closes.** Edits stay, also after Earshine was closed. The list plays the original, and its row says "Edited" before the length.
+- **Save** asks "Save a copy, or replace the original?" Replacing asks once more: "Replace “Ripples”? The old file goes to the Trash." Cancel has the focus there, so Enter does no harm.
+  What cannot be replaced, such as an MP3, says why and offers the copy.
+- **While a song is saved** the strip shows how far it is, with "Stop". The music plays on, and nothing can be changed until it is done.
+- **A track that cannot be read:** "This track cannot be edited", and why, in the middle.
+
+| Keys in the editor | |
+|---|---|
+| E | open and close it |
+| a click, a drag in the waveform | the position, a selection. Shift+click moves its nearer end |
+| `[`, `]` | the selection begins or ends where the music is |
+| Shift+Left, Shift+Right | the selection shorter or longer, by what one point shows |
+| Enter | play the selection once |
+| Up, Down, or Cmd or Ctrl with the wheel | closer, further. Down to single frames |
+| the wheel, Page Up, Page Down, Home, End | along the song |
+| Cmd or Ctrl with A, C, X, V, Z | select all, copy, cut, paste, undo. Redo is Shift with Z, or Y |
+| Cmd or Ctrl with T, N, S | trim, normalize, save |
+| Cmd or Ctrl with Left, Right | fade in, fade out. Without a selection: up to the position, or from it to the end |
+| Delete or Backspace | delete the selection |
+| Escape | take the selection away, then close |
+
 ## When there is nothing, or something is wrong
 
 - **Empty list:** in its middle "Nothing to play yet" (18, semibold), "Drop music files or a folder here, or add them:" and the keys
@@ -212,6 +249,7 @@ list is as it was. From full screen T brings the picture back to where it was be
 | Delete or Backspace, Alt+Up, Alt+Down | remove, move the selection |
 | Cmd or Ctrl with A, Z, O, Shift+O, S | select all, undo, add files, add a folder, save the playlist |
 | F, W, X, Shift+X, L, C, T | the visualizer, see there |
+| E | the editor, see there for its own keys |
 | Escape | leave full screen, close the settings, give up a drag, stop finding |
 | Tab, Shift+Tab | to the next control or the one before. There Space and Enter press it |
 | on a bar: arrows, Page Up, Page Down, Home, End | 5 s or 5%, 30 s or 20%, the start, the end |

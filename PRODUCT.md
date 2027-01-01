@@ -84,10 +84,12 @@ They are not meant to be equal parts.
   - delete the selection
   - normalize
   - fade in and fade out
+- It saves as WAV or FLAC. An MP3 or M4A can only be saved as a new file, since saving those formats again would lose quality.
+- The original is never overwritten unless the user chooses to replace it. It asks once, and the old file goes to the wastebasket. Where there is none, nothing is replaced.
+- Edits that were not saved are kept, without a question when Earshine closes. The list plays the original.
 
-**Proposed**
+**Proposed**, and built so in stage 5
 - Undo and redo for every edit.
-- Never overwrite the original file unless the user explicitly chooses to.
 
 ## Platforms, windows and release
 

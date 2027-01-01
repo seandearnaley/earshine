@@ -246,3 +246,32 @@ made from a text of its own and counts every point of the picture. That costs th
 | Beam, before / now | 3.8 / 5.3 | 7.4 / 8.1 | 3.3 / 4.4 |
 
 The limits are 6 on the Mac and 12 on the Intel chip. On the Windows PC one run in three was about 0.8 higher, before and now. Both ways around it were tried at 1280x720 on all three: at most 3.
+
+## Stage 5, 2027-01-01
+
+The M1 Pro Mac, the Ubuntu computer and the Windows PC (i7, NVIDIA). A song of 4 minutes at 44,100 Hz, silent. The PC was used through a remote session: **no visual runs there, and only 32 pictures
+a second are shown,** so what depends on its own screen is still to be measured.
+
+| | macOS | Linux | Windows | Limit |
+|---|---|---|---|---|
+| Gaps in 60 s of cutting, pasting, fading, undoing and two saves | 0, with Beam | 0, with Beam | 0, no visual | 0 |
+| Memory with the editor open, no visual | 76 MB | 67 MB | **102 MB** | 100 MB |
+| Memory with the editor open and Beam on the glass | 115 MB | 80 MB | not measured | 150 MB |
+| First sound with 100 kept edits | 191 to 215 ms | 59 to 61 ms | 145 to 146 ms | 1 s |
+| The whole waveform, slowest of WAV, FLAC, MP3, M4A | 317 ms | 163 ms | 793 ms | 2 s |
+| Saving it, while it plays, without gaps | 560 ms | 620 ms | 1,289 ms | 3 s |
+| A change is heard | within 0.1 s | within 0.1 s | within 0.1 s | 0.1 s |
+| Scrolling in the editor, 99 of 100 pictures within | 10.3 ms, with Beam 11.8 | 8.8 ms, with Beam 12.3 | not measured | 16.7 ms |
+| Size of the program | 9.4 MB | 5.1 MB | 5.4 MB | |
+
+- **Windows is 2 MB over its limit** with the editor open. The same PC, one version after the other, three times each, playing without the editor: 97 MB with stage 4, 98 MB now. The editor adds 1 MB when
+  it opens and up to 4 MB in use. So most of it was there before.
+- **Do cuts click?** Tried again with Earshine's own reader: 2,400 places in 12 real songs. A place counts when it sticks out from the music around it: 35 with our cut, 31 with no cut at all. The limit was 41.
+- **Replacing the song that is playing** works on all three without a gap. No part is left behind, and the old file lies in the wastebasket.
+- **One slow moment without an explanation:** one turn of the window took 1.3 s on the Mac, in a run where five Earshines were started together. Four more runs of the same by itself had 59 ms at most.
+
+### A crash on Windows that was older than the editor
+
+Closing a visual while the computer was very busy could end the program: a thread of NVIDIA's driver (582.78) began to run after everything it needed was gone. Ten busy loops on the 8 cores show it each time.
+Earshine now keeps the way to the driver (the Vulkan instance) open until it ends, and only gives back the graphics card itself. Under the same load all 12 runs that closed it ended
+in the crash (2 with the old version, 10 with a first try at a cure), and none of the 13 with the version that keeps it. The memory of a visual is still given back when it is closed.
