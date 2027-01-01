@@ -100,7 +100,7 @@ Known flaws are mended before strangers see them.
 - [ ] **Step 1:** Draw three icons, each at 1024, 64, 32 and 16 pixels, in the Dock, the taskbar and a file list, light and dark. No music note, no lightning bolt, nothing of Winamp or Blood
 - [ ] **Step 2:** Draw "About Earshine" in the place of the list: the version, "Made with Blood", the licences to scroll through, where lists and visuals are kept, and the address of the page. It opens with F1 and with a small key beside the track count
 - [ ] **Step 3:** Send both to the owner. **Their panel and icon files wait for the answer**
-- [ ] **Step 4:** `art/make_icons.py` makes `.icns`, `.ico` (16 to 256) and PNGs from the one drawing; small sizes are drawn by themselves, not shrunk. Commit `feat: the icon`
+- [x] **Step 4:** `art/make_icons.py` makes `.icns`, `.ico` (16 to 256) and PNGs from the one drawing; small sizes are drawn by themselves, not shrunk. Commit `feat: the icon`
 
 ### Task 3: Opened by double click
 

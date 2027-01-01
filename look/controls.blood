@@ -518,4 +518,7 @@ pub fn patch<Msg>(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32,
 }
 
 /// A thin line, as between two parts of a list.
+/// An upright line between two parts.
+pub fn divider<Msg>(mut v: ui.View<Msg>, key: str, x: f32, y: f32, h: f32) { at(mut v, key, x, y, 1.0, h, ui.Style { bg: .Some(hex(0xc5cdd2)) }) }
+
 pub fn rule<Msg>(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32) { at(mut v, key, x, y, w, 1.0, ui.Style { bg: .Some(selected()) }) }

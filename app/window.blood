@@ -48,9 +48,9 @@ pub enum Msg {
     Tune { row: u64, part: u64, turn: look.Turn }
     /// Back to its default.
     Untune { row: u64, by: look.By }
-    /// The settings are scrolled, while the handle is held at `grip` or without one.
+    /// The settings or About are scrolled, while the handle is held at `grip` or without one.
     PanelTo { top: f64, grip: Option<f64> }
-    /// Tab goes to a setting that is out of view.
+    /// Tab goes to a control of theirs that is out of view.
     Reach { id: ui.Id, top: f64 }
     Chip { news: Chip }
     /// Something is new in the folders with visuals.
@@ -85,7 +85,7 @@ pub enum Msg {
 /// settings, `Reveal` shows the visual's folder, and `Pick` is one of a setting's keys. From `Edit` on they are for the editor: `Edit`
 /// opens and closes it, `Hear` plays the selection, and `SaveEdit` asks how to save, which those after it answer.
 @derive(Copy, Eq, Show)
-pub enum Button { Previous, Play, Stop, Next, Shuffle, Repeat, Files, Folder, Save, Enough, Full, Own, Small, Another, Earlier, Visuals, Calm, Settings, Done, Reset, Reveal, Pick { row: u64, to: u64 }, Edit, Act { act: Act }, Hear, Closer, Further, SaveEdit, SaveCopy, Replace, Sure, NoSave, StopSaving }
+pub enum Button { Previous, Play, Stop, Next, Shuffle, Repeat, Files, Folder, Save, Enough, Full, Own, Small, Another, Earlier, Visuals, Calm, Settings, Done, Reset, Reveal, Pick { row: u64, to: u64 }, Edit, Act { act: Act }, Hear, Closer, Further, SaveEdit, SaveCopy, Replace, Sure, NoSave, StopSaving, About, ShowLists, ShowVisuals, CopyAddress, CopyLicences }
 
 @derive(Copy, Eq, Show)
 pub enum Bar { Place, Volume }
@@ -131,6 +131,9 @@ pub struct App {
     pub trials: Trials = Trials {}
     pub tune: Tune = Tune {}
     pub panel: Panel = Panel {}
+    pub about: About = About {}
+    /// Text for the clipboard, and what to say once it is there.
+    pub copies: Option<(str, str)> = .None
     pub ed: Editor = Editor.new(Edits {})
     /// Dots to a point.
     pub scale: f32 = 1.0
@@ -666,6 +669,8 @@ fn take(mut a: App, m: Msg) {
                 .Folder => on(mut a, .Ask { dialog: .Folder })
                 .Save => on(mut a, .Ask { dialog: .Save })
                 .Edit | .Act { .. } | .Hear | .Closer | .Further | .SaveEdit | .SaveCopy | .Replace | .Sure | .NoSave | .StopSaving => a.edit_button(button, by)
+                .About | .ShowLists | .ShowVisuals | .CopyAddress | .CopyLicences => a.about_button(button)
+                .Done => if a.about.open { a.hide_about() } else { a.look_at(button) }
                 _ => a.look_at(button)
             }
         }
@@ -696,12 +701,17 @@ fn take(mut a: App, m: Msg) {
             a.untune(.Some(row))
         }
         .PanelTo { top, grip } => {
-            if a.panel.grip != .None && grip == .None { a.loose = true }
+            if (a.panel.grip != .None || a.about.grip != .None) && grip == .None { a.loose = true }
+            if a.about.open {
+                a.about.top = top
+                a.about.grip = grip
+                return
+            }
             a.panel.top = top
             a.panel.grip = grip
         }
         .Reach { id, top } => {
-            a.panel.top = top
+            if a.about.open { a.about.top = top } else { a.panel.top = top }
             a.reach = .Some(id)
         }
         .Stop => {
@@ -905,7 +915,7 @@ fn in_order(paths: [str]) -> Vec<str> {
 }
 
 /// The list is in view, and nothing in its place.
-fn App.lists(a: App) -> bool { !a.panel.open && !a.ed.cut.open }
+fn App.lists(a: App) -> bool { !a.panel.open && !a.about.open && !a.ed.cut.open }
 
 priv fn App.hover(mut a: App, y: f32) {
     let _ = a.list.on(.Hover { y: (y - list_place(a.w(), a.h()).y).to_f64() }, a.player.list.ids())
@@ -994,12 +1004,11 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         v.row("keys", ui.Box { h: .Fixed { pt: s.key_h + look.KEY_SIDE }, gap: look.KEY_GAP }) { mut v => buttons(a, mut v, s) }
         gap(mut v, "c", s.after_keys - look.KEY_SIDE)
         let last: Option<Msg> = .None
-        if a.panel.open { last = settings_panel(a, mut v, s.wide, place.w, place.h) } else if a.ed.cut.open {
+        if a.panel.open { last = settings_panel(a, mut v, s.wide, place.w, place.h) } else if a.about.open { about_panel(a, mut v, s.wide, place.w, place.h) } else if a.ed.cut.open {
             editor_panel(a, mut v, s.wide, place.w, place.h - (if s.wide { 0.0 } else { NARROW_KEYS }))
             gap(mut v, "d", if s.wide { 10.0 } else { 8.0 })
             editor_keys(a, mut v, s.wide, place.w)
         } else { list_panel(a, mut v, place.w, place.h) }
-        // An empty list has these buttons itself.
         if s.wide && a.panel.open {
             gap(mut v, "d", 10.0)
             v.row("words", ui.Box { h: .Fixed { pt: look.WORD_KEY_H + look.KEY_SIDE }, gap: 6.0 }) { mut v =>
@@ -1007,9 +1016,18 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
                 v.space()
                 look.word_button(mut v, "done", "Done", "Done") { by => .Press { button: .Done, by } }
             }
-        } else if s.wide && a.lists() && a.player.list.len() > 0 {
+        } else if s.wide && a.about.open {
+            gap(mut v, "d", 10.0)
+            v.row("words", ui.Box { h: .Fixed { pt: look.WORD_KEY_H + look.KEY_SIDE }, gap: 6.0 }) { mut v => about_words(mut v) }
+        } else if s.wide && a.lists() {
             gap(mut v, "d", 10.0)
             v.row("words", ui.Box { h: .Fixed { pt: look.WORD_KEY_H + look.KEY_SIDE }, gap: 6.0 }) { mut v =>
+                // An empty list has these buttons itself.
+                if a.player.list.len() == 0 {
+                    v.space()
+                    about_key(mut v)
+                    return
+                }
                 look.word_button(mut v, "files", "Add files", "Add files") { by => .Press { button: .Files, by } }
                 look.word_button(mut v, "folder", "Add folder", "Add folder") { by => .Press { button: .Folder, by } }
                 look.word_button(mut v, "save", "Save playlist", "Save playlist") { by => .Press { button: .Save, by } }
@@ -1017,10 +1035,14 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
                 if a.player.now() == .None { look.off_key(mut v, "edit", "Edit song", "Edit song", look.word_key_w(mut v, "Edit song"), look.WORD_KEY_H, .Press { button: .Edit, by: .Pointer }) } else { look.word_button(mut v, "edit", "Edit song", "Edit song") { by => .Press { button: .Edit, by } } }
                 let plain = v.style(ui.Style { font: look.font(look.PLAIN, 15.0), color: .Some(look.ink()), text_align: .Some(.Right) })
                 v.text_box("count", a.summary(), .Fill, .Fixed { pt: look.WORD_KEY_H }, plain)
+                v.spacer("aside", .Fixed { pt: 2.0 }, .Fixed { pt: 1.0 })
+                about_key(mut v)
             }
         }
     }
 }
+
+fn about_key(mut v: ui.View<Msg>) { look.word_key(mut v, "about", "?", "About Earshine", 30.0, look.WORD_KEY_H, .None) { by => .Press { button: .About, by } } }
 
 fn gap(mut v: ui.View<Msg>, key: str, pt: f32) { v.spacer(key, .Fill, .Fixed { pt }) }
 
@@ -1030,11 +1052,12 @@ fn keys(a: App, mut v: ui.View<Msg>) {
     let alt = ui.Mods { opt: true }
     let cmd = ui.Mods { cmd: true }  // Ctrl on Linux and Windows
     v.key(.Space, plain, .Press { button: .Play, by: .Key })
+    v.key(.F { n: 1 }, plain, .Press { button: .About, by: .Key })
     v.key(.Left, plain, .Skip { by: 0.0 - SKIP })
     v.key(.Right, plain, .Skip { by: SKIP })
-    // Behind the settings or the editor nobody sees what happens to the list.
+    // Behind the settings, About or the editor nobody sees what happens to the list.
     let list = a.lists()
-    let edits = a.ed.cut.open && !a.panel.open
+    let edits = a.ed.cut.open && !a.panel.open && !a.about.open
     if edits { editor_strokes(a, mut v) }
     if list {
         for (key, to) in GOES {
@@ -1070,7 +1093,7 @@ fn keys(a: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: '-' }, mods, .Louder { by: 0.0 - LOUDER })
     }
     v.key(.Char { ch: '=' }, plain, .Louder { by: LOUDER })
-    if a.picture() == .Some(.Full) { v.key(.Escape, plain, .Press { button: .Small, by: .Key }) } else if a.panel.open { v.key(.Escape, plain, .Press { button: .Done, by: .Key }) } else if edits { v.key(.Escape, plain, .Edit { stroke: .Less }) } else if a.list.held() { v.key(.Escape, plain, .List { event: .Cancel }) } else if a.lookups.len() > 0 { v.key(.Escape, plain, .Press { button: .Enough, by: .Key }) }
+    if a.picture() == .Some(.Full) { v.key(.Escape, plain, .Press { button: .Small, by: .Key }) } else if a.panel.open || a.about.open { v.key(.Escape, plain, .Press { button: .Done, by: .Key }) } else if edits { v.key(.Escape, plain, .Edit { stroke: .Less }) } else if a.list.held() { v.key(.Escape, plain, .List { event: .Cancel }) } else if a.lookups.len() > 0 { v.key(.Escape, plain, .Press { button: .Enough, by: .Key }) }
 }
 
 const LETTERS: [(u32, Button); 7] = [('e', .Edit), ('f', .Full), ('w', .Own), ('x', .Another), ('l', .Visuals), ('c', .Calm), ('t', .Settings)]

@@ -126,6 +126,7 @@ fn App.show_editor(mut a: App) {
     if a.ed.cut.open { return }
     if a.player.now() == .None { return a.say("There is no song to edit. Add one first.") }
     if a.panel.open { a.hide_settings() }
+    if a.about.open { a.hide_about() }
     let _ = a.list.on(.Cancel, a.player.list.ids())
     a.ed.cut.open = true
     a.ed.cut.fit(list_place(a.w(), a.h()).w.to_f64())

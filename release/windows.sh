@@ -9,6 +9,7 @@ dir="$out/Earshine-$version-windows-x64"
 rm -rf "$dir" && mkdir -p "$dir"
 cp app/earshine.exe visual/wgpu/wgpu_native.dll LICENSE NOTICES.txt "$dir/"
 cp -R look/fonts visuals "$dir/"
+cp art/icons/256.png "$dir/earshine.png" # for About
 # Windows does not bring this one, and Microsoft offers it for laying it beside a program.
 studio="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)"
 cp "$(ls "$(cygpath "$studio")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT/vcruntime140.dll | sort -V | tail -1)" "$dir/"

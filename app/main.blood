@@ -119,6 +119,8 @@ fn run(o: Options) -> u8
     let ours = near_program(["visuals", "../Resources/visuals", "../../share/earshine/visuals", "../visuals"], "") ?? ""
     let theirs = if o.visuals != "" { whole_paths([o.visuals.clone()])[0].clone() } else if folder == "" { "" } else { std.path.join_in(std.path.host_flavor(), folder, "visuals") }
     visual.make_folder(theirs)
+    a.about.lists = folder.clone()
+    a.about.visuals = theirs.clone()
     let places = visual.find(ours, theirs)
     a.eyes.offer(places)
     if o.visual is .Some(v) { a.eyes.begin(v.0, v.1) }
@@ -412,6 +414,14 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             picture = a.art.number
             show_cover(mut r, mut a)
         }
+        if a.about.open && !a.about.there { fill_about(mut r, mut a) }
+        if a.copies is .Some((text, said)) {
+            let ok = false
+            let _ = r.with_window(.Main) { mut w => ok = w.clipboard_write(text) }
+            a.say(if ok { said } else { "It could not be copied." })
+            a.aloud = a.message.clone()
+            a.copies = .None
+        }
         pass_on(mut a, l)
         // Nothing is drawn while nothing shown has changed. What is dragged scrolls as smoothly as the screen can.
         paint.turn(mut a, mut r, sound.Out.now())
@@ -461,6 +471,7 @@ fn Slow.turn(mut s: Slow, ms: f64, id: str) {
 }
 
 fn button_of(key: str) -> Button {
+    if key == "?" { return .About }
     for (ch, button) in LETTERS { if key.byte(0).to_u32() == ch { return button } }
     if key == "n" { return .Next }
     .Small
@@ -490,7 +501,7 @@ fn where_all_is(a: App, r: ui.app.Runner<Win, Msg>) -> str needs { ui.WindowHost
     let main = desk.window(false)
     let size = if r.window(.Visual) is .Some(w) { " ${w.w}x${w.h} at scale ${w.scale}" } else { "" }
     let at = if a.eyes.at is .Some(p) { " at ${p.0},${p.1}" } else { "" }
-    "${what} ${a.eyes.id} (${a.eyes.name})${if a.eyes.broken == "" { "" } else { " broken: ${a.eyes.broken}" }}${if a.eyes.calm() { ", calm" } else { "" }}${if a.panel.open { ", settings" } else { "" }}${if a.ed.cut.open { ", editor" } else { "" }}; player${flags(main)}; own${flags(own)}${size}${at}; pointer ${a.eyes.pointer()}, awake ${a.awake()}"
+    "${what} ${a.eyes.id} (${a.eyes.name})${if a.eyes.broken == "" { "" } else { " broken: ${a.eyes.broken}" }}${if a.eyes.calm() { ", calm" } else { "" }}${if a.panel.open { ", settings" } else { "" }}${if a.ed.cut.open { ", editor" } else { "" }}${if a.about.open { ", about" } else { "" }}; player${flags(main)}; own${flags(own)}${size}${at}; pointer ${a.eyes.pointer()}, awake ${a.awake()}"
 }
 
 fn flags(w: desk.Window) -> str { "${if w.there { "" } else { " not there" }}${if w.full { " full" } else { "" }}${if w.hidden { " hidden" } else { "" }}" }
@@ -510,6 +521,22 @@ fn show_cover(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost 
     }
     a.art.image = new
     a.changes += 1
+}
+
+/// The licences and the icon, which lie beside the program.
+fn fill_about(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
+    a.about.read(licence("LICENSE"), licence("NOTICES.txt"))
+    a.changes += 1
+    let icon = near_program([".", "../Resources", "../../share/icons/hicolor/256x256/apps"], "earshine.png") ?? near_program(["../art/icons"], "256.png") ?? ""
+    let side = std.f32.round(ICON * std.num.max<f32>(a.scale, 1.0)).to_u32()
+    let rgba = small_picture(std.sys.Fs.read(icon) ?? [], side)
+    if rgba.is_empty() { return }
+    let _ = r.with_window(.Main) { mut w => a.about.image = w.replace_image(a.about.image, rgba, side.to_u64(), side.to_u64()) }
+}
+
+fn licence(file: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let .Some(path) = near_program([".", "../Resources", "../../share/doc/earshine", ".."], file) else { return "" }
+    std.sys.Fs.read_text(path) ?? ""
 }
 
 /// The faces, and where their files are: beside the program, or in the folder it was built from.

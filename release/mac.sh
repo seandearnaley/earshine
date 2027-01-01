@@ -17,6 +17,7 @@ plutil -lint -s "$app/Contents/Info.plist"
 strip -S -x -o "$app/Contents/MacOS/Earshine" app/earshine
 cp -R look/fonts visuals LICENSE NOTICES.txt "$app/Contents/Resources/"
 if [ -f art/icons/Earshine.icns ]; then cp art/icons/Earshine.icns "$app/Contents/Resources/"; else echo "without an icon"; fi
+cp art/icons/256.png "$app/Contents/Resources/earshine.png" # for About
 xattr -cr "$app"
 # The strict rules, and no exception from them.
 if [ "$sign" = - ]; then stamp=--timestamp=none; else stamp=--timestamp; fi

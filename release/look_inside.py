@@ -146,7 +146,7 @@ def main():
             pe(name, data, shipped)
         if f.name.lower() in ("earshine", "earshine.exe") and not data.startswith(b"#!"):
             programs.append(f)
-    for need in ("LICENSE", "NOTICES.txt"):
+    for need in ("LICENSE", "NOTICES.txt", "earshine.png"):
         if need not in shipped:
             bad(need, "is missing")
     if len(programs) != 1:
