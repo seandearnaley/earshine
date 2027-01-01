@@ -123,7 +123,7 @@ A visual is a folder: a shader, an optional script, and a name. Drop it in and i
 
 ### Stage 5: The editor
 
-Detailed in [stage-5-editor.md](plans/stage-5-editor.md), which waits for the owner's approval.
+Detailed in [stage-5-editor.md](plans/stage-5-editor.md), approved by the owner on 2027-01-01 with all six of its suggestions.
 
 Edits are kept as a list of instructions ("use this stretch, fade it"), so the original file is never touched and undo is instant.
 
