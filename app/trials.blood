@@ -14,8 +14,10 @@ pub struct Trial {
 /// What the task beside the window is asked to do.
 pub enum Errand {
     Try { it: Trial }
-    /// All is well: the mark goes.
-    Forget
+    /// It has worked for a while: its mark says so from now on.
+    Trust { it: Watched }
+    /// All is well: its mark goes.
+    Forget { id: str, stamp: u64 }
 }
 
 @derive(Eq, Show)
@@ -42,39 +44,53 @@ pub fn outcome(code: Option<u8>, line: str) -> Outcome {
 
 /// The file in the session's folder that says which visual of somebody else's is on the graphics chip.
 pub const MARK: str = "visual.trying"
-/// After so many seconds of pictures it is trusted.
+/// After so many seconds of pictures one bad end may have had another reason, a power cut say. Two in a row had not.
 pub const TRUSTED: f64 = 10.0
+/// After so many nothing is held against it any more: whoever starts Earshine again has the time to choose another one.
+pub const SETTLED: f64 = 600.0
+
+@derive(Eq, Show)
+pub struct Watched { pub id: str, pub stamp: u64, pub sure: bool = false }
 
 fn mark_path(folder: str) -> str { std.path.join_in(std.path.host_flavor(), folder, MARK) }
 
 /// Without a folder nothing is kept.
-pub fn write_mark(folder: str, id: str, stamp: u64) needs { std.sys.Fs } {
-    if folder != "" { std.sys.Fs.write_durable(mark_path(folder), std.bytes.of_str("${stamp}\n${id}\n"), .Stable) ?? () }
+pub fn write_mark(folder: str, m: Watched) needs { std.sys.Fs } {
+    if folder != "" { std.sys.Fs.write_durable(mark_path(folder), std.bytes.of_str("${m.stamp}\n${m.id}\n${if m.sure { "sure\n" } else { "" }}"), .Stable) ?? () }
 }
 
 pub fn drop_mark(folder: str) needs { std.sys.Fs } { if folder != "" { std.sys.Fs.remove(mark_path(folder)) ?? () } }
 
-/// Which one Earshine ended with the last time: its id and its stamp.
-pub fn mark_in(folder: str) -> Option<(str, u64)> needs { std.sys.Fs } {
+/// Which one Earshine ended with the last time.
+pub fn mark_in(folder: str) -> Option<Watched> needs { std.sys.Fs } {
     if folder == "" { return .None }
     let lines = (std.sys.Fs.read_text(mark_path(folder)) ?? "").split("\n")
-    if lines.len() != 3 || lines[1] == "" { return .None }
+    let sure = lines.len() == 4 && lines[2] == "sure"
+    if lines.len() != 3 && !sure || lines[1] == "" { return .None }
     let stamp = std.num.parse_u64(lines[0]) ?? return .None
-    .Some((lines[1].clone(), stamp))
+    .Some(Watched { id: lines[1].clone(), stamp, sure })
 }
+
+fn marks(folder: str, id: str, stamp: u64) -> bool needs { std.sys.Fs } { if mark_in(folder) is .Some(m) { m.id == id && m.stamp == stamp } else { false } }
 
 /// One at a time, and only the newest wish waits.
 pub struct Trials {
     priv waits: Option<Trial> = .None
     priv runs: Option<Trial> = .None
     priv good: Map<str, u64> = Map.new()   // the stamps that went well: once is enough
-    priv marked: Option<(str, u64)> = .None  // the one whose mark is on the disk
+    priv marked: Option<Watched> = .None  // the one whose mark is on the disk
     priv blamed: bool = false                // since the last time
-    priv forget: bool = false
+    priv forget: Option<(str, u64)> = .None
+    priv trust: Option<Watched> = .None
+    priv ended: Option<Watched> = .None      // the last time ended badly with it, but late
+    priv drawn: Option<(str, u64, u64)> = .None  // id, stamp and points of the largest picture that its mark stood for
 }
 
 /// Whether this visual, as its files are now, went well and its mark is written. Then the graphics chip may have it.
-pub fn Trials.passed(t: Trials, id: str, stamp: u64) -> bool { t.went_well(id, stamp) && !t.blamed && t.marked == .Some((id.clone(), stamp)) }
+pub fn Trials.passed(t: Trials, id: str, stamp: u64) -> bool { t.went_well(id, stamp) && !t.blamed && t.holds(id, stamp) }
+
+/// Its mark is on the disk.
+fn Trials.holds(t: Trials, id: str, stamp: u64) -> bool { if t.marked is .Some(m) { m.id == id && m.stamp == stamp } else { false } }
 
 fn Trials.went_well(t: Trials, id: str, stamp: u64) -> bool {
     let at = t.good.get(id) catch { _ => return false }
@@ -83,34 +99,74 @@ fn Trials.went_well(t: Trials, id: str, stamp: u64) -> bool {
 
 /// Earshine ended while this one was shown, and nobody has asked for it since.
 pub fn Trials.blames(t: Trials, e: Eyes) -> bool {
-    let .Some((id, stamp)) = t.marked else { return false }
-    t.blamed && e.stands(id, stamp) && e.waits_for_file()
+    let .Some(m) = t.marked else { return false }
+    t.blamed && e.stands(m.id, m.stamp) && e.waits_for_file()
 }
 
 /// Now and then: whether the mark is still needed.
 fn Trials.look(mut t: Trials, e: Eyes) {
-    let .Some((id, stamp)) = t.marked else { return }
+    let .Some(m) = t.marked.clone() else { return }
     if t.blames(e) { return }
     // While the chip is at work it does not matter what is wanted by now.
     if e.closing { return }
-    if e.stands(id, stamp) && !e.waits_for_file() && e.place() is .Some(_) {
+    if e.stands(m.id, m.stamp) && !e.waits_for_file() && e.place() is .Some(_) {
         t.blamed = false
-        if e.ran < TRUSTED { return }
+        if e.ran < SETTLED {
+            if e.ran >= TRUSTED && !m.sure && !t.ended_with(m.id, m.stamp) {
+                let it = Watched { id: m.id.clone(), stamp: m.stamp, sure: true }
+                t.marked = .Some(it.clone())
+                t.trust = .Some(move it)
+            }
+            return
+        }
+        t.ended = .None
     }
     t.marked = .None
     t.blamed = false
-    t.forget = true
+    t.forget = .Some((m.id.clone(), m.stamp))
 }
 
+fn Trials.ended_with(t: Trials, id: str, stamp: u64) -> bool { if t.ended is .Some(m) { m.id == id && m.stamp == stamp } else { false } }
+
 /// Earshine is about to end. `rests`: the chip has nothing more to do.
-pub fn Trials.ends(mut t: Trials, e: Eyes, rests: bool) { if rests && t.marked is .Some(_) && !t.blames(e) { t.marked = .None; t.forget = true } }
+pub fn Trials.ends(mut t: Trials, e: Eyes, rests: bool) {
+    if !rests || t.blames(e) { return }
+    // What ended it the last time may not have been shown since. Then that mark is still there.
+    let old = std.mem.replace(mut t.ended, .None)
+    let m = std.mem.replace(mut t.marked, .None)
+    if (if m is .Some(_) { m } else { old }) is .Some(it) { t.forget = .Some((it.id.clone(), it.stamp)) }
+}
 
 /// Once, when the mark is to go.
-pub fn Trials.forgets(mut t: Trials) -> bool { std.mem.replace(mut t.forget, false) }
+pub fn Trials.forgets(mut t: Trials) -> Option<(str, u64)> { std.mem.replace(mut t.forget, .None) }
 
-/// Its mark was there at the start: Earshine, or the whole computer, ended while it was shown.
-pub fn App.blame(mut a: App, id: str, stamp: u64) {
-    a.trials.marked = .Some((id.clone(), stamp))
+/// Once, when the mark is to become milder.
+pub fn Trials.trusts(mut t: Trials) -> Option<Watched> { std.mem.replace(mut t.trust, .None) }
+
+/// Whether the visual that is shown may have a picture of so many points now. One that did well on the glass may still be too
+/// much for the full screen, so a much larger picture is as new: first the mark is written, then the chip gets it.
+pub fn App.may_draw(mut a: App, id: str, stamp: u64, points: u64) -> bool {
+    if !a.eyes.stands(id, stamp) { return true }
+    if a.trials.drawn is .Some(d) { if d.0 == id && d.1 == stamp && points <= d.2 * 3 / 2 { return true } }
+    let new = if a.trials.marked is .Some(m) { m.id == id && m.stamp == stamp && !m.sure } else { false }
+    if new {
+        a.trials.drawn = .Some((id.clone(), stamp, points))
+        a.eyes.ran = 0.0
+        return true
+    }
+    if a.eyes.shown() is .Some(p) { a.trials.ask(id, p.folder, stamp) }
+    false
+}
+
+/// Its mark was there at the start: Earshine, or the whole computer, ended while it was shown. Once that is forgiven when it had
+/// worked for a while. Then it counts as new for all this time, and the next bad end is held against it.
+pub fn App.blame(mut a: App, m: Watched) {
+    let (id, stamp) = (m.id.clone(), m.stamp)
+    if m.sure {
+        a.trials.ended = .Some(m.clone())
+        return
+    }
+    a.trials.marked = .Some(m.clone())
     if !a.eyes.stands(id, stamp) { return }
     a.trials.blamed = true
     a.eyes.spoils("Earshine ended while ${id} was shown. Press X for another. Saving its file tries it again.")
@@ -137,9 +193,9 @@ pub fn Trials.next(mut t: Trials, it: Tried) -> Option<(str, u64, Outcome)> {
     t.runs = .None
     if it.how == .Fine {
         t.good.insert(it.it.id.clone(), it.it.stamp)
-        t.marked = .Some((it.it.id.clone(), it.it.stamp))
+        t.marked = .Some(Watched { id: it.it.id.clone(), stamp: it.it.stamp })
         t.blamed = false
-        t.forget = false
+        t.forget = .None
     }
     if t.waits is .Some(_) { return .None }
     .Some((it.it.id.clone(), it.it.stamp, it.how.clone()))
@@ -155,11 +211,13 @@ fn run_trial(cmd: std.sys.Command) -> Outcome needs { std.sys.Process } {
 pub fn try_them(asks: std.sync.Channel<Errand>, answers: std.sync.Channel<Tried>, folder: str, tries: bool) needs { std.sys.Process, std.sys.Fs } {
     loop {
         let it = match asks.recv() catch { _ => return } {
-            .Forget => { drop_mark(folder); continue }
+            // These come late when a trial ran meanwhile. By now the mark may be another one's.
+            .Trust { it } => { if marks(folder, it.id, it.stamp) { write_mark(folder, it) }; continue }
+            .Forget { id, stamp } => { if marks(folder, id, stamp) { drop_mark(folder) }; continue }
             .Try { it } => it
         }
         if it.known || !tries {
-            write_mark(folder, it.id, it.stamp)
+            write_mark(folder, Watched { id: it.id.clone(), stamp: it.stamp })
             if answers.send(Tried { it, how: .Fine }) is .Err(_) { return }
             continue
         }
@@ -169,7 +227,7 @@ pub fn try_them(asks: std.sync.Channel<Errand>, answers: std.sync.Channel<Tried>
         std.sys.timeout(mut cmd, KILL_NS)
         let how = run_trial(cmd)
         // Earshine may have ended meanwhile. Then nothing is shown any more.
-        if how == .Fine && !answers.is_closed() { write_mark(folder, it.id, it.stamp) }
+        if how == .Fine && !answers.is_closed() { write_mark(folder, Watched { id: it.id.clone(), stamp: it.stamp }) }
         if answers.send(Tried { it, how }) is .Err(_) { return }
     }
 }

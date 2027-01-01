@@ -61,6 +61,7 @@ pub struct Eyes {
     pub apart: bool = false
     /// So many seconds of pictures the one that is shown has made.
     pub ran: f64 = 0.0
+    priv lapse: f64 = 0.0             // since the last picture
     /// The chip was given back and is still at work on its last picture.
     pub closing: bool = false
     priv places: Vec<visual.Place> = []
@@ -115,6 +116,14 @@ fn Eyes.spoils(mut e: Eyes, why: str) {
 
 /// This one of somebody else's, with this file, is shown or would be.
 pub fn Eyes.stands(e: Eyes, id: str, stamp: u64) -> bool { if e.shown() is .Some(p) { p.id == id && p.stamp == stamp && !p.ours } else { false } }
+
+/// A turn of the window, `since` seconds after the one before, and whether it brought a picture.
+pub fn Eyes.lives(mut e: Eyes, picture: bool, since: f64) {
+    e.lapse += since
+    if !picture { return }
+    e.ran += std.f64.min(e.lapse, 0.1)
+    e.lapse = 0.0
+}
 
 /// Why there is no picture does not count any more.
 fn Eyes.anew(mut e: Eyes) {

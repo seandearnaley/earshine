@@ -119,7 +119,7 @@ pub fn Paint.turn(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, now:
     p.before = now
     if paints { p.listen(a, now, since) }
     p.show(mut a, mut r, to, whole)
-    if paints && p.ready && a.eyes.opens() { p.draw(a, r, to, now, since) }
+    if paints && p.ready && a.eyes.opens() { p.draw(mut a, r, to, now, since) }
     if p.failed != "" {
         let why = std.mem.take(mut p.failed)
         // Another one that is wanted by now is not at fault.
@@ -278,8 +278,8 @@ fn Paint.show(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, to: Win,
         on(mut a, .Chip { news: .TooMuch })
         return
     }
+    a.eyes.lives(got != 0, since)
     if got == 0 { return }
-    a.eyes.ran += std.f64.min(since, 0.1)
     p.work = p.count - tag
     let first = p.held.is_none()
     let (mac, held) = (p.mac, p.held)
@@ -312,7 +312,7 @@ fn Paint.show(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, to: Win,
 }
 
 /// Starts the next picture when it is time for it.
-fn Paint.draw(mut p: Paint, a: App, r: ui.app.Runner<Win, Msg>, to: Win, now: u64, since: f64) needs { ui.WindowHost, visual.Gpu, sound.Out } {
+fn Paint.draw(mut p: Paint, mut a: App, r: ui.app.Runner<Win, Msg>, to: Win, now: u64, since: f64) needs { ui.WindowHost, visual.Gpu, sound.Out } {
     p.time += since
     if now < p.last + p.each { return }
     let .Some(it) = r.window(to) else { return }
@@ -320,6 +320,8 @@ fn Paint.draw(mut p: Paint, a: App, r: ui.app.Runner<Win, Msg>, to: Win, now: u6
     let (sw, sh) = (std.f32.round(w * it.scale).to_u32(), std.f32.round(h * it.scale).to_u32())
     if sw == 0 || sh == 0 { return }
     let (pw, ph) = p.budget.size(sw, sh)
+    // While another one is made ready, the one before goes on as it is.
+    if p.coming is .None { if !a.may_draw(p.asked.0, p.asked.1, pw.to_u64() * ph.to_u64()) { return } }
     let dense = it.scale * pw.to_f32() / sw.to_f32()
     p.notes.w = pw
     p.notes.h = ph

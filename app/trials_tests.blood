@@ -80,37 +80,43 @@ test "the mark is a file" {
         let dir = std.r#test.TempDir.new()?
         let f = dir.path().clone()
         let none = mark_in(f)
-        write_mark(f, "a b – 波", 18446744073709551615)
+        write_mark(f, Watched { id: "a b – 波", stamp: 18446744073709551615 })
         let some = mark_in(f)
-        write_mark(f, "b", 2)
+        write_mark(f, Watched { id: "b", stamp: 2, sure: true })
         let other = mark_in(f)
         drop_mark(f)
         let gone = mark_in(f)
         drop_mark(f)
         // Without a folder there is none, and rubbish is none.
-        write_mark("", "b", 2)
+        write_mark("", Watched { id: "b", stamp: 2 })
         let bare = mark_in("")
         write_text("${f}/${MARK}", "what is this")
         let odd = mark_in(f)
         let all = (std.sys.Fs.list(f) ?? []).len()
         std.r#test.TempDir.close(move dir)?
-        assert none == .None && some == .Some(("a b – 波", 18446744073709551615u64)) && other == .Some(("b", 2u64))
+        assert none == .None && some == .Some(Watched { id: "a b – 波", stamp: 18446744073709551615 }) && other == .Some(Watched { id: "b", stamp: 2, sure: true })
         assert gone == .None && bare == .None && odd == .None && all == 1
     }
 }
 
-test "the mark is there before the graphics chip gets it, and goes when all is well" {
+test "the mark is there before the graphics chip gets it, is milder after ten seconds, and goes after ten minutes" {
     let a = with_strangers()
     assert !a.trials.passed("ripples", 7)
     goes_well(mut a, "Ripples")
-    assert a.trials.passed("ripples", 7) && a.trials.start() == .None && !a.trials.forgets()
+    assert a.trials.passed("ripples", 7) && a.trials.start() == .None && a.trials.forgets() == .None
     // Nine seconds of pictures are not enough, and neither is a pause.
     a.eyes.ran = 9.0
     hold(mut a, 60 * TICKS_PER_SECOND)
-    assert !a.trials.forgets()
+    assert a.trials.forgets() == .None && a.trials.trusts() == .None
     a.eyes.ran = 10.0
     hold(mut a, 1)
-    assert a.trials.forgets() && !a.trials.forgets()
+    assert a.trials.trusts() == .Some(Watched { id: "ripples", stamp: 7, sure: true }) && a.trials.trusts() == .None
+    a.eyes.ran = 599.0
+    hold(mut a, 1)
+    assert a.trials.forgets() == .None && a.trials.trusts() == .None && a.trials.passed("ripples", 7)
+    a.eyes.ran = 600.0
+    hold(mut a, 1)
+    assert a.trials.forgets() == .Some(("ripples", 7u64)) && a.trials.forgets() == .None
     // From now on it has to be written again, but not tried again.
     assert !a.trials.passed("ripples", 7)
     a.trials.ask("ripples", "/v/ripples", 7)
@@ -124,48 +130,127 @@ test "the mark goes when another one is shown, or none" {
         goes_well(mut a, "Ripples")
         tap(mut a, key)
         hold(mut a, 1)
-        assert a.trials.forgets()
+        assert a.trials.forgets() == .Some(("ripples", 7u64))
     }
+}
+
+test "a late end is forgiven once, but not twice in a row" {
+    let a = with_strangers()
+    a.blame(Watched { id: "ripples", stamp: 7, sure: true })
+    // Somebody may have pulled the plug. So it is shown, but from now on it is watched as if it were new.
+    assert a.eyes.broken == "" && !a.trials.blames(a.eyes) && !a.trials.passed("ripples", 7)
+    goes_well(mut a, "Ripples")
+    a.eyes.ran = 10.0
+    hold(mut a, 1)
+    assert a.trials.trusts() == .None && a.trials.forgets() == .None
+    a.eyes.ran = 600.0
+    hold(mut a, 1)
+    assert a.trials.forgets() == .Some(("ripples", 7u64))
+    // That makes up for it.
+    goes_well(mut a, "Ripples")
+    a.eyes.ran = 10.0
+    hold(mut a, 1)
+    assert a.trials.trusts() == .Some(Watched { id: "ripples", stamp: 7, sure: true })
+    // A normal end does too, even when it was not shown.
+    let b = with_strangers()
+    b.blame(Watched { id: "ripples", stamp: 7, sure: true })
+    b.trials.ends(b.eyes, true)
+    assert b.trials.forgets() == .Some(("ripples", 7u64))
+    // And so does another file.
+    let c = with_strangers()
+    c.blame(Watched { id: "ripples", stamp: 6, sure: true })
+    goes_well(mut c, "Ripples")
+    c.eyes.ran = 10.0
+    hold(mut c, 1)
+    assert c.trials.trusts() == .Some(Watched { id: "ripples", stamp: 7, sure: true })
+}
+
+test "seconds of pictures are the same however often the window turns" {
+    for turns in [1u64, 2, 8] {
+        let a = with_strangers()
+        goes_well(mut a, "Ripples")
+        for _ in 0..600 { for k in 1..turns + 1 { a.eyes.lives(k == turns, 1.0 / 60.0 / turns.to_f64()) } }
+        assert (a.eyes.ran - 10.0).abs() < 0.01
+        // A wait between two pictures does not count.
+        for _ in 0..500 { a.eyes.lives(false, 0.01) }
+        a.eyes.lives(true, 0.01)
+        assert (a.eyes.ran - 10.1).abs() < 0.01
+    }
+}
+
+test "a picture that grows is as new" {
+    let a = with_strangers()
+    goes_well(mut a, "Ripples")
+    // Within its first ten seconds the mark is there anyway, and they begin again.
+    a.eyes.ran = 5.0
+    assert a.may_draw("ripples", 7, 1000) && a.eyes.ran == 0.0
+    a.eyes.ran = 5.0
+    assert a.may_draw("ripples", 7, 1500) && a.eyes.ran == 5.0
+    assert a.may_draw("ripples", 7, 1600) && a.eyes.ran == 0.0
+    a.eyes.ran = 10.0
+    hold(mut a, 1)
+    assert a.trials.trusts() is .Some(_)
+    assert a.may_draw("ripples", 7, 2400) && a.may_draw("ripples", 7, 100) && a.trials.start() == .None
+    // Full screen. Nothing is drawn until the mark is on the disk as it was at first.
+    assert !a.may_draw("ripples", 7, 9000)
+    let t = a.trials.start() ?? Trial { id: "", folder: "", stamp: 0 }
+    assert t == Trial { id: "ripples", folder: "/v/ripples", stamp: 7, known: true }
+    assert !a.may_draw("ripples", 7, 9000) && a.trials.start() == .None
+    on(mut a, .Tried { it: Tried { it: t, how: .Fine } })
+    assert a.may_draw("ripples", 7, 9000) && a.eyes.ran == 0.0
+    a.eyes.ran = 10.0
+    hold(mut a, 1)
+    assert a.trials.trusts() == .Some(Watched { id: "ripples", stamp: 7, sure: true })
+    // Long after the mark is gone it is the same.
+    a.eyes.ran = 600.0
+    hold(mut a, 1)
+    assert a.trials.forgets() is .Some(_)
+    assert a.may_draw("ripples", 7, 9000) && !a.may_draw("ripples", 7, 90000)
+    assert a.trials.start() is .Some(_)
+    // Ours may always.
+    let b = with_strangers()
+    tap(mut b, 'x')
+    assert b.eyes.id == "corona" && b.may_draw("corona", 0, 90000) && b.trials.start() == .None
 }
 
 test "a visual that ended Earshine is not shown again by itself" {
     let a = with_strangers()
-    a.blame("ripples", 7)
+    a.blame(Watched { id: "ripples", stamp: 7 })
     assert a.eyes.broken == "Earshine ended while ripples was shown. Press X for another. Saving its file tries it again."
     assert a.eyes.waits_for_file() && !a.paints() && a.picture() == .Some(.Glass) && a.trials.blames(a.eyes)
     hold(mut a, 60 * TICKS_PER_SECOND)
     // And at the next start it is the same.
-    assert a.eyes.waits_for_file() && !a.trials.forgets() && a.trials.blames(a.eyes)
+    assert a.eyes.waits_for_file() && a.trials.forgets() == .None && a.trials.blames(a.eyes)
     tap(mut a, 'x')
     assert a.eyes.id == "corona" && a.eyes.broken == "" && !a.trials.blames(a.eyes)
     hold(mut a, 1)
-    assert a.trials.forgets()
+    assert a.trials.forgets() == .Some(("ripples", 7u64))
     // Another one than the one that would be shown is not spoken of.
     let b = with_strangers()
-    b.blame("spark", 1)
+    b.blame(Watched { id: "spark", stamp: 1 })
     assert b.eyes.broken == "" && !b.trials.blames(b.eyes)
     hold(mut b, 1)
-    assert b.trials.forgets()
+    assert b.trials.forgets() == .Some(("spark", 1u64))
 }
 
 test "saving its file gives it another chance" {
     let a = with_strangers()
-    a.blame("ripples", 7)
+    a.blame(Watched { id: "ripples", stamp: 7 })
     on(mut a, .Shelf { news: [News.Changed { place: stranger("ripples", 8) }] })
     assert !a.eyes.waits_for_file() && !a.trials.passed("ripples", 8)
     hold(mut a, 1)
-    assert a.trials.forgets()
+    assert a.trials.forgets() == .Some(("ripples", 7u64))
     goes_well(mut a, "Ripples")
     assert a.eyes.broken == "" && a.picture() == .Some(.Glass)
     // Its file was changed while Earshine was closed.
     let b = with_strangers()
-    b.blame("ripples", 6)
+    b.blame(Watched { id: "ripples", stamp: 6 })
     assert b.eyes.broken == ""
 }
 
 test "a person may ask for it all the same" {
     let a = with_strangers()
-    a.blame("ripples", 7)
+    a.blame(Watched { id: "ripples", stamp: 7 })
     tap(mut a, 'l')
     tap(mut a, 'l')
     assert a.eyes.id == "ripples" && !a.eyes.waits_for_file() && a.picture() == .Some(.Glass)
@@ -175,20 +260,20 @@ test "a normal end takes the mark away" {
     let a = with_strangers()
     goes_well(mut a, "Ripples")
     a.trials.ends(a.eyes, true)
-    assert a.trials.forgets()
+    assert a.trials.forgets() == .Some(("ripples", 7u64))
     // While the chip is still at work on its picture, nobody knows how that ends.
     let b = with_strangers()
     goes_well(mut b, "Ripples")
     b.trials.ends(b.eyes, false)
-    assert !b.trials.forgets()
+    assert b.trials.forgets() == .None
     // And what ended Earshine the last time was not shown since.
     let c = with_strangers()
-    c.blame("ripples", 7)
+    c.blame(Watched { id: "ripples", stamp: 7 })
     c.trials.ends(c.eyes, true)
-    assert !c.trials.forgets()
+    assert c.trials.forgets() == .None
     let d = with_strangers()
     d.trials.ends(d.eyes, true)
-    assert !d.trials.forgets()
+    assert d.trials.forgets() == .None
 }
 
 test "the mark is written for a visual that went well, and for no other" {
@@ -197,11 +282,14 @@ test "the mark is written for a visual that went well, and for no other" {
         let f = dir.path().clone()
         let asks: std.sync.Channel<Errand> = std.sync.Channel.new(4)
         let answers: std.sync.Channel<Tried> = std.sync.Channel.new(4)
-        let marks: Vec<Option<(str, u64)>> = []
+        let marks: Vec<Option<Watched>> = []
         scope {
             let t = fork { try_them(asks, answers, f, true) }
             // One that is known is not tried again. The other one is no visual at all.
-            for e in [Errand.Try { it: Trial { id: "a", folder: "/v/a", stamp: 3, known: true } }, .Forget, .Try { it: Trial { id: "b", folder: "/v/b", stamp: 1 } }] {
+            // What is no longer needed of another one comes late, and must not take this one's mark away.
+            for e in [Errand.Try { it: Trial { id: "a", folder: "/v/a", stamp: 3, known: true } }, .Forget { id: "c", stamp: 3 }, .Forget { id: "a", stamp: 2 },
+                .Trust { it: Watched { id: "c", stamp: 3, sure: true } }, .Trust { it: Watched { id: "a", stamp: 3, sure: true } }, .Forget { id: "a", stamp: 3 },
+                .Trust { it: Watched { id: "a", stamp: 3, sure: true } }, .Try { it: Trial { id: "b", folder: "/v/b", stamp: 1 } }] {
                 let waits = e is .Try { .. }
                 let _ = asks.send(e.clone())
                 if waits { let _ = answers.recv_timeout(20000000000) } else { std.tasks.sleep(std.time.millis(200)) ?? () }
@@ -213,6 +301,7 @@ test "the mark is written for a visual that went well, and for no other" {
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move answers)
         std.r#test.TempDir.close(move dir)?
-        assert marks == [.Some(("a", 3u64)), .None, .None]
+        let new = Watched { id: "a", stamp: 3 }
+        assert marks == [.Some(new.clone()), .Some(new.clone()), .Some(new.clone()), .Some(new.clone()), .Some(Watched { id: "a", stamp: 3, sure: true }), .None, .None, .None]
     }
 }

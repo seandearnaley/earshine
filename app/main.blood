@@ -84,7 +84,7 @@ fn run(o: Options) -> u8
     let places = visual.find(ours, theirs)
     a.eyes.offer(places)
     if o.visual is .Some(v) { a.eyes.begin(v.0, v.1) }
-    if mark_in(marks) is .Some(m) { a.blame(m.0, m.1) }
+    if mark_in(marks) is .Some(m) { a.blame(m) }
     if a.eyes.on && a.eyes.why != "" && a.message == "" { on(mut a, .Shelf { news: [] }) }
     let code: u8 = 0
     scope {
@@ -115,9 +115,9 @@ fn run(o: Options) -> u8
         let rests = chip_rests()
         if o.report { report(begun) }
         a.trials.ends(a.eyes, rests)
-        if a.trials.forgets() {
+        if a.trials.forgets() is .Some(it) {
             // A trial that still runs is not waited for, and neither is what stands behind it.
-            if a.trials.busy() { drop_mark(marks) } else { let _ = l.trials.try_send(.Forget) }
+            if a.trials.busy() { drop_mark(marks) } else { let _ = l.trials.try_send(.Forget { id: it.0.clone(), stamp: it.1 }) }
         }
         // A disk that does not answer must not keep the program alive.
         if !finish(a, l, [.Music, .Finder, .Keeper, .Shelf, .Trials]) { std.sys.Process.exit(code) }
@@ -335,7 +335,8 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         pass_on(mut a, l)
         // Nothing is drawn while nothing shown has changed. What is dragged scrolls as smoothly as the screen can.
         paint.turn(mut a, mut r, sound.Out.now())
-        if a.trials.forgets() { let _ = l.trials.try_send(.Forget) }
+        if a.trials.trusts() is .Some(it) { let _ = l.trials.try_send(.Trust { it }) }
+        if a.trials.forgets() is .Some(it) { let _ = l.trials.try_send(.Forget { id: it.0.clone(), stamp: it.1 }) }
         if a.trials.start() is .Some(it) { let _ = l.trials.try_send(.Try { it }) }
         if a.stale() {
             r.invalidate(.Main)
