@@ -296,3 +296,5 @@ The limit was 25 MB.
 - **About**, opened from each package while a song plays: 0 gaps, the icon and all licences are found. Drawing it takes 0.43 ms, the list 0.14 ms (Mac).
   Reading the licences takes 1.2 ms, once, when it is first opened. This is with the icon in place; the sizes above include it.
 - **Mac:** tried from the read-only disk image on the computer that built it, not on a clean one.
+- **Mac, signed and approved by Apple** (2027-01-01): accepted in under half a minute, no remarks. macOS takes the image and the app as "Notarized Developer ID", also when marked as downloaded.
+  Beam in the glass from the image: 1,054 pictures in 12 s, 109 MB, 0 gaps. The very first start took 2.8 s to the first sound, probably while macOS looked at the new app; ten more took 0.24 to 0.44 s.
