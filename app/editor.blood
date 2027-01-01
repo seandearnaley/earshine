@@ -13,7 +13,7 @@ pub enum Question {
 
 /// What is known of a file without reading its sound.
 @derive(Eq, Show)
-pub struct Weight { pub path: str, pub stamp: Option<Stamp>, pub kind: Option<tags.Kind> }
+pub struct Weight { pub path: str, pub stamp: Option<sound.Stamp>, pub kind: Option<tags.Kind> }
 
 /// A song that is being saved. Only one is at a time, and until it is done no edit can be changed.
 @derive(Eq, Show)
@@ -33,6 +33,10 @@ pub struct Saving {
 /// For the task that saves. `fresh`: only when there is no file of that name.
 @derive(Eq, Show)
 pub struct Order { pub job: sound.Job, pub fresh: bool }
+
+/// An edit that is to be saved, with what is known of its files. The first one is the song itself.
+@derive(Eq, Show)
+struct Origin { song: str, take: core.Take, kinds: Vec<Option<tags.Kind>>, stamps: Vec<sound.Stamp> }
 
 /// What is heard from frame `from` on, for a look closer than the waveform's steps. `rev`: of which state of the edit.
 struct Close { number: u64, rev: u64, from: u64, frames: u64, stereo: Vec<f32> = [] }
@@ -76,6 +80,8 @@ pub struct Editor {
     priv count: u64 = 0
     priv grip: Option<f64> = .None    // where the handle under the waveform is held
     priv keep_left: u64 = 0
+    priv wants: Option<Origin> = .None  // what the dialog was opened for
+    priv waits: Option<Saving> = .None  // finished, but the file could not get its name yet
 }
 
 pub fn Editor.new(move kept: Edits) -> Editor { Editor { cut: Cutter.new(core.Edit.of("", 44100, 0)), kept: move kept } }
@@ -173,6 +179,9 @@ priv fn App.weigh(mut a: App) {
 
 /// Shows this song from the start. All there is to know of it is asked for.
 priv fn App.begin_song(mut a: App, path: str) {
+    // Its edit may be playing, and is not what is shown from now on.
+    let again = a.ed.hears && a.ed.path == path
+    let at = if a.player.ended { 0.0 } else { a.ed.cut.edit.to_file(a.here()).to_f64() / a.ed.cut.edit.rate().to_f64() }
     let clip: Vec<str> = if a.ed.cut.clip is .Some(t) { [f.path.clone() for f in t.files] } else { [] }
     a.ed.waves.retain(|w| clip.any(|p| p == w.path))
     a.ed.whole.retain(|w| clip.any(|p| p == w))
@@ -194,6 +203,7 @@ priv fn App.begin_song(mut a: App, path: str) {
     if a.ed.whole.any(|w| w == path) { a.ed.done = 1.0 }
     a.weigh()
     a.ed.read_on()
+    if again { a.open(at) }
 }
 
 /// What goes on in the background says so in the cutter too, after another song was shown.
@@ -226,19 +236,24 @@ priv fn Editor.weight(e: Editor, path: str) -> Option<Weight> {
     .None
 }
 
-priv fn Editor.stamps(e: Editor) -> Vec<(str, Option<Stamp>)> { [(w.path.clone(), w.stamp) for w in e.files] }
+priv fn Editor.stamps(e: Editor) -> Vec<(str, Option<sound.Stamp>)> { [(w.path.clone(), w.stamp) for w in e.files] }
 
 /// What the files are like that this song's edit is made from.
 fn App.take_weights(mut a: App, path: str, files: [Weight]) {
+    let spoiled = ""
     for w in files {
         if a.ed.weight(w.path) is .Some(old) {
             if old.stamp == w.stamp { continue }
             a.ed.forget_file(w.path)
             // The file was changed while this song was shown: everything starts again.
             if w.path == a.ed.path && a.ed.known { a.ed.files.push(w.clone()); return a.begin_song(path) }
+            if a.ed.known && a.ed.uses(w.path) { spoiled = w.path.clone() }
         }
         a.ed.files.push(w.clone())
     }
+    if spoiled != "" { a.take_back(spoiled) }
+    // What was being read may be forgotten now.
+    a.ed.read_on()
     if path != a.ed.path || a.ed.known { return }
     a.ed.weighed = true
     match a.ed.kept.find(path, a.ed.stamps()) {
@@ -266,6 +281,21 @@ fn App.take_weights(mut a: App, path: str, files: [Weight]) {
     a.learn()
 }
 
+/// Something of this file is in the edit.
+priv fn Editor.uses(e: Editor, path: str) -> bool { e.cut.edit.take().used().files.any(|f| f.path == path) }
+
+/// What was pasted from a file that is another one now. The places in it mean nothing any more.
+priv fn App.take_back(mut a: App, path: str) {
+    while a.ed.uses(path) { if !a.ed.cut.edit.undo() { break } }
+    // It came with an edit from before: that waits for its file then, and it is said.
+    if a.ed.uses(path) { let song = a.ed.path.clone(); return a.begin_song(song) }
+    // Without its steps, for one of them would bring it back.
+    if core.Edit.from(a.ed.cut.edit.take()) is .Some(e) { a.ed.cut.edit = e.clone() }
+    let at = a.here()
+    a.came(.Changed { at })
+    a.say("${track_name(path)} was changed by another program. Copy from it again.")
+}
+
 /// Once the file was read to its end and weighed, the song can be edited.
 priv fn App.learn(mut a: App) {
     if a.ed.known || !a.ed.weighed || a.ed.why != "" { return }
@@ -275,6 +305,9 @@ priv fn App.learn(mut a: App) {
         if w.path != path { continue }
         if w.frames == 0 { a.ed.why = "There is no sound in it."; return }
         a.ed.cut.settle(core.Edit.of(path, w.rate, w.frames))
+        // Other kinds of files only guess how long they are.
+        let sure = if a.ed.weight(path) is .Some(x) { x.kind is .Some(k) && (k.form == .Wav || k.form == .Flac) } else { false }
+        if w.short && sure { a.say("${track_name(path)} ends earlier than its file says. What is there can be edited.") }
     }
     a.ed.known = true
     a.ed.rev += 1
@@ -454,7 +487,15 @@ fn App.edit_button(mut a: App, b: Button, by: look.By) {
         return
     }
     match b {
-        .Act { act } => a.came(a.ed.cut.act(act, a.here()))
+        .Act { act } => {
+            a.came(a.ed.cut.act(act, a.here()))
+            // Somebody may have written the other file since the copy.
+            if act == .Paste { if a.ed.cut.clip is .Some(t) {
+                let files: Vec<str> = []
+                for f in t.files { if f.path != a.ed.path { files.push(f.path.clone()) } }
+                if files.len() > 0 { a.asks.push(.Weigh { path: a.ed.path.clone(), files }) }
+            } }
+        }
         .Hear => if a.ed.cut.edit.picked is .Some((x, y)) {
             a.playing = true
             a.play_cut(x, y)
@@ -466,6 +507,8 @@ fn App.edit_button(mut a: App, b: Button, by: look.By) {
         }
         .SaveCopy => {
             a.ed.asks = .Nothing
+            // Another song may be there when the person has chosen.
+            a.ed.wants = .Some(a.origin())
             on(mut a, .Ask { dialog: .Song })
         }
         .Replace => if a.ed.only_copy() == "" {
@@ -571,40 +614,90 @@ fn App.song_name(a: App) -> str {
     std.path.join_in(own, std.path.parent_in(own, a.ed.path) ?? "", "${track_name(a.ed.path)} (edited).${if wav { "wav" } else { "flac" }}")
 }
 
+/// What is saved when that is asked for now.
+priv fn App.origin(a: App) -> Origin {
+    let take = a.ed.cut.edit.take().used()
+    let kinds: Vec<Option<tags.Kind>> = []
+    let stamps: Vec<sound.Stamp> = []
+    for f in take.files {
+        let w = a.ed.weight(f.path)
+        kinds.push(if w is .Some(x) { x.kind } else { .None })
+        if w is .Some(x) { if x.stamp is .Some(s) { stamps.push(s) } }
+    }
+    // One that is not there cannot be read either, and that is said then.
+    if stamps.len() < take.files.len() { stamps = [] }
+    Origin { song: a.ed.path.clone(), take, kinds, stamps }
+}
+
+priv fn Origin.is(o: Origin, form: tags.Form) -> bool { if o.kinds[0] is .Some(k) { k.form == form } else { false } }
+
 /// The person chose where. Their own song is only replaced after they were asked.
 fn App.save_song(mut a: App, path: str) {
-    if path == a.ed.path {
-        let why = a.ed.only_copy()
-        if why == "" { a.ed.asks = .Sure; a.reach = .Some(question_key(a, "cancel")) } else { a.say("${why} Choose another name.") }
-    } else if a.ed.cut.edit.take().used().files.any(|f| f.path == path) { a.say("This edit uses that file. Choose another name.") } else { a.start_saving(path, false) }
+    let wants = a.ed.wants.clone()
+    a.ed.wants = .None
+    if a.ed.saving is .Some(_) { return a.say("A song is still being saved.") }
+    let o = a.origin()
+    if wants is .Some(w) { if w.song != a.ed.path || !a.ed.known { o = w.clone() } } else if !a.ed.known { return }
+    if path == o.song { a.own_name(path) } else if o.take.files.any(|f| f.path == path) { a.say(USED) } else { a.save_as(o, path, false) }
+}
+
+priv const USED: str = "This edit uses that file. Choose another name."
+
+/// A song is to be saved under its own name.
+priv fn App.own_name(mut a: App, song: str) {
+    if !a.ed.cut.open || a.ed.path != song || !a.ed.known { return a.say("${track_name(song)} itself can only be replaced while the editor shows it.") }
+    let why = a.ed.only_copy()
+    if why != "" { return a.say("${why} Choose another name.") }
+    a.ed.asks = .Sure
+    a.reach = .Some(question_key(a, "cancel"))
 }
 
 /// Writes the edit there. The ending says how.
 fn App.start_saving(mut a: App, path: str, replaces: bool) {
     if a.ed.saving is .Some(_) || !a.ed.known { return }
+    let o = a.origin()
+    a.save_as(o, path, replaces)
+}
+
+priv fn App.save_as(mut a: App, o: Origin, path: str, replaces: bool) {
     let own = std.path.host_flavor()
     let end = std.text.ascii_lower_str(std.path.extension_in(own, path) ?? "")
     let fits = end == "flac" || end == "wav" || end == "wave"
     // The system's dialog asked about the name it gave, not about a longer one.
-    let to = if fits || replaces { path.clone() } else { "${path}.${if a.song_name().ends_with(".wav") { "wav" } else { "flac" }}" }
-    let flac = if replaces { a.ed.weight(path) is .Some(w) && w.kind is .Some(k) && k.form == .Flac } else { !(end == "wav" || end == "wave") && to.ends_with("wav") == false }
-    let take = a.ed.cut.edit.take().used()
+    let to = if fits || replaces { path.clone() } else { "${path}.${if o.is(.Wav) { "wav" } else { "flac" }}" }
+    let flac = if replaces { o.is(.Flac) } else { !(end == "wav" || end == "wave") && to.ends_with("wav") == false }
     let (bits, float) = (16u8, false)
     let mono = true
-    for f in take.files {
-        let kind: Option<tags.Kind> = if a.ed.weight(f.path) is .Some(w) { w.kind } else { .None }
+    for kind in o.kinds {
         if kind is .Some(k) {
             let (b, x) = sound.fitting(k, flac)
             if b > bits { bits = b; float = x }
             if k.channels != 1 { mono = false }
         } else { mono = false }
     }
-    a.ed.saving = .Some(Saving { song: a.ed.path.clone(), to: to.clone(), take: take.clone(), replaces })
-    a.ed.works()
+    let s = Saving { song: o.song.clone(), to: to.clone(), take: o.take.clone(), replaces }
     a.ed.stop = false
+    // It was written already, and the old file is in the wastebasket. Writing it again would begin by emptying it.
+    if replaces && a.ed.kept.drafts.any(|d| d.path == to && d.whole) {
+        let same = if a.ed.waits is .Some(w) { w.to == to && w.take == s.take } else { false }
+        if same { return a.swap_in(s) }
+        return a.say("The new file still waits for its name. Undo what you changed since, and replace again.")
+    }
+    a.ed.saving = .Some(move s)
+    a.ed.works()
     a.ed.kept.note_draft(to, false)
     a.ed.due = true
-    a.ed.orders.push(Order { fresh: !fits && !replaces, job: sound.Job { take, path: to, flac, bits, float, mono, source: a.ed.path.clone(), hold: replaces } })
+    let job = sound.Job { take: o.take.clone(), path: to, flac, bits, float, mono, source: o.song.clone(), hold: replaces, stamps: o.stamps.clone() }
+    a.ed.orders.push(Order { fresh: !fits && !replaces, job })
+}
+
+/// The new file is whole. Once nobody has the old one open, it takes its place.
+priv fn App.swap_in(mut a: App, s: Saving) {
+    a.ed.saving = .Some(Saving { done: 1.0, swaps: true, ..s.clone() })
+    a.ed.works()
+    a.out.push(.LetGo)
+    a.ed.looks = [.LetGo]
+    a.ed.reading = ""
 }
 
 /// How the saving goes.
@@ -616,15 +709,11 @@ fn App.hear_saving(mut a: App, news: sound.Saved) {
             a.ed.saving = .Some(Saving { done, ..s.clone() })
             a.ed.works()
         }
-        .Done { .. } => if s.replaces {
-            a.ed.saving = .Some(Saving { done: 1.0, swaps: true, ..s.clone() })
-            a.out.push(.LetGo)
-            a.ed.looks = [.LetGo]
-            a.ed.reading = ""
-        } else {
+        .Done { .. } => if s.replaces { a.swap_in(s) } else {
             a.end_saving(true)
             a.say("Saved as ${name}.")
-            if a.ed.path == s.song {
+            // Before it is known there is no edit yet that could be kept.
+            if a.ed.path == s.song && a.ed.known {
                 a.ed.saved = .Some(s.take.clone())
                 // `used` may have left files out.
                 if a.ed.cut.edit.take().used() == s.take { a.ed.saved = .Some(a.ed.cut.edit.take()) }
@@ -643,6 +732,16 @@ fn App.hear_saving(mut a: App, news: sound.Saved) {
         .Failed { why } => {
             a.end_saving(true)
             a.say("${name} could not be saved. ${why}")
+        }
+        // The name is spelled another way, and leads to the same file.
+        .Own { path } => {
+            a.end_saving(true)
+            if path == s.song { a.own_name(path) } else { a.say(USED) }
+        }
+        .Changed { path } => {
+            a.end_saving(true)
+            a.say("${track_name(path)} was changed by another program, so nothing was saved.")
+            if a.ed.cut.open { a.weigh() }
         }
     }
 }
@@ -683,9 +782,14 @@ fn App.let_go(mut a: App) {
 /// The original was replaced, or `why` not. `noted`: the next start tries once more.
 fn App.replaced(mut a: App, path: str, why: str, noted: bool) {
     let at = if a.player.ended { 0.0 } else { a.at }
+    a.ed.waits = if noted { a.ed.saving.clone() } else { .None }
     a.end_saving(why == "" || !noted)
     if noted { a.ed.kept.note_draft(path, true) }
-    if why != "" { a.say(why) } else {
+    if why != "" {
+        a.say(why)
+        a.ed.read_on()
+        if a.ed.cut.open && a.ed.path == path && !noted { a.weigh() }
+    } else {
         a.say("${track_name(path)} was replaced. The old file is in the ${BIN_NAME}.")
         a.ed.kept.forget(path)
         for id in a.player.list.ids() {

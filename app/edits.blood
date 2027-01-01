@@ -1,17 +1,13 @@
 /// Edits that were not saved as files yet, and how they come back. Files that are being written are noted here too.
 namespace earshine
 
-/// By these a file is known to be the one that was edited.
-@derive(Copy, Eq, Show)
-pub struct Stamp { pub size: u64, pub time: i64 }
-
 @derive(Eq, Show)
 pub struct Edited {
     /// The song that was edited.
     pub path: str
     pub take: core.Take
     /// For every file of the take, the song's own first.
-    pub stamps: Vec<Stamp>
+    pub stamps: Vec<sound.Stamp>
     /// It is in a file of its own as it is.
     pub saved: bool = false
     /// It does not fit its files at the moment, and the person was told.
@@ -94,10 +90,10 @@ pub fn Edits.load(folder: str, ours: bool) -> Edits needs { std.sys.Fs } {
     let out = Edits { locked: !ours }
     for e in k.edits {
         let take = core.Take { rate: e.rate, files: [], pieces: [] }
-        let stamps: Vec<Stamp> = []
+        let stamps: Vec<sound.Stamp> = []
         for f in e.files {
             take.files.push(core.File { path: f.path.clone(), frames: f.frames })
-            stamps.push(Stamp { size: f.size, time: f.time })
+            stamps.push(sound.Stamp { size: f.size, time: f.time })
         }
         for p in e.pieces {
             take.pieces.push(core.Piece {
@@ -133,12 +129,6 @@ pub fn Edits.save(e: Edits, folder: str) needs { std.sys.Fs } fails { std.sys.Io
     std.sys.Fs.write_durable(std.path.join_in(std.path.host_flavor(), folder, EDITS_FILE), std.bytes.of_str(text), .Stable)?
 }
 
-/// Size and time of a file, or nothing when it is not there.
-pub fn stamp_of(path: str) -> Option<Stamp> needs { std.sys.Fs } {
-    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return .None }
-    .Some(Stamp { size: st.len, time: st.modified.ns })
-}
-
 /// This song's row says that there is an edit.
 pub fn Edits.has(e: Edits, path: str) -> bool { e.cuts.any(|c| c.path == path && !c.aside) }
 
@@ -153,10 +143,11 @@ pub fn Edits.files_of(e: Edits, path: str) -> Vec<str> {
 }
 
 /// The edit of this song, when its files are still those it was made from. `now` is what `files_of` are like.
-pub fn Edits.find(mut e: Edits, path: str, now: [(str, Option<Stamp>)]) -> Fit {
+pub fn Edits.find(mut e: Edits, path: str, now: [(str, Option<sound.Stamp>)]) -> Fit {
     let why: Option<str> = .None
-    let fits: Option<Fit> = .None
-    for c in mut e.cuts {
+    let best: Option<u64> = .None
+    for k in 0..e.cuts.len() {
+        let c = e.cuts[k].clone()
         if c.path != path { continue }
         let odd = ""
         for i in 0..c.take.files.len() {
@@ -169,32 +160,30 @@ pub fn Edits.find(mut e: Edits, path: str, now: [(str, Option<Stamp>)]) -> Fit {
                 else { "${name} was changed by another program, so the edit of ${track_name(path)} no longer fits." }
             break
         }
-        if odd == "" && fits == .None {
-            c.aside = false
-            fits = .Some(.Fits { take: c.take.clone(), saved: c.saved })
-            continue
-        }
-        if why == .None || !c.aside { why = .Some(if c.aside { "" } else { odd }) }
-        c.aside = true
+        if odd == "" {
+            // What was worked on last. One that waited is older than one that did not.
+            let older = if best is .Some(b) { c.aside && !e.cuts[b].aside } else { false }
+            if !older { best = .Some(k) }
+        } else if why == .None || !c.aside { why = .Some(if c.aside { "" } else { odd }) }
     }
+    for k in 0..e.cuts.len() { if e.cuts[k].path == path { e.cuts[k].aside = best != .Some(k) } }
     // The others are of no interest then.
-    if fits is .Some(f) { return f.clone() }
+    if best is .Some(b) { return .Fits { take: e.cuts[b].take.clone(), saved: e.cuts[b].saved } }
     match why { .Some(w) => .Aside { why: w }, .None => .Nothing }
 }
 
-priv fn stamp_in(now: [(str, Option<Stamp>)], path: str) -> Option<Stamp> {
+priv fn stamp_in(now: [(str, Option<sound.Stamp>)], path: str) -> Option<sound.Stamp> {
     for (p, s) in now { if p == path { return s } }
     .None
 }
 
-/// Keeps this edit, in place of the one with the same files before it. A plain song needs none. Without the stamps of all its
-/// files it is not kept.
-pub fn Edits.put(mut e: Edits, path: str, edit: core.Edit, saved: bool, now: [(str, Option<Stamp>)]) -> bool {
-    let own = stamp_in(now, path)
-    e.cuts.retain(|c| c.path != path || c.aside && own != .Some(c.stamps[0]))
+/// Keeps this edit, in place of the one that was shown. Those that wait for a file stay. A plain song needs none. Without the
+/// stamps of all its files it is not kept.
+pub fn Edits.put(mut e: Edits, path: str, edit: core.Edit, saved: bool, now: [(str, Option<sound.Stamp>)]) -> bool {
+    e.cuts.retain(|c| c.path != path || c.aside)
     if !edit.changed() { return true }
     let take = edit.take().used()
-    let stamps: Vec<Stamp> = []
+    let stamps: Vec<sound.Stamp> = []
     for f in take.files {
         let .Some(s) = stamp_in(now, f.path) else { return false }
         stamps.push(s)
@@ -222,6 +211,15 @@ pub fn Edits.swap(mut e: Edits, folder: str, path: str) -> str needs { desk.Wast
     if !(std.sys.Fs.exists(part) ?? false) {
         e.end_draft(path)
         return "The new file is not there any more, so nothing was replaced. Save again."
+    }
+    // Somebody may have written it since. What they made is not ours to throw away.
+    let other = false
+    if sound.stamp_of(path) is .Some(now) { for c in e.cuts { if c.path == path && !c.aside && c.stamps[0] != now { other = true } } }
+    if other {
+        std.sys.Fs.remove(part) ?? ()
+        e.end_draft(path)
+        e.save(folder) ?? ()
+        return "${track_name(path)} was changed by another program, so nothing was replaced."
     }
     let noted = !e.locked && folder != ""
     e.note_draft(path, true)

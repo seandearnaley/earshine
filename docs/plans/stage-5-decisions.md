@@ -25,7 +25,7 @@ The plan is `stage-5-editor.md`. Where it left something open, or turned out to 
 ## Saving
 
 - Noise is added only to samples that are no whole step, so sound that was not changed stays exact. None.
-- Above full level is held at full level in floating-point WAVs too, as in the speakers. Cost: room above full level that nobody hears.
+- Above full level is held at full level, as in the speakers. Only a floating-point WAV keeps what is above, since it has room for it and the song may have had it there before. None.
 - A WAV's names are written twice, as LIST and as ID3: many programs read only one, and only ID3 holds the cover. "7/12" becomes "7" when the kind of file changes. Cost: a few hundred bytes.
 - One song is saved at a time, and no edit can be changed meanwhile, of other songs neither. Another song can be looked at. Cost: a wait of seconds.
 - A copy cannot be saved over a file the edit takes sound from. Cost: another name has to be chosen.
@@ -64,3 +64,37 @@ The plan is `stage-5-editor.md`. Where it left something open, or turned out to 
 ## The visualizer
 
 - The crash of NVIDIA's driver when a visual is closed on a busy Windows PC is older than this stage, and was cured in it because it could end the program for anybody. Cost: a few MB stay in use after a visual was shown.
+
+## After the review
+
+One fresh reviewer read the whole stage and found eight ways to lose or damage something, most of them shown by a failing test. All are cured, and each has a test that failed before. So has the limit for floating point above.
+
+- **A file that gives less than it did is not saved.** Before, the missing rest was saved as silence, and "Replace original" would have thrown the good file away. Up to 0.05 s may be missing at the end, since not all readers count alike there. A WAV or FLAC that is shorter than it says is named when it is opened, and can still be edited as far as it goes. Cost: a song that is broken in the middle cannot be saved.
+- **Files are compared, not names.** The task that saves asks the system whether two names lead to the same file: other letters on a Mac or Windows, a link, another way to the folder. Cost: none known; drives that give no number for a file are compared by their full path.
+- **A file has to be the one that was edited.** Its size and time are compared before saving, after saving, and before the old file goes to the wastebasket. Cost: a program that only writes names into the song also stops the saving.
+- **What was pasted is checked too.** When the other file was changed since the copy, the paste is taken back, and with it the steps of undo. Cost: those steps.
+- **The dialog saves the song it was opened for,** also when another one plays by then. Replacing needs the editor to show that song.
+- **Edits that wait for a file stay** until that file is back and they are changed, however many newer edits the song gets. Cost: they stay in `edits.json` if the file never comes back.
+- **A finished file that could not get its name is not written again.** "Replace original" only tries the name once more. What was changed since has to be undone first, for the old file is in the wastebasket by then. Cost: a rare case with one more step.
+
+Known and left as they are, because nothing is lost by them:
+
+- Closing the editor while the original is being replaced leads to a wrong place in the song.
+- A selection made before the song's sample rate is known can move.
+- Deleting and undoing with keys says nothing to a screen reader.
+- A name that is nearly as long as the system allows cannot be saved, for the unfinished file has a longer one.
+- Replacing a song sets aside edits of other songs that use a piece of it, and blames another program.
+- Normalize shows no progress, and pressing it again starts over.
+- With the editor closed, saving shows neither how far it is nor "Stop".
+- Some sentences read badly: "An WAV can only be saved as a copy", and one for a file without an ending.
+
+Set aside by the reviewer, and decided:
+
+- Tiny pieces from far apart in a song may stutter on Windows, where one jump in a file can take 16 ms. An edit by hand does not look like that. Cost: gaps in a strange edit, and none in what is saved.
+- Two Earshines saving under the same name at the same moment: the last one wins, as with any two programs.
+- Ten hours of music were only checked by calculation and with the waveform's tests. Cost: a slow or refused edit of such a file.
+- Surround sound is saved as stereo, as it is heard. Cost: who replaces such a song keeps the original only in the wastebasket.
+- The system's dialog asks before another song is saved over. Earshine does not ask again.
+- Replacing keeps names and cover, but not other parts of a WAV (markers, loops) nor the file's permissions. Cost: who needs them has to save a copy.
+- A second Earshine keeps no edits and says so.
+- The dialogs of Windows and Linux were read and not pressed. Cost: seen the first time somebody saves there.

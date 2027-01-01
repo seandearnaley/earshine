@@ -13,6 +13,18 @@ pub struct Job {
     pub source: str
     /// It stays under the name `part_of(path)`, for the caller has something to do before it takes its place.
     pub hold: bool = false
+    /// Size and time of each file of the take when the edit was made, or nothing to trust them.
+    pub stamps: Vec<Stamp> = []
+}
+
+/// A file with another size or time is not the one it was.
+@derive(Copy, Eq, Show)
+pub struct Stamp { pub size: u64, pub time: i64 }
+
+/// Size and time of a file, or nothing when it is not there.
+pub fn stamp_of(path: str) -> Option<Stamp> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return .None }
+    .Some(Stamp { size: st.len, time: st.modified.ns })
 }
 
 @derive(Eq, Show)
@@ -21,6 +33,10 @@ pub enum Saved {
     Done { path: str }
     Stopped
     Failed { why: str }
+    /// Nothing was written: that name, however it is spelled, is this file, and the edit is made from it.
+    Own { path: str }
+    /// Nothing was written: this file is not what it was when the edit was made.
+    Changed { path: str }
 }
 
 /// What a file is called until it is whole.
@@ -44,6 +60,7 @@ priv const BLOCK: u64 = 4096
 priv fn write(job: Job, stop: std.sync.Channel<bool>, news: std.sync.Channel<Saved>) -> Saved needs { Source, std.sys.Fs } {
     // A song whose names cannot be read is still worth saving.
     let notes: Vec<u8> = if job.flac { tags.flac_notes(job.source) ?? [] } else { tags.wav_notes(job.source) ?? [] }
+    if job.in_the_way() is .Some(end) { return end }
     let size = job.take.len() * job.stride()
     if !job.flac && size + size % 2 + notes.len() + 100 > 4294967295 {
         return .Failed { why: "A WAV file can hold 4 GB. Save it as FLAC." }
@@ -52,12 +69,33 @@ priv fn write(job: Job, stop: std.sync.Channel<bool>, news: std.sync.Channel<Sav
     let fd = std.sys.Fs.open(part, .Truncate) catch { e => return .Failed { why: because(e) } }
     let end = fill(fd, job, notes, size, stop, news)
     std.sys.Fs.close(move fd) catch { e => if end is .Done { .. } { end = .Failed { why: because(e) } } }
+    // Much can happen in the time it takes.
+    if end is .Done { .. } { if job.in_the_way() is .Some(e) { end = e.clone() } }
     if end is .Done { .. } {
         if job.hold { return .Done { path: part } }
         std.sys.Fs.rename(part, job.path) catch { e => end = .Failed { why: because(e) } }
     }
     if !(end is .Done { .. }) { std.sys.Fs.remove(part) ?? () }
     end
+}
+
+/// Why it must not be written, or nothing. Names are compared by what they lead to: other letters, a link or another way to the
+/// folder can be the same file.
+priv fn Job.in_the_way(j: Job) -> Option<Saved> needs { std.sys.Fs } {
+    for i in 0..j.stamps.len() {
+        let path = j.take.files[i].path.clone()
+        if stamp_of(path) is .Some(s) { if s != j.stamps[i] { return .Some(.Changed { path }) } }
+    }
+    if j.hold || !(std.sys.Fs.exists(j.path) ?? true) { return .None }
+    let to = place_of(j.path)
+    for f in j.take.files { if place_of(f.path) == to { return .Some(.Own { path: f.path.clone() }) } }
+    .None
+}
+
+/// The same for every way that leads to a file or folder.
+pub fn place_of(path: str) -> str needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return path.clone() }
+    if st.inode != 0 { "${st.dev} ${st.inode} ${st.inode_hi}" } else { std.sys.Fs.resolve(path) ?? path.clone() }
 }
 
 priv fn Job.stride(j: Job) -> u64 { j.bits.to_u64() / 8 * if j.mono { 1 } else { 2 } }
@@ -168,15 +206,15 @@ priv fn wav_head(job: Job, size: u64, notes: u64) -> Vec<u8> {
 priv fn put_le(mut b: Vec<u8>, v: u64, bytes: u64) { for k in 0..bytes { b.push((v >> (k * 8) & 255).to_u8()) } }
 
 /// A frame that was not changed is a whole number of steps and is written as it is. All else gets a little noise against
-/// rounding, which would sound rough in quiet places. Above full level it is held there, as the output does it.
+/// rounding, which would sound rough in quiet places. Above full level it is held there, as the output does it. Only floating
+/// point has room above, and keeps it.
 priv fn put_sound(mut out: Vec<u8>, stereo: [f32], job: Job, mut noise: std.rand.Rng) {
     let full: f64 = if job.bits == 24 { 8388608.0 } else { 32768.0 }
     let by: u64 = if job.mono { 2 } else { 1 }
     let i: u64 = 0
     while i < stereo.len() {
         if job.float {
-            let v = std.num.max<f32>(std.num.min<f32>(stereo[i], 1.0), -1.0)
-            put_le(mut out, std.f32.to_bits(v).to_u64(), 4)
+            put_le(mut out, std.f32.to_bits(stereo[i]).to_u64(), 4)
         } else {
             let x = stereo[i].to_f64() * full
             let whole = std.f64.round(x)

@@ -10,9 +10,9 @@ fn some_edit(path: str, other: str) -> core.Edit {
     e
 }
 
-fn weighed(paths: [str]) -> Vec<(str, Option<Stamp>)> needs { std.sys.Fs } {
-    let out: Vec<(str, Option<Stamp>)> = []
-    for p in paths { out.push((p.clone(), stamp_of(p))) }
+fn weighed(paths: [str]) -> Vec<(str, Option<sound.Stamp>)> needs { std.sys.Fs } {
+    let out: Vec<(str, Option<sound.Stamp>)> = []
+    for p in paths { out.push((p.clone(), sound.stamp_of(p))) }
     out
 }
 
@@ -124,7 +124,7 @@ test "kept edits of the first format always open" {
         write_text("/s/edits.json", "{\"format\":1,\"edits\":[{\"path\":\"/a.wav\",\"rate\":44100,\"saved\":true,\"files\":[{\"path\":\"/a.wav\",\"frames\":1000,\"size\":4044,\"time\":1767225600000000000}],\"pieces\":[{\"at\":0,\"n\":500},{\"f\":0,\"at\":600,\"n\":400,\"gain\":0.5,\"fades\":[{\"at\":0,\"all\":400,\"out\":true}]}]},{\"path\":\"/b.wav\",\"rate\":44100,\"files\":[{\"path\":\"/b.wav\",\"frames\":10,\"size\":1,\"time\":1}],\"pieces\":[{\"at\":5,\"n\":50}]}],\"drafts\":[{\"part\":\"/a.wav.earshine-part\",\"path\":\"/a.wav\",\"whole\":true}]}")
         let e = Edits.load("/s", true)
         assert e.cuts == [Edited {
-            path: "/a.wav", saved: true, stamps: [Stamp { size: 4044, time: 1767225600000000000 }]
+            path: "/a.wav", saved: true, stamps: [sound.Stamp { size: 4044, time: 1767225600000000000 }]
             take: core.Take { rate: 44100, files: [core.File { path: "/a.wav", frames: 1000 }], pieces: [
                 core.Piece { file: 0, from: 0, len: 500 }, core.Piece { file: 0, from: 600, len: 400, gain: 0.5, fades: [core.Fade { at: 0, all: 400, out: true }] },
             ] }
@@ -136,7 +136,7 @@ test "kept edits of the first format always open" {
 test "a second Earshine changes no edits" {
     provide { std.sys.MemFs } {
         let first = Edits {}
-        let now = [("/a.wav", Option.Some(Stamp { size: 1, time: 1 })), ("/b.wav", Option.Some(Stamp { size: 2, time: 2 }))]
+        let now = [("/a.wav", Option.Some(sound.Stamp { size: 1, time: 1 })), ("/b.wav", Option.Some(sound.Stamp { size: 2, time: 2 }))]
         assert first.put("/a.wav", some_edit("/a.wav", "/b.wav"), false, now)
         first.note_draft("/m/c.flac", false)
         std.sys.Fs.make_dir_all("/m") ?? ()
@@ -227,7 +227,7 @@ fn about_to_swap(bin: bool) -> Edits needs { std.sys.Fs } {
     let e = Edits {}
     let edit = core.Edit.of("/m/a.wav", 1000, 10000)
     let _ = edit.delete(0, 10)
-    let _ = e.put("/m/a.wav", edit, false, [("/m/a.wav", stamp_of("/m/a.wav"))])
+    let _ = e.put("/m/a.wav", edit, false, [("/m/a.wav", sound.stamp_of("/m/a.wav"))])
     e.note_draft("/m/a.wav", false)
     e.save("/s") ?? ()
     e
@@ -342,5 +342,46 @@ test "a song is not saved over one it was not asked about" {
         std.sync.Channel.release(move orders)
         std.sync.Channel.release(move stops)
         std.sync.Channel.release(move news)
+    }
+}
+
+test "an edit that waits for a drive is not lost to a new edit" {
+    let (song, other) = ("/m/a.wav", "/usb/b.wav")
+    let (s, o) = (sound.Stamp { size: 1, time: 1 }, sound.Stamp { size: 2, time: 2 })
+    let both: Vec<(str, Option<sound.Stamp>)> = [(song.clone(), .Some(s)), (other.clone(), .Some(o))]
+    let gone: Vec<(str, Option<sound.Stamp>)> = [(song.clone(), .Some(s)), (other.clone(), .None)]
+    let e = Edits {}
+    let old = some_edit(song, other)
+    assert e.put(song, old, false, both) && e.find(song, gone) is .Aside { .. }
+    let new = core.Edit.of(song, 44100, 100000)
+    let _ = new.delete(0, 100)
+    assert e.put(song, new, false, gone) && e.cuts.len() == 2
+    // The newer one shows, with the drive and without, and only it is replaced by the next.
+    assert e.find(song, both) is .Fits { take, .. } && take == new.take().used()
+    let _ = new.delete(0, 100)
+    assert e.put(song, new, false, both) && e.cuts.len() == 2
+    assert e.find(song, both) is .Fits { take, .. } && take == new.take().used()
+    // Once that is undone, the old one is there again.
+    assert e.put(song, core.Edit.of(song, 44100, 100000), false, both) && e.cuts.len() == 1
+    assert e.find(song, both) is .Fits { take, .. } && take == old.take().used()
+}
+
+test "a song that was changed meanwhile is not thrown away" {
+    provide { std.sys.MemFs } {
+        let e = about_to_swap(true)
+        write_text("/m/a.wav", "somebody else's")
+        let why = provide { Bin, std.tasks.PoolTasks } { e.swap("/s", "/m/a.wav") }
+        std.test.assert_eq("why", why, "a was changed by another program, so nothing was replaced.")
+        assert text_of("/m/a.wav") == "somebody else's" && !exists("/m/a.wav.earshine-part") && !exists("/bin/old") && e.drafts.is_empty()
+        assert Edits.load("/s", true) == e
+    }
+}
+
+test "a finished file gets its name when the old one is in the wastebasket already" {
+    provide { std.sys.MemFs } {
+        let e = about_to_swap(true)
+        std.sys.Fs.rename("/m/a.wav", "/bin/old") ?? ()
+        let why = provide { Bin, std.tasks.PoolTasks } { e.swap("/s", "/m/a.wav") }
+        assert why == "" && text_of("/m/a.wav") == "new" && text_of("/bin/old") == "old" && e.drafts.is_empty() && !e.has("/m/a.wav")
     }
 }

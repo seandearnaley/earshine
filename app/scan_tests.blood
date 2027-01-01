@@ -261,7 +261,7 @@ test "the finder weighs the files of an edit" {
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move finds)
         assert got.len() == 2 && got[1] == Weight { path: "/m/gone.mp3", stamp: .None, kind: .None }
-        assert got[0].stamp == stamp_of("/m/a.wav") && got[0].stamp != .None
+        assert got[0].stamp == sound.stamp_of("/m/a.wav") && got[0].stamp != .None
         assert got[0].kind == .Some(tags.Kind { form: .Wav, bits: 16, float: false, channels: 1 })
     }
 }

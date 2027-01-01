@@ -206,3 +206,27 @@ test "looking lets go of the file" {
         assert away
     }
 }
+
+test "a song that ends too early says so" {
+    provide { Out, Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let out = ""
+        for (name, percent) in [("whole.wav", 100u64), ("whole.flac", 100), ("whole.mp3", 100), ("whole.m4a", 100), ("whole.flac", 50)] {
+            let path = piece_of(name, dir.path(), percent)
+            watch { asks, news =>
+                let _ = asks.send(.All { path: path.clone() })
+                loop {
+                    match seen(news) {
+                        .Part { wave, done } => if done == 1.0 {
+                            if wave.short != (percent < 100) { out = "${out} ${name} ${percent}%: ${wave.short};" }
+                            break
+                        }
+                        _ => { out = "${out} ${name}: no news;"; break }
+                    }
+                }
+            }
+        }
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq(out, out, "")
+    }
+}

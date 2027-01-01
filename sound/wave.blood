@@ -11,6 +11,8 @@ pub struct Wave {
     pub rate: u32            // the file's own, as everything here
     pub step: u64 = 256
     pub frames: u64 = 0
+    /// The file says that it is longer: something is missing, or the disk does not give it.
+    pub short: bool = false
     priv points: Vec<i16> = []
     priv low: f32 = 0.0      // of the step that is not full yet
     priv high: f32 = 0.0
@@ -234,6 +236,8 @@ pub fn look(asks: std.sync.Channel<Look>, news: std.sync.Channel<Seen>) needs { 
             all[0].wave.add(buf[0..n * 2])
             if n == 0 {
                 all[0].wave.finish()
+                // More than a second less than the file says.
+                all[0].wave.short = all[0].wave.frames + all[0].wave.rate.to_u64() < all[0].frames
                 Source.close(all[0].src)
                 say(news, .Part { wave: all[0].wave.clone(), done: 1.0 })
                 all = []

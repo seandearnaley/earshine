@@ -152,7 +152,7 @@ fn Search.named(mut s: Search, path: str) needs { std.sys.Fs } {
 }
 
 fn Search.folder(mut s: Search, path: str, depth: u64) needs { std.sys.Fs } {
-    if depth > DEEPEST || !s.seen.insert(place_of(path)) { return }
+    if depth > DEEPEST || !s.seen.insert(sound.place_of(path)) { return }
     let all = std.sys.Fs.list_lossless(path) catch { _ => {
         s.shut += 1
         return
@@ -177,12 +177,6 @@ fn Search.folder(mut s: Search, path: str, depth: u64) needs { std.sys.Fs } {
 fn is_folder(path: str) -> bool needs { std.sys.Fs } {
     let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return false }
     st.kind == .Dir
-}
-
-/// The same for every way that leads to a folder.
-fn place_of(path: str) -> str needs { std.sys.Fs } {
-    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return path.clone() }
-    if st.inode != 0 { "${st.dev} ${st.inode} ${st.inode_hi}" } else { std.sys.Fs.resolve(path) ?? path.clone() }
 }
 
 fn ending(path: str) -> str { std.text.ascii_lower_str(std.path.extension_in(std.path.host_flavor(), path) ?? "") }
@@ -213,7 +207,7 @@ fn answer_to(a: Ask) -> Found needs { std.sys.Fs } {
         .Weigh { path, files } => {
             let out: Vec<Weight> = []
             for f in files {
-                let stamp = stamp_of(f)
+                let stamp = sound.stamp_of(f)
                 let kind: Option<tags.Kind> = if stamp == .None { .None } else { try { .Some(tags.kind(f)?) } catch { _ => .None } }
                 out.push(Weight { path: f.clone(), stamp, kind })
             }

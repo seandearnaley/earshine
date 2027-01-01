@@ -7,6 +7,10 @@ pub const SEAM_MS: f64 = 5.0
 /// file, which can take Windows 16 ms.
 priv const KEPT: u64 = 8
 priv const OPEN: u64 = 2
+/// In seconds. So much may be missing at a file's end: readers do not all count alike there.
+priv const SLACK: f64 = 0.05
+/// The file gives less than it did when the edit was made: a drive that went away, a bad disk, or somebody writes it just now.
+pub const BROKE_OFF: str = "The file could not be read to its end."
 
 /// A file being read. `raw` are its own frames from `raw_at` on, when they still have to be converted to the edit's rate.
 priv struct Reading {
@@ -162,7 +166,15 @@ priv fn Reel.fetch(mut r: Reel, file: u64, at: i64, n: u64) -> Vec<f32> needs { 
         let .Some(s) = r.stretch(file, k) else { return out }
         let from = x.to_u64() - k * second
         let to = std.num.min<u64>(second, (end - x).to_u64() + from)
-        let there = std.num.min<u64>(to, r.kept[s].stereo.len() / 2)
+        let have = r.kept[s].stereo.len() / 2
+        let frames = r.take.files[file].frames
+        // Silence in its place would look like success to whoever saves it.
+        let all = std.num.min<u64>(second, if frames > k * second { frames - k * second } else { 0 })
+        if to > have && have + (SLACK * second.to_f64()).to_u64() < all {
+            r.why = BROKE_OFF
+            return out
+        }
+        let there = std.num.min<u64>(to, have)
         for i in from * 2..there * 2 { out.push(r.kept[s].stereo[i]) }
         for _ in std.num.max<u64>(from, there)..to {
             out.push(0.0)
