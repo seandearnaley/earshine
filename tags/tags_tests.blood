@@ -307,3 +307,119 @@ test "damage anywhere in a tag does no harm" {
         }
     }
 }
+
+fn same_kind(name: str, want: Kind) needs { std.sys.Fs, std.test.Asserts } {
+    let got = kind(name) catch { _ => Kind { form: .Lossy, bits: 0, float: false, channels: 0 } }
+    std.test.assert_eq(name, got, want)
+}
+
+test "how a file holds its sound" {
+    provide { std.sys.Host } {
+        let sound = "sound/testdata"
+        same_kind("${sound}/whole.wav", Kind { form: .Wav, bits: 16, float: false, channels: 2 })
+        same_kind("${sound}/mono.wav", Kind { form: .Wav, bits: 16, float: false, channels: 1 })
+        same_kind("${sound}/hires.flac", Kind { form: .Flac, bits: 24, float: false, channels: 2 })
+        same_kind("${sound}/whole.flac", Kind { form: .Flac, bits: 16, float: false, channels: 2 })
+        same_kind("${sound}/alac.m4a", Kind { form: .Lossless, bits: 24, float: false, channels: 2 })
+        same_kind("${sound}/whole.m4a", Kind { form: .Lossy, bits: 16, float: false, channels: 2 })
+        same_kind("${sound}/whole.mp3", Kind { form: .Lossy, bits: 16, float: false, channels: 2 })
+        same_kind("${sound}/single.mp3", Kind { form: .Lossy, bits: 16, float: false, channels: 1 })
+        same_kind("${sound}/empty.mp3", Kind { form: .Lossy, bits: 16, float: false, channels: 0 })
+        same_kind(data("tagged.flac"), Kind { form: .Flac, bits: 16, float: false, channels: kind(data("plain.wav"))?.channels })
+        let dir = std.r#test.TempDir.new()?
+        let made = made_kinds(dir)
+        std.r#test.TempDir.close(move dir)?
+        assert made == [Kind { form: .Wav, bits: 32, float: true, channels: 2 }, Kind { form: .Lossy, bits: 16, float: false, channels: 1 }]
+    }
+}
+
+/// Floating point with a long head, and mu-law, which is no plain sound.
+fn made_kinds(dir: std.r#test.TempDir) -> Vec<Kind> needs { std.sys.Fs } {
+    let long = join([ascii("RIFF"), le(60), ascii("WAVEfmt "), le(40), [0xFE, 0xFF, 2, 0], le(48000), le(384000), [8, 0, 32, 0, 22, 0, 32, 0], le(3), [3, 0], Vec.filled(14, 1)])
+    let law = join([ascii("RIFF"), le(60), ascii("WAVEfmt "), le(16), [7, 0, 1, 0], le(8000), le(8000), [1, 0, 8, 0]])
+    let path = "${dir.path()}/song"
+    try {
+        std.sys.Fs.write(path, long)?
+        let float = kind(path)?
+        std.sys.Fs.write(path, law)?
+        [float, kind(path)?]
+    } catch { _ => [] }
+}
+
+/// A FLAC and a WAV without sound that have the notes of a song.
+fn with_notes(path: str) -> (Vec<u8>, Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let notes = flac_notes(path)?
+    let flac = join([ascii("fLaC"), [0, 0, 0, 34], Vec.filled(34, 0), notes, [129, 0, 0, 0]])
+    let pieces = wav_notes(path)?
+    let wav = join([ascii("RIFF"), le(4 + 24 + 12 + pieces.len()), ascii("WAVEfmt "), le(16), Vec.filled(16, 0), ascii("data"), le(4), le(0), pieces])
+    (flac, wav)
+}
+
+/// What is not the same after the notes of a song went into a FLAC and into a WAV.
+fn lost(dir: std.r#test.TempDir, path: str) -> str needs { std.sys.Fs } {
+    try {
+        let info = core.Info { seconds: 0.0, ..read(path)? }
+        let picture = cover(path)?
+        let (flac, wav) = with_notes(path)?
+        let out = ""
+        if names_in(dir, flac) != info { out = "${out} FLAC names" }
+        if (core.Info { seconds: 0.0, ..names_in(dir, wav) }) != info { out = "${out} WAV names" }
+        if cover_in(dir, flac) != picture { out = "${out} FLAC cover" }
+        if cover_in(dir, wav) != picture { out = "${out} WAV cover" }
+        out
+    } catch { _ => "it failed" }
+}
+
+fn put_file(path: str, move b: Vec<u8>) needs { std.sys.Fs } { std.sys.Fs.write(path, b) ?? () }
+
+test "names and covers go along" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let out = ""
+        for name in ["tagged.flac", "tagged.mp3", "tagged.m4a", "tagged.wav", "v24.mp3", "plain.wav"] {
+            let l = lost(dir, data(name))
+            if l != "" { out = "${out} ${name}:${l};" }
+        }
+        // Letters that take two units, and an odd number of bytes.
+        let path = "${dir.path()}/odd"
+        put_file(path, id3(4, 0, join([frame(4, "TIT2", join([[3], ascii("日本 🎵 é")])), frame(4, "TRCK", join([[3], ascii("7/12")]))])))
+        let l = lost(dir, path)
+        let title = (read(path) ?? core.Info {}).title
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq("${out}${l}", "${out}${l}", "")
+        assert title == "日本 🎵 é"
+    }
+}
+
+test "FLAC keeps the notes we do not know" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let path = "${dir.path()}/song.flac"
+        let strange = join([[4, 0, 0, 36], le(4), ascii("self"), le(1), le(20), ascii("MOOD=hard to describe"[0..20])])
+        let own = join([[2, 0, 0, 7], ascii("abcdefg")])
+        let keep = join([strange.clone(), own.clone()])
+        put_file(path, join([ascii("fLaC"), [0, 0, 0, 34], Vec.filled(34, 0), strange, [3, 0, 0, 18], Vec.filled(18, 1), own, [5, 0, 0, 3, 1, 1, 1], [129, 0, 0, 9], Vec.filled(9, 0)]))
+        let got = flac_notes(path) ?? []
+        std.r#test.TempDir.close(move dir)?
+        assert got == keep
+    }
+}
+
+test "notes that lie do no harm" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let path = "${dir.path()}/song"
+        let n: u64 = 0
+        for bytes in [
+            join([ascii("fLaC"), [4, 255, 255, 255, 1, 2, 3]]),
+            join([ascii("RIFF"), le(4), ascii("WAVE"), ascii("LIST"), le(4000000000), ascii("INFO")]),
+            ascii("fLaC"),
+            [],
+        ] {
+            put_file(path, bytes.clone())
+            n += (flac_notes(path) ?? [1]).len() + (wav_notes(path) ?? [1]).len()
+        }
+        std.r#test.TempDir.close(move dir)?
+        assert n == 0
+    }
+}

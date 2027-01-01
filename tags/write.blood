@@ -1,0 +1,152 @@
+/// What goes along into a saved file: names and covers, as FLAC or WAV keep them. Gives bytes and writes nothing.
+namespace tags
+
+priv const BIGGEST_BLOCK: u64 = 16777215
+
+/// The notes of a song as FLAC blocks, each with its four bytes before it, and none marked as the last one. From a FLAC all
+/// that does not speak of the sound itself, also what we do not know.
+pub fn flac_notes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let i = Input.open(path)?
+    let f = Found {}
+    let at = skip_id3(mut i, mut f)
+    let out: Vec<u8> = []
+    if letters(i.get(at, 4), 0) == "fLaC" {
+        at += 4
+        for _ in 0..MOST_PARTS {
+            let head = i.get(at, 4)
+            let size = word(head, 0) & 0xFFFFFF
+            if head.len() < 4 || at + 4 + size > i.len() { break }
+            // Not the format, empty room, the table of places, a cue sheet.
+            let what = head[0] & 127
+            if what == 2 || what == 4 || what > 5 && what < 127 {
+                out.push(what)
+                for b in i.get(at + 1, 3 + size) { out.push(b) }
+            }
+            if head[0] >= 128 { break }
+            at += 4 + size
+        }
+        i.close()?
+        return out
+    }
+    i.close()?
+    let n = read(path)?
+    let lines: Vec<str> = []
+    if n.title != "" { lines.push("TITLE=${n.title}") }
+    if n.artist != "" { lines.push("ARTIST=${n.artist}") }
+    if n.album != "" { lines.push("ALBUM=${n.album}") }
+    if n.number > 0 { lines.push("TRACKNUMBER=${n.number}") }
+    if lines.len() > 0 {
+        let b: Vec<u8> = []
+        put_le(mut b, 8, 4)
+        b.push_bytes(b"Earshine")
+        put_le(mut b, lines.len(), 4)
+        for l in lines {
+            put_le(mut b, l.len(), 4)
+            b.push_bytes(std.bytes.of_str(l))
+        }
+        add_block(mut out, 4, b)
+    }
+    if cover(path)? is .Some(picture) {
+        let b: Vec<u8> = []
+        let mime = picture_kind(picture)
+        put(mut b, 3, 4)  // the front cover
+        put(mut b, mime.len(), 4)
+        b.push_bytes(std.bytes.of_str(mime))
+        put(mut b, 0, 20)  // no description; size and colours are in the picture itself
+        put(mut b, picture.len(), 4)
+        b.push_bytes(picture)
+        add_block(mut out, 6, b)
+    }
+    out
+}
+
+/// The same as pieces of a WAV.
+pub fn wav_notes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let i = Input.open(path)?
+    let f = Found {}
+    let at = skip_id3(mut i, mut f)
+    let first = letters(i.get(at, 4), 0)
+    let out: Vec<u8> = []
+    if first == "RIFF" || first == "RF64" {
+        at += 12
+        for _ in 0..MOST_PARTS {
+            let head = i.get(at, 12)
+            let size = word_le(head, 4)
+            if head.len() < 8 { break }
+            let name = letters(head, 0)
+            if name == "LIST" && letters(head, 8) == "INFO" || name == "id3 " || name == "ID3 " {
+                if size <= BIGGEST_PICTURE * 2 && at + 8 + size <= i.len() { add_piece(mut out, name, i.get(at + 8, size)) }
+            }
+            at += 8 + size + size % 2
+        }
+        i.close()?
+        return out
+    }
+    i.close()?
+    let n = read(path)?
+    let number = if n.number > 0 { "${n.number}" } else { "" }
+    let list: Vec<u8> = b"INFO".to_vec()
+    for (name, text) in [("INAM", n.title.clone()), ("IART", n.artist.clone()), ("IPRD", n.album.clone()), ("ITRK", number.clone())] {
+        if text == "" { continue }
+        let b = std.slice.to_vec(std.bytes.of_str(text))
+        b.push(0)
+        add_piece(mut list, name, b)
+    }
+    if list.len() > 4 { add_piece(mut out, "LIST", list) }
+    // Many programs look only for this one, and it has the picture.
+    let id3: Vec<u8> = []
+    for (name, text) in [("TIT2", n.title), ("TPE1", n.artist), ("TALB", n.album), ("TRCK", number)] {
+        if text == "" { continue }
+        let b: Vec<u8> = [1, 0xFF, 0xFE]
+        for c: u32 in text.chars() {
+            let u = c.to_u64()
+            if u < 65536 { put_le(mut b, u, 2) } else {
+                put_le(mut b, 0xD800 + ((u - 65536) >> 10), 2)
+                put_le(mut b, 0xDC00 + ((u - 65536) & 1023), 2)
+            }
+        }
+        add_frame(mut id3, name, b)
+    }
+    if cover(path)? is .Some(picture) {
+        let b: Vec<u8> = [0]
+        b.push_bytes(std.bytes.of_str(picture_kind(picture)))
+        for x in [0u8, 3, 0] { b.push(x) }
+        b.push_bytes(picture)
+        add_frame(mut id3, "APIC", b)
+    }
+    if id3.len() > 0 {
+        let b: Vec<u8> = b"ID3".to_vec()
+        for x in [3u8, 0, 0] { b.push(x) }
+        for k in 0..4u64 { b.push((id3.len() >> (21 - k * 7) & 127).to_u8()) }
+        b.push_bytes(id3)
+        add_piece(mut out, "id3 ", b)
+    }
+    out
+}
+
+priv fn picture_kind(b: [u8]) -> str { if word(b, 0) == 0x89504E47 { "image/png" } else { "image/jpeg" } }
+
+priv fn put(mut b: Vec<u8>, v: u64, bytes: u64) { for k in 0..bytes { b.push(if bytes - 1 - k > 7 { 0 } else { (v >> ((bytes - 1 - k) * 8) & 255).to_u8() }) } }
+priv fn put_le(mut b: Vec<u8>, v: u64, bytes: u64) { for k in 0..bytes { b.push((v >> (k * 8) & 255).to_u8()) } }
+
+/// One that is too large for a FLAC is left out.
+priv fn add_block(mut out: Vec<u8>, what: u8, b: [u8]) {
+    if b.len() > BIGGEST_BLOCK { return }
+    out.push(what)
+    put(mut out, b.len(), 3)
+    out.push_bytes(b)
+}
+
+priv fn add_piece(mut out: Vec<u8>, name: str, b: [u8]) {
+    out.push_bytes(std.bytes.of_str(name))
+    put_le(mut out, b.len(), 4)
+    out.push_bytes(b)
+    if b.len() % 2 == 1 { out.push(0) }
+}
+
+priv fn add_frame(mut out: Vec<u8>, name: str, b: [u8]) {
+    out.push_bytes(std.bytes.of_str(name))
+    put(mut out, b.len(), 4)
+    put(mut out, 0, 2)
+    out.push_bytes(b)
+}

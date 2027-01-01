@@ -70,6 +70,7 @@ os.remove(os.path.join(OUT, "head.mp3"))
 os.remove(os.path.join(OUT, "tail.mp3"))
 
 open(os.path.join(OUT, "empty.mp3"), "wb").close()
+ffmpeg("a.wav", "alac.m4a", "-c:a", "alac", "-sample_fmt", "s32p", "-bits_per_raw_sample", "24")
 flac = open(os.path.join(OUT, "whole.flac"), "rb").read()
 open(os.path.join(OUT, "cut.flac"), "wb").write(flac[: len(flac) // 2])
 open(os.path.join(OUT, "notes.mp3"), "w").write("Shopping: eggs, milk, new headphones.\n" * 40)
