@@ -460,7 +460,7 @@ fn App.edit_button(mut a: App, b: Button, by: look.By) {
             a.play_cut(x, y)
         } else if !a.playing { on(mut a, .Toggle) }
         .SaveEdit => {
-            if a.ed.saving is .Some(_) { return }
+            if a.ed.saving is .Some(_) { return a.say("A song is still being saved.") }
             a.ed.asks = .How
             if by == .Key { a.reach = .Some(question_key(a, "copy")) }
         }
@@ -808,7 +808,7 @@ fn editor_panel(a: App, mut v: ui.View<Msg>, wide: bool, w: f32, h: f32) {
         if v.begin_memo("sound", stamp) is .Some(g) {
             v.stack("it", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: look.RULER_H + wave_h } }) { mut v =>
                 v.decorative()
-                time_marks(mut v, c.view, rate, wide, w)
+                time_marks(a, mut v, wide, w)
                 if !bad {
                     v.col("under", ui.Box { w: .Hug, pad: ui.Insets { top: look.RULER_H + 2.0 } }) { mut v =>
                         v.decorative()
@@ -857,7 +857,19 @@ fn editor_panel(a: App, mut v: ui.View<Msg>, wide: bool, w: f32, h: f32) {
 }
 
 /// The times above the waveform.
-fn time_marks(mut v: ui.View<Msg>, view: View, rate: u32, wide: bool, w: f32) {
+fn time_marks(a: App, mut v: ui.View<Msg>, wide: bool, w: f32) {
+    let i: u64 = 0
+    for (x, text) in ruler_times(a.ed.cut, wide, w) {
+        look.ruler_mark(mut v, i, x, text)
+        i += 1
+    }
+}
+
+/// Where the ruler has its marks, and what they say.
+fn ruler_times(c: Cutter, wide: bool, w: f32) -> Vec<(f32, str)> {
+    let out: Vec<(f32, str)> = []
+    if c.edit.len() == 0 { return out }  // it is not known yet how long the song is
+    let (view, rate) = (c.view, c.edit.rate())
     let second = rate.to_f64() / view.per   // in points
     let step = look.ruler_step(second, if wide { 74.0 } else { 62.0 })
     let from = view.from / rate.to_f64()
@@ -867,9 +879,10 @@ fn time_marks(mut v: ui.View<Msg>, view: View, rate: u32, wide: bool, w: f32) {
         let t = (k + i).to_f64() * step
         let x = ((t - from) * second).to_f32()
         if x >= w || i > 200 { break }
-        look.ruler_mark(mut v, i, x, if x < w - 40.0 { ruler_time(t, step) } else { "" })
+        out.push((x, if x < w - 40.0 { ruler_time(t, step) } else { "" }))
         i += 1
     }
+    out
 }
 
 fn nothing_there(a: App, mut v: ui.View<Msg>, w: f32, top: f32) {

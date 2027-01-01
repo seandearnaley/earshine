@@ -640,3 +640,23 @@ test "a second Earshine keeps no edits and replaces nothing" {
     on(mut a, .Press { button: .SaveEdit, by: .Pointer })
     assert [k.name.clone() for k in a.words().keys] == ["copy", "cancel"]
 }
+
+test "while a song is saved, Save asks nothing that waits behind it" {
+    let a = open_song()
+    a.start_saving("/m/new.flac", false)
+    on(mut a, .Press { button: .SaveEdit, by: .Pointer })
+    assert a.ed.asks == .Nothing && a.message == "A song is still being saved."
+    on(mut a, .Saving { news: .Done { path: "/m/new.flac" } })
+    assert a.ed.asks == .Nothing
+}
+
+test "a song of unknown length has no times on its ruler" {
+    let a = full(3)
+    a.player.seconds = 0.0
+    on(mut a, .Press { button: .Edit, by: .Pointer })
+    let s = shown(mut a, 880.0, 600.0)
+    assert !s.a11y.update.nodes.is_empty() && a.ed.cut.edit.len() == 0 && ruler_times(a.ed.cut, true, 832.0).is_empty()
+    weigh_in(mut a, A, 10, kind_of(.Lossy, 2))
+    wave_of(mut a, A, 1000000)
+    assert ruler_times(a.ed.cut, true, 832.0).len() > 4
+}
