@@ -61,7 +61,7 @@ fn shows(id: str, colour: str) -> Visual needs { std.test.Asserts } {
 
 test "a new visual is never drawn with the old one's settings" {
     provide { Gpu, std.tasks.PoolTasks, std.sys.Host } {
-        if !opened() { std.test.fail_msg("no graphics chip"); return }
+        if !opened() { if !told_none() { std.test.fail_msg("no graphics chip") }; return }
         // Each shows its own setting, and half of its name in another colour: A is red, B is green.
         let (a, b) = (shows("A", "1.0, 0.0"), shows("B", "0.0, 1.0"))
         let (pa, pb) = (pack_params(a, []), pack_params(b, [give("a", "1")]))

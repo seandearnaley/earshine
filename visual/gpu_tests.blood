@@ -1,5 +1,5 @@
 /// The picture engine without a window. On a computer without a graphics chip only the first test fails; the others have
-/// nothing to look at and pass.
+/// nothing to look at and pass. Where ES_NO_CHIP says that there is none, the first one passes too: on GitHub's Windows computers.
 namespace visual
 
 /// What `Gpu.load` takes: our own inputs, and two functions it calls.
@@ -39,6 +39,9 @@ fn paint(body: str) -> str {
 }
 
 fn wait_ms(ms: i64) needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(ms)) ?? () }
+
+/// Whoever runs the tests knows that there is no chip here. Only the tests of the picture are left out then.
+fn told_none() -> bool needs { std.sys.Env } { std.sys.Env.var_non_empty("ES_NO_CHIP") is .Some(_) }
 
 /// False when this computer has no graphics chip we can use.
 fn opened() -> bool needs { Gpu, std.tasks.Tasks, std.sys.Env } { opened_with(guard()) }
@@ -109,6 +112,7 @@ const NONE: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
 
 test "this computer has a graphics chip for the tests" {
     provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        if told_none() { return }
         assert opened()
         shut()
     }

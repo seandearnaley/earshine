@@ -43,3 +43,21 @@ The plan is `stage-6-release.md`. Where it left something open, or turned out to
 - Every licence is there in full, below the overview that was drawn. A person should not need a file for it. None.
 - The licences are read when About is first opened. Cost: 1 to 2 ms, once.
 - In the small window About opens with F1 only, and the Mac's menu has no "About" of its own. As drawn. Cost: one menu line.
+
+## Going public (2027-01-01)
+
+Decided by the owner:
+
+- The repository is public from the start, and not private first as planned. So GitHub's Macs cost nothing, and the Mac is tested with every push too.
+- All commits carry GitHub's private address instead of the owner's. Their numbers changed with it. The old history stays on the owner's Mac.
+- The working papers are public too: PRODUCT.md, the plans, the decisions and the measurements.
+- The Mac app is signed on GitHub, each time only after the owner's yes.
+
+Decided while building it, each with what it costs if it is wrong:
+
+- The job with the keys builds nothing. It gets the finished program from the job before. Cost: a few more lines.
+- A release takes nothing from earlier runs. Cost: some minutes each time.
+- On GitHub's Windows computers the tests that look at a picture have nothing to do, since there is no Vulkan. A foreign graphics library beside the release's build seemed the greater risk. Cost: a visual that breaks only on
+  Windows is seen first on a real computer.
+- Only GitHub's own actions are used, each known by its commit. Cost: new versions come by hand.
+- Blood stays at 0.0.28, which everything was measured with. 0.0.30 is out. Cost: its corrections come later.

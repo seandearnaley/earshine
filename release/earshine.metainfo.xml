@@ -17,6 +17,8 @@
       <li>Nothing to sign in to, and nothing is sent anywhere</li>
     </ul>
   </description>
+  <url type="homepage">https://github.com/seandearnaley/earshine</url>
+  <url type="bugtracker">https://github.com/seandearnaley/earshine/issues</url>
   <launchable type="desktop-id">earshine.desktop</launchable>
   <provides>
     <binary>earshine</binary>

@@ -1,8 +1,8 @@
 /// About Earshine: its version, where it keeps what, and every licence. While it is open it takes the place of the list.
 namespace earshine
 
-/// Where Earshine is at home on the web, without https://. Empty until it has a place there, and then no address is shown.
-const PAGE: str = ""
+/// Where Earshine is at home on the web, without https://.
+const PAGE: str = "github.com/seandearnaley/earshine"
 
 pub struct About {
     pub open: bool = false
@@ -26,6 +26,13 @@ enum Face { Plain, Quiet, Strong }
 
 /// Text that is broken into lines where it has to be.
 struct Para { parts: Vec<(Face, str)>, heading: bool = false, indent: f32 = 0.0, after: f32 = 0.0 }
+
+/// Without what is between the first part of an address and its last.
+fn page_short(page: str) -> str {
+    let parts = page.split("/")
+    if parts.len() < 3 { return page.clone() }
+    "${parts[0]}/\u{2026}/${parts[parts.len() - 1]}"
+}
 
 // ------------------------------------------------------------------ what it does
 
@@ -330,7 +337,9 @@ fn left_part(a: App, mut v: ui.View<Msg>, h: f32) {
     }
     if y > 116.0 { y += 4.0 }
     if a.about.page != "" {
-        let text = look.fit(mut v, a.about.page, plain, end - 16.0 - look.word_key_w(mut v, "Copy address") - 8.0)
+        let room = end - 16.0 - look.word_key_w(mut v, "Copy address") - 8.0
+        let text = look.fit(mut v, a.about.page, plain, room)
+        if text != a.about.page { text = look.fit(mut v, page_short(a.about.page), plain, room) }
         row_text(mut v, "page", text, 16.0, y, 190.0, 28.0, plain, look.quiet())
         row_key(mut v, "address", "Copy address", "Copy address", end, y, .CopyAddress, Ways {})
     }

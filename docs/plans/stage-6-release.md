@@ -198,7 +198,7 @@ pub fn to_front() needs { Desk }
 - `check.yml` runs `tools/check.sh` on Linux and Windows for every push. On the Mac it runs by hand and for releases, as long as the repository is private. Its computers have neither graphics chip nor sound: the log names which tests skipped themselves, and a test that is not on that list may not skip.
 - `release.yml` starts with a version tag and ends with a **draft**: packages, `SHA256SUMS`, and GitHub's proof of where they were built. Actions are pinned to commits. Keys are only within reach of a job the owner has approved.
 
-- [ ] **Step 1:** Before the first push anywhere: the email address in the history becomes GitHub's private one, if the owner wants that. All commit numbers change, so a copy of the old repository stays on the Mac, and the numbers in notes and documents are renewed
+- [x] **Step 1:** Before the first push anywhere: the email address in the history becomes GitHub's private one, if the owner wants that. All commit numbers change, so a copy of the old repository stays on the Mac, and the numbers in notes and documents are renewed
 - [ ] **Step 2:** The owner says yes to a private repository and its name. Push `main`, and start the Mac's check by hand. Expected: `check.yml` green on all three
 - [ ] **Step 3:** Tag `v0.9.0`. Expected: a draft with all packages, and each does what the one built by hand did in tasks 6 to 8
 - [ ] **Step 4:** Commit `ci: check every push, and draft releases`
@@ -207,7 +207,7 @@ pub fn to_front() needs { Desk }
 
 **Files:** create `README.md`, `CONTRIBUTING.md`, `SECURITY.md`; modify `docs/`
 
-- [ ] **Step 1:** Read every file, picture and commit message as a stranger would: names, addresses, computers, songs. The list goes to the owner
+- [x] **Step 1:** Read every file, picture and commit message as a stranger would: names, addresses, computers, songs. The list goes to the owner
 - [ ] **Step 2:** The README: one sentence, a moving picture of Beam with music we may use, how to get it, what it does, the keys, how to write a visual, how it was made by agents in Blood, how to build it. What is missing is said too (no screen reader on Linux, ARM untested)
 - [ ] **Step 3:** The owner reads it on GitHub, still private. Commit `docs: a README worth showing`
 

@@ -165,7 +165,7 @@ test "About is closed with Escape, and a screen reader reads it" {
             let wide = w > 700.0
             same_text("its name", s.a11y.speak(at_way("about")), "About Earshine, group")
             let all = round_from(mut a, mut s, "Previous")
-            let keys: Vec<str> = if wide { ["Lists and edits, open folder, button", "Your visuals, open folder, button", "Copy all licences, button", "Done, button"] } else { ["Done, button", "Lists and edits, open folder, button", "Your visuals, open folder, button", "Copy all licences, button"] }
+            let keys: Vec<str> = if wide { ["Lists and edits, open folder, button", "Your visuals, open folder, button", "Copy address, button", "Copy all licences, button", "Done, button"] } else { ["Done, button", "Lists and edits, open folder, button", "Your visuals, open folder, button", "Copy all licences, button"] }
             let text = std.text.join(all, "\n")
             if !text.contains(std.text.join(keys, "\n")) { std.test.fail_msg(text) }
             // Everything has its ring, and nothing that is only drawn is met.
@@ -210,9 +210,16 @@ test "About opens the folders and copies the licences" {
     }
 }
 
+test "an address that is too long keeps its two ends" {
+    assert page_short("github.com/somebody/earshine") == "github.com/\u{2026}/earshine"
+    assert page_short("example.org/earshine") == "example.org/earshine"
+    assert page_short("example.org") == "example.org" && page_short("") == ""
+}
+
 test "without a folder of its own About has none to open, and without an address none to copy" {
     for (w, h) in SIZES {
         let a = full(3)
+        a.about.page = ""
         on(mut a, .Press { button: .About, by: .Pointer })
         let s = shown(mut a, w, h)
         let all = std.text.join(round_from(mut a, mut s, "Previous"), "\n")
