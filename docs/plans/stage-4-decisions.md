@@ -96,7 +96,7 @@ The plan is `stage-4-visuals-from-anyone.md`. Where it left something open, or t
 - real screen readers (not judged) — names and roles are tested, nobody has listened yet — cost if wrong: a person who needs one finds the panel hard to use
 - whether the flash limits are medically right (not judged) — three in a second, a tenth of white, is stricter than or equal to the common rule for web pages; no doctor has looked at it — cost if wrong: harm to a person, so it should be looked at before a release
 - more than 500 folders of visuals (not judged) — the rest is not found and nobody says so — cost if wrong: a collector misses some
-- the full test suite (not run by the reviewer) — run here after the last change, 585 on each system — none
+- the full test suite (not run by the reviewer) — run here after the last change, all 510 on each system — none
 - Japanese letters in a real folder's name (not judged) — tried: shown on the Mac and Linux, passes its trial on Windows — none
 
 ## Small things left for later
