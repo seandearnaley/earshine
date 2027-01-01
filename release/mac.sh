@@ -1,14 +1,14 @@
 #!/bin/sh
 # Packs the Mac app into release/out, from the program that tools/check.sh has built and tested:
 #     sh release/mac.sh                         to try it on this Mac only
-#     ES_ID=... ES_SIGN=... sh release/mac.sh   for others: the app's id for good, and the name of the certificate to sign with
+#     ES_SIGN=... sh release/mac.sh             for others: the name of the certificate to sign with
 # For others it still has to be sent to Apple (see docs/release.md).
 set -eu
 cd "$(dirname "$0")/.."
 out="$PWD/release/out"
 version="$(sed -n 's/^ *version: "\(.*\)"$/\1/p' app/package.blood)"
-id="${ES_ID:-test.earshine}" sign="${ES_SIGN:--}"
-[ "$sign" = - ] || [ "$id" != test.earshine ] || { echo "An app for others needs its id for good: ES_ID=" >&2; exit 1; }
+# macOS keeps what a person allowed under the id and the signature, so a package for trying has another one.
+if [ -n "${ES_SIGN:-}" ]; then sign="$ES_SIGN" id="$(cat release/id.txt)"; else sign=- id=test.earshine; fi
 
 app="$out/Earshine.app"
 rm -rf "$app" && mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

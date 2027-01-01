@@ -17,8 +17,8 @@ The plan is `stage-6-release.md`. Where it left something open, or turned out to
 
 - The build room uses Clang 20, not Ubuntu's 18: Blood's window needs it. Cost: 30 MB more in the room.
 - `look_inside.py` is Python, not a shell script: it reads Windows files itself and does the same everywhere. Cost: Python on the computer that builds.
-- `test.earshine` is the app's id until the owner decides, and signing for others refuses it. Cost: one word.
-- `LICENSE` says "The Earshine authors". The owner's name is theirs to put there. Cost: one line.
+- The app's id is `io.github.seandearnaley.earshine` (the owner, 2027-01-01). Unsigned Mac packages for trying are `test.earshine`, since macOS keeps what a person allowed under id and signature. None.
+- `LICENSE` names Sean Dearnaley (the owner, the same day). The Windows file's details and Linux' software centres take the name from there. Cost: one line.
 - Names of people are allowed in licence files and nowhere else. `/root/` and `/home/runner/` are nobody's. Cost: one line.
 - A packed file is only searched for what can be read without unpacking it. What is in it was looked at before packing. None.
 - The Linux start script stays beside Earshine, to say when Vulkan is missing. A click would otherwise do nothing. Cost: one small process.

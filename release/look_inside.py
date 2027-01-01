@@ -4,7 +4,7 @@
 It fails when a file tells where or by whom it was built, needs something the system may not have, needs a newer system
 or processor than we promise, or is of another version than app/package.blood.
 Of a packed file it only sees what is not pressed together: names, paths and addresses around it. So first the folder, then that.
-ES_MAKER is a name that may be in it: the one on the certificate. Linux needs binutils (readelf, objdump), the Mac its own
+The id in id.txt and whoever LICENSE names are public. Linux needs binutils (readelf, objdump), the Mac its own
 tools, Windows llvm-objdump. look_inside_tests.py plants private things and sees whether they are found.
 """
 import getpass
@@ -33,6 +33,8 @@ user32 userenv uxtheme version windowscodecs winmm ws2_32""".split()
 # These ask the processor before they use its newer instructions.
 ASKS_FIRST = ("libavcodec", "libavformat", "libavutil", "libswresample", "vcruntime140")
 
+HOLDER = re.search(r"^Copyright \(c\) [\d-]+ (.+)$", (ROOT / "LICENSE").read_text(encoding="utf-8"), re.M)[1]  # public too
+ID = (ROOT / "release/id.txt").read_text(encoding="utf-8").strip()  # the app's, for good
 HOMES = re.compile(r"(?:/Users/|/home/|[A-Za-z]:[\\/]Users[\\/])(?!runner\b)\w[\w.-]*|/var/folders/\w+/\w+|/Volumes/\w[\w.-]*", re.I)
 MAIL = re.compile(r"[A-Za-z0-9_.+-]{2,}@(?:[A-Za-z0-9-]{2,}\.)+(?!(?:png|svg|so|dll|dylib|framework)\b)[A-Za-z]{2,24}\b")
 PUBLIC = ("ffmpeg-devel@ffmpeg.org",)  # where FFmpeg wants to hear of trouble
@@ -59,9 +61,8 @@ def git(what):
 
 def builder():
     """Who builds this, as the computer knows them, and the computer's name."""
-    may = os.environ.get("ES_MAKER", "").lower()
     people = {getpass.getuser(), git("user.name"), git("user.email")}
-    people = {p for p in people if len(p) > 3 and p.lower() not in ("root", "runner", "build") and p.lower() not in may}
+    people = {p for p in people if len(p) > 3 and p.lower() not in ("root", "runner", "build")}
     computer = platform.node().split(".")[0]
     return sorted(people), computer if len(computer) > 3 and computer.lower() not in ("build", "buildkitsandbox") else ""
 
@@ -74,6 +75,8 @@ def readings(data):
 
 
 def has(word, text):
+    for public in (ID, HOLDER):
+        text = re.sub(r"(?<![^\W_])" + re.escape(public) + r"(?![^\W_])", "", text)
     return re.search(r"(?<![^\W_])" + re.escape(word) + r"(?![^\W_])", text, re.I)
 
 
