@@ -199,9 +199,9 @@ pub fn to_front() needs { Desk }
 - `release.yml` starts with a version tag and ends with a **draft**: packages, `SHA256SUMS`, and GitHub's proof of where they were built. Actions are pinned to commits. Keys are only within reach of a job the owner has approved.
 
 - [x] **Step 1:** Before the first push anywhere: the email address in the history becomes GitHub's private one, if the owner wants that. All commit numbers change, so a copy of the old repository stays on the Mac, and the numbers in notes and documents are renewed
-- [ ] **Step 2:** The owner says yes to a private repository and its name. Push `main`, and start the Mac's check by hand. Expected: `check.yml` green on all three
+- [x] **Step 2** (public at once, as the owner decided)**:** The owner says yes to a private repository and its name. Push `main`, and start the Mac's check by hand. Expected: `check.yml` green on all three
 - [ ] **Step 3:** Tag `v0.9.0`. Expected: a draft with all packages, and each does what the one built by hand did in tasks 6 to 8
-- [ ] **Step 4:** Commit `ci: check every push, and draft releases`
+- [x] **Step 4:** Commit `ci: check every push, and draft releases`
 
 ### Task 10: Fit to be seen
 

@@ -61,3 +61,4 @@ Decided while building it, each with what it costs if it is wrong:
   Windows is seen first on a real computer.
 - Only GitHub's own actions are used, each known by its commit. Cost: new versions come by hand.
 - Blood stays at 0.0.28, which everything was measured with. 0.0.30 is out. Cost: its corrections come later.
+- The first run found that M4A files began wrongly on other versions of Windows (`docs/measurements.md`). It is repaired instead of left out of the tests, and the sound is tested on an older Windows from now on. Cost: one more minute.
