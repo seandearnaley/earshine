@@ -242,7 +242,9 @@ static void tell(DBusConnection *c, const Now *n) {
     }
 }
 
-static DBusConnection *join(void) {
+int desk_own_bus(void) { return own_bus != NULL; }
+
+DBusConnection *desk_bus(void) {
     DBusConnection *c = NULL;
     if (own_bus) {
         c = dbus_connection_open_private(own_bus, NULL);
@@ -256,8 +258,13 @@ static DBusConnection *join(void) {
         const char *a = getenv("DBUS_SESSION_BUS_ADDRESS");
         if (a && *a) c = dbus_bus_get_private(DBUS_BUS_SESSION, NULL);
     }
+    if (c) dbus_connection_set_exit_on_disconnect(c, 0);
+    return c;
+}
+
+static DBusConnection *join(void) {
+    DBusConnection *c = desk_bus();
     if (!c) return NULL;
-    dbus_connection_set_exit_on_disconnect(c, 0);
     // A second Earshine gets a name of its own.
     if (dbus_bus_request_name(c, NAME, DBUS_NAME_FLAG_DO_NOT_QUEUE, NULL) != DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER) {
         char name[80];

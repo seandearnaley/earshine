@@ -99,6 +99,8 @@ pub struct App {
     pub out: Vec<sound.Cmd> = []
     /// Requests for the finder, oldest first.
     pub asks: Vec<Ask> = []
+    /// Visuals that the person gave, for the shelf.
+    pub adds: Vec<str> = []
     /// Playlist files to be saved.
     pub lists: Vec<Keep> = []
     /// Something the person should know, or empty.
@@ -175,6 +177,7 @@ struct Lookup {
     place: Place = .End
     added: u64 = 0
     begin: Begin
+    visual: bool = false  // there was one in it
 }
 
 /// Whether the first of the files that are found is played.
@@ -333,13 +336,18 @@ priv fn App.take(mut a: App, found: Found) {
                 a.open(0.0)
             }
         }
+        .Visual { round, path } => {
+            let .Some(k) = a.lookup(round) else { return }
+            a.lookups[k].visual = true
+            a.adds.push(path.clone())
+        }
         .Done { round, shut, .. } => {
             let .Some(k) = a.lookup(round) else { return }
             let look = a.lookups[k].clone()
             let _ = a.lookups.remove(k) ?? look.clone()
             a.fit()
             if look.added == 0 {
-                a.say(if shut > 0 { "That folder could not be opened." } else { "There is no music in there that Earshine can play." })
+                if shut > 0 || !look.visual { a.say(if shut > 0 { "That folder could not be opened." } else { "There is no music in there that Earshine can play." }) }
                 if look.begin == .Yes && a.player.idle() { a.resume() }
             } else if shut > 0 {
                 a.say(if shut == 1 { "1 folder could not be opened. Its music is not in the list." } else { "${shut} folders could not be opened. Their music is not in the list." })
@@ -709,6 +717,7 @@ fn take(mut a: App, m: Msg) {
                 .Previous => on(mut a, .Previous)
             }
             .MediaSeek { seconds } => a.seek(seconds)
+            .Trouble { why } => a.say(why)
         }
         .Play { id } => {
             if !a.player.order.play(id) { return }
@@ -764,7 +773,8 @@ fn take(mut a: App, m: Msg) {
         }
         .Shelf { news } => {
             let what = a.eyes.learn(news)
-            if what != "" && a.eyes.on { a.say(what); if what != NO_VISUALS { a.message_left = MESSAGE_TICKS / 2 } }
+            let asked = news.any(|n| n is .NotAdded { .. })
+            if what != "" && (a.eyes.on || asked) { a.say(what); if what != NO_VISUALS { a.message_left = MESSAGE_TICKS / 2 } }
             a.changes += 1
         }
         .Tried { it } => {

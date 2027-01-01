@@ -5,6 +5,7 @@ pub extern service Desk {
     fn attach(scale: f64) -> u32 = "es_desk_attach"
     fn next(mut event: [u8]) -> u64 = "es_desk_next"
     fn pick(kind: u32, name: [u8]) -> u32 = "es_desk_pick"
+    fn show_folder(path: [u8]) = "es_desk_show_folder"
     fn push(event: [u8]) = "es_desk_push"
     fn playing(title: [u8], artist: [u8], album: [u8], seconds: f64, at: f64, runs: u32) = "es_desk_playing"
     fn nothing() = "es_desk_nothing"
@@ -44,6 +45,7 @@ pub enum Event {
     Media { key: Key }
     /// A place in the track was chosen there.
     MediaSeek { seconds: f64 }
+    Trouble { why: str }
 }
 
 /// Play and Pause say what should be, Toggle changes what is.
@@ -60,6 +62,9 @@ pub fn attach(scale: f64) -> bool needs { Desk } { Desk.attach(scale) == 1 }
 pub fn pick_files() needs { Desk } { let _ = Desk.pick(0, []) }
 pub fn pick_folder() needs { Desk } { let _ = Desk.pick(1, []) }
 pub fn pick_save(name: str) needs { Desk } { let _ = Desk.pick(2, std.bytes.of_str(name)) }
+
+/// Shows a folder in Finder, Explorer, or what Linux has for folders. When that fails, an event says so.
+pub fn show_folder(path: str) needs { Desk } { Desk.show_folder(std.bytes.of_str(path)) }
 
 /// Shows the system what is playing and where. From then on the media keys come here. It counts on from `at` by itself, so
 /// this is only for changes. On the window's thread.
@@ -156,6 +161,7 @@ pub fn next() -> Option<Event> needs { Desk } {
         }
         "P" => .Some(.Picked { paths: rest })
         "K" => .Some(.Media { key: KEYS[x.to_u64()] })
+        "X" => .Some(.Trouble { why: rest[0].clone() })
         "S" => .Some(.MediaSeek { seconds: x.to_f64() / 1000.0 })
         "V" => {
             let paths = paths_in(rest[0])

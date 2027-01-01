@@ -117,6 +117,14 @@ uint32_t es_desk_pick(uint32_t kind, const uint8_t *name, size_t len) {
     return 1;
 }
 
+void es_desk_show_folder(const uint8_t *path, size_t len) {
+    NSString *p = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
+    BOOL folder = NO;
+    // Not `open`, which would start a folder whose name ends in .app.
+    if (!p.length || ![NSFileManager.defaultManager fileExistsAtPath:p isDirectory:&folder] || !folder || desk_alone() ||
+        ![NSWorkspace.sharedWorkspace selectFile:nil inFileViewerRootedAtPath:p]) desk_no_folder();
+}
+
 // ------------------------------------------------------------------ the windows and the display
 
 static NSWindow *own_window(void) {

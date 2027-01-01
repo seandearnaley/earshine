@@ -4,10 +4,13 @@
 #include <dbus/dbus.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <spawn.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <xcb/xcb.h>
 
@@ -386,6 +389,54 @@ uint32_t es_desk_pick(uint32_t kind, const uint8_t *name, size_t len) {
     }
     desk_picked('N', no_dialog, sizeof no_dialog);
     return 1;
+}
+
+// What the file managers of most desktops listen to. 0 when none does.
+static int by_bus(const char *path) {
+    char *uri = malloc(strlen(path) * 3 + 8), *o = uri;
+    DBusConnection *c = uri ? desk_bus() : NULL;
+    DBusMessage *m = NULL, *r = NULL;
+    if (c) {
+        o += sprintf(o, "file://");
+        for (const unsigned char *p = (const unsigned char *)path; *p; p++)
+            o += sprintf(o, *p > ' ' && *p < 127 && !strchr("%#?", *p) ? "%c" : "%%%02X", *p);
+        m = dbus_message_new_method_call("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowFolders");
+        const char *none = "", *one[] = {uri}, **all = one;
+        if (m && dbus_message_append_args(m, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING, &all, 1, DBUS_TYPE_STRING, &none, DBUS_TYPE_INVALID))
+            r = dbus_connection_send_with_reply_and_block(c, m, 10000, NULL);
+        if (m) dbus_message_unref(m);
+        dbus_connection_close(c);
+        dbus_connection_unref(c);
+    }
+    int shown = r && dbus_message_get_type(r) == DBUS_MESSAGE_TYPE_METHOD_RETURN;
+    if (r) dbus_message_unref(r);
+    free(uri);
+    return shown;
+}
+
+static int by_program(char *path) {
+    extern char **environ;
+    if (desk_own_bus()) return 0;  // a test does not reach the person's desktop
+    char *args[] = {"xdg-open", path, NULL};
+    pid_t id;
+    int how;
+    return !posix_spawnp(&id, args[0], NULL, NULL, args, environ) && waitpid(id, &how, 0) == id && how == 0;
+}
+
+static void *show(void *arg) {
+    struct stat st;
+    // A whole path only: `xdg-open` would take anything else for an option.
+    if (*(char *)arg != '/' || stat(arg, &st) || !S_ISDIR(st.st_mode) || desk_alone() || (!by_bus(arg) && !by_program(arg))) desk_no_folder();
+    free(arg);
+    return NULL;
+}
+
+void es_desk_show_folder(const uint8_t *path, size_t len) {
+    dbus_threads_init_default();
+    char *p = strndup((const char *)path, len);
+    pthread_t t;
+    if (p && !pthread_create(&t, NULL, show, p)) pthread_detach(t);
+    else free(p), desk_no_folder();
 }
 
 // ------------------------------------------------------------------ tests

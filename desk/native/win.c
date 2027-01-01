@@ -211,6 +211,29 @@ uint32_t es_desk_pick(uint32_t kind, const uint8_t *name, size_t len) {
     return 1;
 }
 
+static DWORD WINAPI show(void *arg) {
+    wchar_t *path = arg;
+    DWORD is = GetFileAttributesW(path);
+    HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (is == INVALID_FILE_ATTRIBUTES || !(is & FILE_ATTRIBUTE_DIRECTORY) || desk_alone() ||
+        (INT_PTR)ShellExecuteW(NULL, L"explore", path, NULL, NULL, SW_SHOWNORMAL) <= 32) desk_no_folder();
+    if (SUCCEEDED(com)) CoUninitialize();
+    free(path);
+    return 0;
+}
+
+void es_desk_show_folder(const uint8_t *path, size_t len) {
+    wchar_t *w = calloc(len + 1, sizeof *w);
+    HANDLE t = NULL;
+    if (w) {
+        if (len) MultiByteToWideChar(CP_UTF8, 0, (const char *)path, (int)len, w, (int)len);
+        for (wchar_t *c = w; *c; c++) if (*c == L'/') *c = L'\\';
+        t = CreateThread(NULL, 0, show, w, 0, NULL);
+    }
+    if (t) CloseHandle(t);
+    else free(w), desk_no_folder();
+}
+
 // ------------------------------------------------------------------ the windows and the display
 
 static int cloaked(HWND h) {  // on another desktop, say

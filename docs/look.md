@@ -136,6 +136,9 @@ One picture, in one of three places. It is on at the first start.
 - **A visual with a mistake:** "ripples cannot be shown. Line 7: no definition in scope for `colr`" stands where the picture was: under the track's name on the glass, in
   the middle of its own window or the full screen. It stays until the file is right, and then the picture is back by itself. No window closes for it.
 - **A new visual:** "Ripples is here. Press X." for 4 s, and X leads to it first. Several: "3 new visuals are here. Press X."
+- **Dropped on the window,** a folder with a `visual.wgsl`, or a single `.wgsl` file, is copied to the person's own visuals and shown at once: "Ripples was added." for 4 s, even
+  when visuals were off. When the name is taken it becomes "Ripples 2". Songs in the same drop go to the list as always, and so does music that lies beside the visual.
+  When it cannot be added: "Ripples cannot be added. The disk is full.", or what else is in the way.
 - **No visual at all:** "There are no visuals. Put Earshine's own back, or add one."
 
 | Keys | |

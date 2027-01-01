@@ -97,16 +97,23 @@ fn Eyes.at_id(e: Eyes, id: str) -> Option<u64> {
 /// Its file is wrong as it is now, so there is no use in trying it again.
 pub fn Eyes.waits_for_file(e: Eyes) -> bool { e.broken != "" && (match e.shown() { .Some(p) => p.stamp, .None => 0 }) == e.broken_at }
 
+/// One more, in alphabetical order.
+fn Eyes.put(mut e: Eyes, p: visual.Place) {
+    if e.at_id(p.id) is .Some(i) { e.places[i] = p.clone(); return }
+    let low = std.text.ascii_lower_str(p.id)
+    let at: u64 = 0
+    while at < e.places.len() && std.text.ascii_lower_str(e.places[at].id) < low { at += 1 }
+    e.places.insert(at, p.clone()) ?? ()
+}
+
 /// Something is new in the folders. What there is to say about it.
 fn Eyes.learn(mut e: Eyes, news: [News]) -> str {
     let (count, name) = (0u64, "")
+    let said = ""
     for n in news {
         match n {
             .New { place, name: called } => {
-                let low = std.text.ascii_lower_str(place.id)
-                let at: u64 = 0
-                while at < e.places.len() && std.text.ascii_lower_str(e.places[at].id) < low { at += 1 }
-                e.places.insert(at, place.clone()) ?? ()
+                e.put(place)
                 if count == 0 { e.fresh = place.id.clone() }
                 count += 1
                 name = called.clone()
@@ -124,8 +131,18 @@ fn Eyes.learn(mut e: Eyes, news: [News]) -> str {
                 e.broken = ""
                 if e.why != NO_CHIP { e.why = "" }
             }
+            .Added { place, name: called } => {
+                e.put(place)
+                e.id = place.id.clone()
+                e.broken = ""
+                if e.why != NO_CHIP { e.why = "" }
+                e.on = true
+                said = "${called} was added."
+            }
+            .NotAdded { why } => said = why.clone()
         }
     }
+    if said != "" && !e.places.is_empty() { return said }
     let had = e.why != NO_VISUALS
     let all = std.mem.take(mut e.places)
     e.offer(all)

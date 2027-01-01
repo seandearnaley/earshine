@@ -34,7 +34,8 @@ pub fn load_unchecked(id: str, text: str) -> Visual fails { Error } {
     let wgsl = made.wgsl().to_owned()
     wgsl.push(GIVEN)
     Visual {
-        id: id.clone(), name: if about.name.is_empty() { id.clone() } else { about.name.clone() }, about: about.about.clone(), wgsl
+        // `shader` calls everything without a name "Shader".
+        id: id.clone(), name: if about.name.is_empty() || about.name == "Shader" { id.clone() } else { about.name.clone() }, about: about.about.clone(), wgsl
         before: shader.line_count(shader.WGSL_HOST) + shader.line_count(shader.WGSL_PRELUDE), lines: shader.line_count(text) + 1, made
     }
 }

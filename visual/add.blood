@@ -1,0 +1,76 @@
+/// Takes a visual from somewhere else into a person's own folder.
+namespace visual
+
+/// Whether this is a visual: a folder with a `visual.wgsl`, or a file that ends in `.wgsl`.
+pub fn is_one(path: str) -> bool needs { std.sys.Fs } {
+    if folder_of(path) is .Some(f) { return f.stamp != 0 }
+    ends_in_wgsl(path) && seal(path, 1) != 0
+}
+
+/// Copies one into `into`, and only its two files. When its name is among `taken` or already in there, it gets a number.
+/// Nothing is ever written over, and when it fails nothing is left behind.
+pub fn add(path: str, into: str, taken: [str]) -> Place needs { std.sys.Fs } fails { Error } {
+    let own = std.path.host_flavor()
+    let (from, text, script) = take(path) catch { e => fail Error { said: "${called(path)} cannot be added. ${e.said}" } }
+    let here = std.path.parent_in(own, from) ?? ""
+    // It is in there already.
+    if from != "" && (std.sys.Fs.resolve(here) ?? "") == (std.sys.Fs.resolve(into) ?? here) {
+        if place_in(into, std.path.file_name_in(own, from) ?? "", false) is .Some(p) { return p }
+    }
+    let name = called(path)
+    let id = name.clone()
+    let number: u64 = 2
+    while among(id, taken) || (std.sys.Fs.exists(std.path.join_in(own, into, id)) ?? true) && number < 10000 {
+        id = "${name} ${number}"
+        number += 1
+    }
+    // A name with a dot first is not looked at, so nobody sees it before it is whole.
+    let half = std.path.join_in(own, into, ".adding")
+    try {
+        std.sys.Fs.make_dir_all(into)?
+        std.sys.Fs.remove_tree(half)?
+        std.sys.Fs.make_dir_all(half)?
+        std.sys.Fs.write_durable(std.path.join_in(own, half, TEXT), std.bytes.of_str(text), .Stable)?
+        if script != "" { std.sys.Fs.write_durable(std.path.join_in(own, half, SCRIPT), std.bytes.of_str(script), .Stable)? }
+        std.sys.Fs.rename(half, std.path.join_in(own, into, id))?
+    } catch { e => {
+        std.sys.Fs.remove_tree(half) ?? ()
+        let full = e.kind == .Other { code: std.os.ENOSPC }
+        fail Error { said: "${name} cannot be added. ${if full { "The disk is full." } else { "Earshine's folder for visuals cannot be written to." }}" }
+    } }
+    place_in(into, id, false) ?? fail Error { said: "${name} cannot be added. It is gone again." }
+}
+
+/// The folder it is in, empty for a file that stands for itself, and its two texts.
+fn take(path: str) -> (str, str, str) needs { std.sys.Fs } fails { Error } {
+    if ends_in_wgsl(path) && folder_of(path) is .None { return ("", text_of_file(path, std.path.file_name_in(std.path.host_flavor(), path) ?? TEXT)?, "") }
+    let p = folder_of(path) ?? Place { id: "", folder: path.clone(), ours: false, stamp: 0 }
+    let (text, script) = read(p)?
+    (p.folder.clone(), text, script)
+}
+
+/// The folder that this path means: itself, or the one around a `visual.wgsl`.
+fn folder_of(path: str) -> Option<Place> needs { std.sys.Fs } {
+    let own = std.path.host_flavor()
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return .None }
+    let folder = if st.kind == .Dir { path.clone() } else if (std.path.file_name_in(own, path) ?? "") == TEXT { std.path.parent_in(own, path) ?? "" } else { return .None }
+    let p = Place { id: "", folder, ours: false, stamp: 0 }
+    p.stamp = p.now()
+    .Some(p)
+}
+
+/// What it is called after: its folder, or its file without the ending.
+fn called(path: str) -> str {
+    let own = std.path.host_flavor()
+    let last = std.path.file_name_in(own, path) ?? ""
+    let name = if last == TEXT { std.path.file_name_in(own, std.path.parent_in(own, path) ?? "") ?? "" } else if ends_in_wgsl(last) { last[0..last.len() - 5].clone() } else { last }
+    while name.starts_with(".") { name = name[1..name.len()].clone() }
+    if name == "" { "visual" } else { name }
+}
+
+fn ends_in_wgsl(path: str) -> bool { std.text.ascii_lower_str(path).ends_with(".wgsl") }
+
+fn among(id: str, taken: [str]) -> bool {
+    for t in taken { if std.text.ascii_lower_str(t) == std.text.ascii_lower_str(id) { return true } }
+    false
+}

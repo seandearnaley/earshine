@@ -22,8 +22,8 @@ struct Lines {
     saves: std.sync.Channel<Keep>
     trials: std.sync.Channel<Trial>
     tried: std.sync.Channel<Tried>
-    /// Which visual is shown, and what is new with the visuals.
-    shown: std.sync.Channel<str>
+    /// Which visual is shown or to be added, and what is new with the visuals.
+    cares: std.sync.Channel<Care>
     shelf: std.sync.Channel<Vec<News>>
     /// Each task's name as it ends.
     over: std.sync.Channel<Part>
@@ -36,12 +36,12 @@ fn Lines.new() -> Lines {
     Lines {
         cmds: std.sync.Channel.new(16), news: std.sync.Channel.new(64), asks: std.sync.Channel.new(128)
         finds: std.sync.Channel.new(256), saves: std.sync.Channel.new(1), over: std.sync.Channel.new(5)
-        trials: std.sync.Channel.new(1), tried: std.sync.Channel.new(1), shown: std.sync.Channel.new(4), shelf: std.sync.Channel.new(16)
+        trials: std.sync.Channel.new(1), tried: std.sync.Channel.new(1), cares: std.sync.Channel.new(16), shelf: std.sync.Channel.new(16)
     }
 }
 
 fn Lines.release(move l: Lines) {
-    let Lines { cmds, news, asks, finds, saves, trials, tried, shown, shelf, over } = move l
+    let Lines { cmds, news, asks, finds, saves, trials, tried, cares, shelf, over } = move l
     std.sync.Channel.release(move cmds)
     std.sync.Channel.release(move news)
     std.sync.Channel.release(move asks)
@@ -49,7 +49,7 @@ fn Lines.release(move l: Lines) {
     std.sync.Channel.release(move saves)
     std.sync.Channel.release(move trials)
     std.sync.Channel.release(move tried)
-    std.sync.Channel.release(move shown)
+    std.sync.Channel.release(move cares)
     std.sync.Channel.release(move shelf)
     std.sync.Channel.release(move over)
 }
@@ -95,7 +95,7 @@ fn run(o: Options) -> u8
             let _ = l.over.try_send(.Keeper)
         }
         let watcher = fork {
-            watch(places, ours, theirs, l.shown, l.shelf)
+            watch(places, ours, theirs, l.cares, l.shelf)
             let _ = l.over.try_send(.Shelf)
         }
         let trier = fork {
@@ -140,7 +140,7 @@ fn finish(a: App, l: Lines, running: [Part]) -> bool needs { sound.Out } {
     let begun = sound.Out.now()
     l.asks.close()
     l.finds.close()
-    l.shown.close()
+    l.cares.close()
     l.shelf.close()
     l.trials.close()
     l.tried.close()
@@ -261,7 +261,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             if o.report { say("trial of ${t.it.id}: ${t.how}") }
             on(mut a, .Tried { it: move t })
         }
-        if shown != a.eyes.id && l.shown.try_send(a.eyes.id.clone()) is .Ok(_) { shown = a.eyes.id.clone() }
+        if shown != a.eyes.id && l.cares.try_send(.Show { id: a.eyes.id.clone() }) is .Ok(_) { shown = a.eyes.id.clone() }
         if telling.due(a, now.to_f64() / 1.0e9) {
             if telling.some { desk.playing(telling.info, telling.playing, telling.at) } else { desk.nothing() }
         }
@@ -492,6 +492,7 @@ fn pass_on(mut a: App, l: Lines) needs { sound.Out } {
     a.out = send(l.cmds, std.mem.take(mut a.out))
     a.asks = send(l.asks, std.mem.take(mut a.asks))
     a.lists = send(l.saves, std.mem.take(mut a.lists))
+    while a.adds.len() > 0 && l.cares.try_send(.Add { path: a.adds[0].clone() }) is .Ok(_) { a.adds.drop_front(1) }
     // With a long list a session is a lot to copy, so not while the last one still waits.
     if a.due && a.lists.is_empty() && l.saves.len() == 0 { if l.saves.try_send(.Session { it: a.session() }) is .Ok(_) { a.saved() } }
     sound.Out.volume(a.volume)
@@ -541,6 +542,7 @@ fn brief(e: desk.Event) -> str {
         .NotPicked { why } => "not picked: ${why}"
         .Media { key } => "media ${key}"
         .MediaSeek { seconds } => "media seek ${seconds}"
+        .Trouble { why } => "trouble: ${why}"
     }
 }
 

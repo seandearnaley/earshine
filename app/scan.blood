@@ -14,6 +14,8 @@ pub enum Ask {
 pub enum Found {
     /// Up to 100 at a time.
     Files { round: u64, paths: Vec<str> }
+    /// The person gave a visual.
+    Visual { round: u64, path: str }
     /// `skipped` were not music, or have a name or a folder that cannot be read.
     /// `shut` folders could not be opened.
     Done { round: u64, skipped: u64, shut: u64 }
@@ -94,7 +96,11 @@ fn Search.step(mut s: Search, finds: std.sync.Channel<Found>) -> bool needs { st
         let item = s.left.pop() ?? Item { path: "", kind: .File }
         match item.kind {
             .File => s.ready.push(item.path)
-            .Named => s.named(item.path)
+            .Named => {
+                // A folder with a visual in it may have music too.
+                if visual.is_one(item.path) && finds.send(.Visual { round: s.round ?? 0, path: item.path.clone() }) is .Err(_) { return false }
+                s.named(item.path)
+            }
             .Folder => {
                 s.folder(item.path, item.depth)
                 // The first files should not have to wait for 100.

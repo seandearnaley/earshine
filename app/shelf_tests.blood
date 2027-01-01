@@ -10,7 +10,7 @@ fn ids_of(places: [visual.Place]) -> Vec<str> { [p.id.clone() for p in places] }
 
 /// What the shelf says in one word each.
 fn told(news: [News]) -> str {
-    std.text.join([match n { .New { place, name } => "new ${place.id} ${name}", .Changed { place } => "changed ${place.id}${if place.ours { " ours" } else { "" }}", .Gone { id } => "gone ${id}" } for n in news], ", ")
+    std.text.join([match n { .New { place, name } => "new ${place.id} ${name}", .Changed { place } => "changed ${place.id}${if place.ours { " ours" } else { "" }}", .Gone { id } => "gone ${id}", .Added { place, .. } => "added ${place.id}", .NotAdded { why } => why.clone() } for n in news], ", ")
 }
 
 /// Looks every quarter of a second, that many times.
@@ -237,4 +237,128 @@ test "the same visual goes on" {
     assert p.time == 12.5
     p.begins("corona")
     assert p.time == 0.0
+}
+
+// ------------------------------------------------------------------ dropping one in
+
+/// Every text in a folder, as "name=text", in alphabetical order.
+fn all_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(folder) ?? [] {
+        let p = "${folder}/${e.name}"
+        if e.kind == .Dir { for x in all_in(p) { out.push("${e.name}/${x}") } } else { out.push("${e.name}=${text_of(p)}") }
+    }
+    out.sort()
+    out
+}
+
+/// Adds it, and says which id it got, or why not.
+fn adds(mut s: Shelf, path: str) -> str needs { std.sys.Fs } { s.add(path) catch { e => "! ${e.text()}" } }
+
+test "only its two files are copied" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let (ours, theirs, from) = ("${dir.path()}/ours", "${dir.path()}/theirs", "${dir.path()}/from")
+        put_visual(ours, "beam", TINY)
+        put_visual(from, "Ripples", TINY)
+        write_text("${from}/Ripples/visual.lua", "function picture() end")
+        write_text("${from}/Ripples/notes.txt", "mine")
+        std.sys.Fs.make_dir_all("${from}/Ripples/old") ?? ()
+        write_text("${from}/Ripples/old/visual.wgsl", TINY)
+        write_text("${from}/lone one.wgsl", "// lone\n${TINY}")
+        let s = Shelf.new(ours, theirs)
+        let first = adds(mut s, "${from}/Ripples")
+        let second = adds(mut s, "${from}/lone one.wgsl")
+        let now = all_in(theirs)
+        // It knows them already.
+        let time: u64 = 0
+        let quiet = looks(mut s, mut time, "Ripples", 12)
+        // One file of a folder stands for the folder.
+        let third = adds(mut s, "${from}/Ripples/visual.wgsl")
+        let there = ids_of(s.places)
+        let same = all_in("${from}/Ripples")
+        std.r#test.TempDir.close(move dir)?
+        assert first == "Ripples" && second == "lone one" && third == "Ripples 2"
+        assert now == ["Ripples/visual.lua=function picture() end", "Ripples/visual.wgsl=${TINY}", "lone one/visual.wgsl=// lone\n${TINY}"]
+        assert quiet == "" && there.len() == 4 && same.len() == 4
+    }
+}
+
+test "the same name twice" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let (ours, theirs, from) = ("${dir.path()}/ours", "${dir.path()}/theirs", "${dir.path()}/from")
+        put_visual(ours, "beam", TINY)
+        put_visual(theirs, "ripples", "// old")
+        std.sys.Fs.make_dir_all("${theirs}/ripples 2") ?? ()
+        put_visual(from, "ripples", TINY)
+        // Ours are not pushed aside by a drop, whatever the letters.
+        put_visual(from, "Beam", TINY)
+        let s = Shelf.new(ours, theirs)
+        let got = [adds(mut s, "${from}/ripples"), adds(mut s, "${from}/ripples"), adds(mut s, "${from}/Beam")]
+        // One that lives there already needs no copy.
+        let own = adds(mut s, "${theirs}/ripples 3")
+        let old = text_of("${theirs}/ripples/visual.wgsl")
+        let many = all_in(theirs).len()
+        std.r#test.TempDir.close(move dir)?
+        assert got == ["ripples 3", "ripples 4", "Beam 2"] && own == "ripples 3" && old == "// old" && many == 4
+    }
+}
+
+/// A disk that has room for half of a file.
+priv layer FullDisk: std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        std.sys.Fs.write_all(fd, bytes[0..bytes.len() / 2])?
+        fail std.sys.io_of(std.os.ENOSPC, "")
+    }
+    ..
+}
+
+test "a full disk leaves nothing half" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let (theirs, from) = ("${dir.path()}/theirs", "${dir.path()}/from")
+        put_visual(from, "ripples", TINY)
+        put_visual(from, "large", " ".repeat(65537))
+        write_text("${dir.path()}/wall", "a file where the folder should be")
+        let s = Shelf.new("", theirs)
+        let full = provide { FullDisk } { adds(mut s, "${from}/ripples") }
+        let large = adds(mut s, "${from}/large")
+        let gone = adds(mut s, "${from}/no such")
+        let left = all_in(theirs)
+        let folders = (std.sys.Fs.list(theirs) ?? []).len()
+        let shut = Shelf.new("", "${dir.path()}/wall")
+        let walled = adds(mut shut, "${from}/ripples")
+        let after = adds(mut s, "${from}/ripples")
+        std.r#test.TempDir.close(move dir)?
+        assert full == "! ripples cannot be added. The disk is full."
+        assert large == "! large cannot be added. visual.wgsl is larger than 64 KB."
+        assert gone == "! no such cannot be added. visual.wgsl cannot be read."
+        assert walled == "! ripples cannot be added. Earshine's folder for visuals cannot be written to."
+        assert left.is_empty() && folders == 0 && after == "ripples"
+    }
+}
+
+test "a dropped visual is copied and shown" {
+    let a = seeing()
+    tap(mut a, 'l')
+    assert a.picture() == .None
+    on(mut a, .Desk { event: .Drop { paths: ["/from/ripples"], x: 300.0, y: 300.0 } })
+    let round = a.rounds
+    a.asks = []
+    on(mut a, .Found { found: .Visual { round, path: "/from/ripples" } })
+    assert a.adds == ["/from/ripples"]
+    // Nobody is told that there was no music in it.
+    on(mut a, .Found { found: .Done { round, skipped: 0, shut: 0 } })
+    assert a.note() == "" && a.lookups.is_empty()
+    on(mut a, .Shelf { news: [News.Added { place: place("ripples", 1), name: "Ripples" }] })
+    assert a.eyes.id == "ripples" && a.picture() == .Some(.Glass) && a.note() == "Ripples was added."
+    // It stays where the picture is.
+    for spot in [Spot.Own, .Full] {
+        a.eyes.spot = spot
+        on(mut a, .Shelf { news: [News.Added { place: place("more", 1), name: "More" }] })
+        assert a.picture() == .Some(spot) && a.eyes.id == "more"
+    }
+    on(mut a, .Shelf { news: [News.NotAdded { why: "sparks cannot be added. The disk is full." }] })
+    assert a.note() == "sparks cannot be added. The disk is full." && a.eyes.id == "more"
 }

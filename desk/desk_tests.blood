@@ -106,6 +106,30 @@ test "no desktop says so" {
     }
 }
 
+test "a folder that cannot be shown says so" {
+    provide { Desk, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let f = dir.path().clone()
+        let file = "${f}/program"
+        std.sys.Fs.write(file, []) ?? ()
+        Desk.fake_no_bus()
+        let got: Vec<Option<Event>> = []
+        // A file is never opened: it could be a program.
+        for path in [f, file, "${f}/no such", ""] {
+            show_folder(path)
+            let e: Option<Event> = .None
+            for _ in 0..400 {
+                e = next()
+                if e != .None { break }
+                std.tasks.sleep(std.time.millis(5)) ?? ()
+            }
+            got.push(e)
+        }
+        std.r#test.TempDir.close(move dir)?
+        for e in got { assert e == .Some(.Trouble { why: "The folder could not be opened." }) }
+    }
+}
+
 test "without a window there is nothing to say about one" {
     provide { Desk } {
         for own in [false, true] { assert window(own) == Window { there: false, full: false, hidden: false } }
@@ -133,5 +157,29 @@ test "without a window a picture is never seen, and the screen is a usual one" {
             assert frame_ns(own) == 16666667
         }
         assert seen() == .None
+    }
+}
+
+test "a folder's name reaches the file manager whole" {
+    if std.os.target() != .Linux { return }
+    provide { Desk, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let f = "${dir.path()}/50% & ö #1"
+        std.sys.Fs.make_dir_all(f) ?? ()
+        // A bus of its own with somebody who listens, and no file manager. The usual one would start the person's.
+        let rules = "${dir.path()}/rules"
+        std.sys.Fs.write(rules, std.bytes.of_str("<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>")) ?? ()
+        let bus = shell("dbus-daemon --config-file='${rules}' --fork --print-address=1 --print-pid=1").split("\n")
+        let heard = "${dir.path()}/heard"
+        let id = shell("dbus-monitor --address '${bus[0].trim()}' > '${heard}' 2>/dev/null & echo $!")
+        let _ = until("cat '${heard}'", "NameLost")
+        Desk.fake_bus(std.bytes.of_str(bus[0].trim()))
+        show_folder(f)
+        let e = event()
+        let got = until("cat '${heard}'", "member=ShowFolders")
+        let _ = shell("kill ${id} ${bus[1].trim()}")
+        std.r#test.TempDir.close(move dir)?
+        assert e == .Some(.Trouble { why: "The folder could not be opened." })
+        assert got.contains("member=ShowFolders") && got.contains("/50%25%20&%20%C3%B6%20%231")
     }
 }

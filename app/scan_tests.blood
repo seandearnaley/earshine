@@ -2,6 +2,7 @@ namespace earshine
 
 struct Haul {
     names: Vec<str>
+    visuals: Vec<str> = []
     skipped: u64
     mixed: u64 = 0  // paths that are not written the way this system does it
 }
@@ -38,6 +39,7 @@ fn haul(given: [str], root: str) -> Haul needs { std.sys.Fs, std.tasks.Tasks } {
                     h.skipped += skipped + shut
                     break
                 }
+                .Visual { path, .. } => h.visuals.push(short(path, root))
                 _ => { h.skipped += 1000 }
             }
         }
@@ -214,5 +216,28 @@ test "a playlist file is not replaced when its ending was added here" {
         assert text_of(path) == "new"
         assert write_list("${dir.path()}/night.m3u8", "x", true) is .Written { name } && name == "night.m3u8"
         std.r#test.TempDir.close(move dir)?
+    }
+}
+
+test "music and a visual in one drop" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let r = dir.path().clone()
+        put(r, ["a.mp3", "ripples/visual.wgsl", "ripples/visual.lua", "Spark.WGSL", "b.flac", "both/visual.wgsl", "both/c.mp3"]) ?? ()
+        let got = haul(["${r}/a.mp3", "${r}/ripples", "${r}/Spark.WGSL", "${r}/b.flac", "${r}/both"], r)
+        std.r#test.TempDir.close(move dir)?
+        assert got.names == ["a.mp3", "b.flac", "both/c.mp3"]
+        assert got.visuals == ["ripples", "Spark.WGSL", "both"]
+    }
+}
+
+test "a folder of music stays music" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let r = dir.path().clone()
+        put(r, ["album/1.mp3", "album/extras/visual.wgsl", "album/extras/lone.wgsl", "album/other.wgsl"]) ?? ()
+        let got = haul(["${r}/album", "${r}/no such.wgsl"], r)
+        std.r#test.TempDir.close(move dir)?
+        assert got.names == ["album/1.mp3"] && got.visuals.is_empty()
     }
 }

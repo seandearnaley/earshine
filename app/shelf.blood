@@ -6,6 +6,18 @@ pub enum News {
     New { place: visual.Place, name: str }
     Changed { place: visual.Place }
     Gone { id: str }
+    /// The person gave it to Earshine, and it is there now.
+    Added { place: visual.Place, name: str }
+    NotAdded { why: str }
+}
+
+/// What the player wants of the shelf.
+@derive(Eq, Show)
+pub enum Care {
+    /// This visual is shown from now on.
+    Show { id: str }
+    /// The visual at this path should be among the person's own.
+    Add { path: str }
 }
 
 /// The visual that is shown is looked at 4 times a second, all the others once.
@@ -43,6 +55,13 @@ pub fn Shelf.look(mut s: Shelf, now: u64, shown: str) -> Vec<News> needs { std.s
     news
 }
 
+/// Copies a visual to the person's own, see `visual.add`, and knows it from then on. Its id there.
+pub fn Shelf.add(mut s: Shelf, path: str) -> str needs { std.sys.Fs } fails { visual.Error } {
+    let p = visual.add(path, s.theirs, [p.id.clone() for p in s.places])?
+    if s.at(p.id) is .None { s.places.push(p.clone()) }
+    p.id.clone()
+}
+
 fn Shelf.at(s: Shelf, id: str) -> Option<u64> {
     for i in 0..s.places.len() { if s.places[i].id == id { return .Some(i) } }
     .None
@@ -77,13 +96,25 @@ fn name_in(p: visual.Place) -> str needs { std.sys.Fs } {
     } catch { _ => p.id.clone() }
 }
 
-/// Looks after these places until `shown` is closed, which says which visual is shown.
-pub fn watch(places: [visual.Place], ours: str, theirs: str, shown: std.sync.Channel<str>, news: std.sync.Channel<Vec<News>>) needs { std.sys.Fs, sound.Out } {
+fn Shelf.take(mut s: Shelf, path: str) -> News needs { std.sys.Fs } {
+    let id = s.add(path) catch { e => return .NotAdded { why: e.text() } }
+    let .Some(i) = s.at(id) else { return .NotAdded { why: "" } }
+    .Added { place: s.places[i].clone(), name: name_in(s.places[i]) }
+}
+
+/// Looks after these places until `cares` is closed.
+pub fn watch(places: [visual.Place], ours: str, theirs: str, cares: std.sync.Channel<Care>, news: std.sync.Channel<Vec<News>>) needs { std.sys.Fs, sound.Out } {
     let s = Shelf { places: std.slice.to_vec(places), ours: ours.clone(), theirs: theirs.clone() }
     let id: str = ""
     loop {
-        let heard = shown.recv_timeout(LOOK_AT_NS)
-        if heard is .Ok(new) { id = new.clone(); continue }
+        let heard = cares.recv_timeout(LOOK_AT_NS)
+        if heard is .Ok(care) {
+            match care {
+                .Show { id: new } => id = new.clone()
+                .Add { path } => if news.send([s.take(path)]) is .Err(_) { return }
+            }
+            continue
+        }
         if heard is .Err(.Closed) { return }
         let some = s.look(sound.Out.now(), id)
         if !some.is_empty() && news.send(move some) is .Err(_) { return }

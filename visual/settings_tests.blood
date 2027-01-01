@@ -97,3 +97,10 @@ test "a new visual is never drawn with the old one's settings" {
         Gpu.close()
     }
 }
+
+test "a visual without a name is called after its folder" {
+    let plain_one = "fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(0.0); }"
+    assert (load("ripples", plain_one)?).name == "ripples"
+    assert (load("ripples", "// @shader about(\"Rings\")\n${plain_one}")?).name == "ripples"
+    assert (load("ripples", "// @shader name(\"\")\n${plain_one}")?).name == "ripples"
+}

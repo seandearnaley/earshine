@@ -1,7 +1,7 @@
 # Writing a visual
 
-A visual is a folder with a text file `visual.wgsl` in it, in WGSL, the language of graphics chips. It looks the same on macOS, Linux and Windows. The folders are in `visuals/`; a
-folder's name is the visual's id. [Corona](../visuals/corona/visual.wgsl) is one to learn from.
+A visual is a folder with a text file `visual.wgsl` in it, in WGSL, the language of graphics chips. It looks the same on macOS, Linux and Windows. Ours are in `visuals/`; a
+folder's name is the visual's id, and its name on the screen when its notes give none. [Corona](../visuals/corona/visual.wgsl) is one to learn from.
 
 ```wgsl
 // @shader name("Pulse") tags(animated)
@@ -21,6 +21,9 @@ fn shade(uv: vec2f, px: vec2f) -> vec4f {
 `shade` is asked once for every point of the picture: what light is here? `uv` goes from 0 to 1, from the top left corner. `px` is the same place in points.
 `aspect_uv(px)` has 0 in the middle, up is more, and the shorter side is 1 long, so circles stay round. The fourth number of the answer is
 not shown: it is yours to keep something in, from -1000 to 1000, and `before` gives it back.
+
+To show it, drop the folder on Earshine's window. Earshine copies `visual.wgsl`, and `visual.lua` if there is one, into its own folder for visuals. Work on that copy: whenever a file is
+saved there, the picture follows.
 
 ## What it gives back
 

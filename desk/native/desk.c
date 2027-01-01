@@ -65,6 +65,11 @@ uint64_t es_desk_next(uint8_t *event, size_t cap) {
     return len;
 }
 
+void desk_no_folder(void) {
+    static const char why[] = "The folder could not be opened.";
+    desk_event('X', 0, 0, why, sizeof why);
+}
+
 int desk_open_dialog(void) { return !atomic_exchange(&dialog, 1); }
 
 void desk_picked(char kind, const char *texts, size_t len) {
