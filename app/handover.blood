@@ -136,8 +136,8 @@ fn last_calls(mut a: App, l: Lines) -> bool needs { sound.Out } {
         if l.over.recv_timeout(10000000) is .Ok(p) { if p == .Door { closed = true } else { others.push(p) } }
     }
     for p in others { let _ = l.over.try_send(p) }
-    if hear(mut a, l.calls).is_empty() { return closed }
-    // It would play now. But only the list is kept.
+    let _ = hear(mut a, l.calls)
+    // What is still being looked for may have come in the window's last turn. It would play now, but only the list is kept.
     while a.lookups.len() > 0 && sound.Out.now() - begun < LAST_NS {
         a.asks = send(l.asks, std.mem.take(mut a.asks))
         if l.finds.recv_timeout(10000000) is .Ok(f) { on(mut a, .Found { found: f }) }

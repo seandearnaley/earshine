@@ -149,6 +149,33 @@ test "a song opened while Earshine closes is not lost" {
     }
 }
 
+test "a song that came in the window's last turn is not lost" {
+    provide { std.sys.Host, desk.Files, std.tasks.PoolTasks, sound.Out } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = dir.path().clone()
+        write_text("${folder}/one.mp3", "x")
+        let l = Lines.new()
+        let a = full(2)
+        let in_time = false
+        scope {
+            let finder = fork { scan(l.asks, l.finds) }
+            let _ = l.calls.try_send(Call { begun: sound.Out.now(), paths: ["${folder}/one.mp3"] })
+            // The window hears of it, asks for it, and is closed before there is an answer.
+            let _ = hear(mut a, l.calls)
+            a.asks = send(l.asks, std.mem.take(mut a.asks))
+            let _ = l.over.try_send(.Door)
+            in_time = last_calls(mut a, l)
+            l.asks.close()
+            l.finds.close()
+            let _ = finder.join_ok()
+        }
+        l.release()
+        std.r#test.TempDir.close(move dir)?
+        let kept = a.session().tracks
+        assert in_time && kept.len() == 3 && kept[2].path.ends_with("one.mp3")
+    }
+}
+
 test "with a list from a newer Earshine songs still go to the open window" {
     provide { std.sys.Host, desk.Files, std.tasks.PoolTasks, sound.Out } {
         let dir = std.r#test.TempDir.new()?
