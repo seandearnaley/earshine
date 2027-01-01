@@ -183,3 +183,91 @@ test "a folder's name reaches the file manager whole" {
         assert got.contains("member=ShowFolders") && got.contains("/50%25%20&%20%C3%B6%20%231")
     }
 }
+
+/// Where a file is now that was thrown away. On Linux the desktop does not say, but its wastebasket in the home folder keeps notes.
+fn place_of(said: str, name: str) -> str needs { std.sys.Process } {
+    if said != "" || std.os.target() != .Linux { return said.clone() }
+    let note = shell("grep -l '${name}' \"$$HOME\"/.local/share/Trash/info/*.trashinfo").trim()
+    note.replace("/Trash/info/", "/Trash/files/").replace(".trashinfo", "")
+}
+
+test "a file that was thrown away can be brought back" {
+    provide { Files, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        // Linux has no wastebasket for the folder for temporary files, and this one is in the home folder.
+        let sign = "earshine${std.path.file_name_in(std.path.host_flavor(), dir.path()) ?? ""}"
+        let path = if std.os.target() == .Linux { "${std.sys.Fs.resolve(".") ?? ""}/${sign} 日本 🎵.wav" } else { "${dir.path()}/${sign} 日本 🎵.wav" }
+        std.sys.Fs.write(path, [1, 2, 3]) ?? ()
+        let said = thrown(path)
+        let gone = !(std.sys.Fs.exists(path) ?? true)
+        let back = ""
+        if said is .Some(p) {
+            back = place_of(p, sign)
+            std.sys.Fs.rename(back, path) ?? ()
+            // The note about it stays behind otherwise.
+            match std.os.target() {
+                .Linux => { std.sys.Fs.remove("${back.replace("/Trash/files/", "/Trash/info/")}.trashinfo") ?? () }
+                .Windows => {
+                    let name = std.path.file_name_in(.Windows, back) ?? ""
+                    std.sys.Fs.remove(back.replace(name, name.replace("$$R", "$$I"))) ?? ()
+                }
+                _ => {}
+            }
+        }
+        let same = (std.sys.Fs.read(path) ?? []) == [1, 2, 3]
+        std.sys.Fs.remove(path) ?? ()
+        std.r#test.TempDir.close(move dir) ?? ()
+        // Without a desktop there is no wastebasket, and the file stays where it is.
+        std.test.assert_eq("${said} ${back}", (gone, same), (said != .None, true))
+        if std.os.target() != .Linux { assert said != .None }
+    }
+}
+
+test "only files that are there are thrown away" {
+    provide { Files, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let folder = "${dir.path()}/folder"
+        std.sys.Fs.make_dir_all(folder) ?? ()
+        let any = throw_away(folder) || throw_away("${folder}/") || throw_away("${folder}/nothing.wav") || throw_away("")
+        let there = std.sys.Fs.exists(folder) ?? false
+        std.r#test.TempDir.close(move dir)?
+        assert !any && there
+    }
+}
+
+test "what is suggested for a song reaches the file dialog" {
+    if std.os.target() != .Linux { return }
+    provide { Desk, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let rules = "${dir.path()}/rules"
+        std.sys.Fs.write(rules, std.bytes.of_str("<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>")) ?? ()
+        let bus = shell("dbus-daemon --config-file='${rules}' --fork --print-address=1 --print-pid=1").split("\n")
+        let heard = "${dir.path()}/heard"
+        let id = shell("dbus-monitor --address '${bus[0].trim()}' > '${heard}' 2>/dev/null & echo $!")
+        let _ = until("cat '${heard}'", "NameLost")
+        Desk.fake_bus(std.bytes.of_str(bus[0].trim()))
+        pick_song("/Music/Żółć/Ripples (edited).flac")
+        let e = event()
+        let got = until("cat '${heard}'", "Ripples (edited).flac")
+        let _ = shell("kill ${id} ${bus[1].trim()}")
+        std.r#test.TempDir.close(move dir)?
+        assert e is .Some(.NotPicked { .. })
+        assert got.contains("member=SaveFile") && got.contains("current_folder") && got.contains("string \"Ripples (edited).flac\"") && got.contains("*.wav")
+    }
+}
+
+test "where a file could not be brought back it stays" {
+    if std.os.target() == .MacOs { return }
+    provide { Desk, Files, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let path = "${dir.path()}/song 日本.wav"
+        std.sys.Fs.write(path, [1, 2, 3]) ?? ()
+        // No desktop on Linux. On Windows a path through the network, where it would delete for good.
+        let far = path.clone()
+        if std.os.target() == .Linux { Desk.fake_no_bus() } else { far = "\\\\localhost\\${path.replace("/", "\\").replace("C:", "C$$")}" }
+        let any = throw_away(far)
+        let same = (std.sys.Fs.read(path) ?? []) == [1, 2, 3]
+        std.r#test.TempDir.close(move dir) ?? ()
+        assert !any && same
+    }
+}

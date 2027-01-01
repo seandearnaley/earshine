@@ -3,6 +3,7 @@
 #include "desk.h"
 #include <dbus/dbus.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <spawn.h>
 #include <stdatomic.h>
@@ -229,7 +230,7 @@ xcb_window_t desk_x_window(int of_visual) { return of_visual ? own : window; }
 #define PORTAL "org.freedesktop.portal.Desktop"
 static const char no_dialog[] = "This desktop offers no file dialog.";
 
-typedef struct { uint32_t kind; char name[1024]; } Ask;
+typedef struct { uint32_t kind; char name[4096]; } Ask;
 
 static void option(DBusMessageIter *all, const char *key, int type, const void *value) {
     DBusMessageIter e, v;
@@ -238,6 +239,21 @@ static void option(DBusMessageIter *all, const char *key, int type, const void *
     dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &key);
     dbus_message_iter_open_container(&e, DBUS_TYPE_VARIANT, sig, &v);
     dbus_message_iter_append_basic(&v, type, value);
+    dbus_message_iter_close_container(&e, &v);
+    dbus_message_iter_close_container(all, &e);
+}
+
+// As bytes with a zero at the end, as a folder need not be text.
+static void folder(DBusMessageIter *all, const char *path, size_t len) {
+    DBusMessageIter e, v, b;
+    const char *key = "current_folder", zero = 0;
+    dbus_message_iter_open_container(all, DBUS_TYPE_DICT_ENTRY, NULL, &e);
+    dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &key);
+    dbus_message_iter_open_container(&e, DBUS_TYPE_VARIANT, "ay", &v);
+    dbus_message_iter_open_container(&v, DBUS_TYPE_ARRAY, "y", &b);
+    for (size_t i = 0; i < len; i++) dbus_message_iter_append_basic(&b, DBUS_TYPE_BYTE, &path[i]);
+    dbus_message_iter_append_basic(&b, DBUS_TYPE_BYTE, &zero);
+    dbus_message_iter_close_container(&v, &b);
     dbus_message_iter_close_container(&e, &v);
     dbus_message_iter_close_container(all, &e);
 }
@@ -270,21 +286,27 @@ static DBusMessage *question(const Ask *a) {
     // The endings are matched as written, so both ways.
     static const char *const music[] = {"*.mp3", "*.MP3", "*.m4a", "*.M4A", "*.flac", "*.FLAC", "*.wav", "*.WAV",
                                         "*.m3u", "*.M3U", "*.m3u8", "*.M3U8"};
-    static const char *const lists[] = {"*.m3u8"};
+    static const char *const lists[] = {"*.m3u8"}, *const songs[] = {"*.flac", "*.FLAC", "*.wav", "*.WAV"};
     DBusMessage *m = dbus_message_new_method_call(PORTAL, "/org/freedesktop/portal/desktop",
-        "org.freedesktop.portal.FileChooser", a->kind == 2 ? "SaveFile" : "OpenFile");
+        "org.freedesktop.portal.FileChooser", a->kind >= 2 ? "SaveFile" : "OpenFile");
     if (!m) return NULL;
     char parent[32] = "";
     if (window) snprintf(parent, sizeof parent, "x11:%x", window);
     const char *p = parent, *add = "Add", *name = a->name;
-    const char *title = a->kind == 0 ? "Add music" : a->kind == 1 ? "Add a folder" : "Save the playlist";
+    const char *title = a->kind == 0 ? "Add music" : a->kind == 1 ? "Add a folder" : a->kind == 2 ? "Save the playlist" : "Save the song";
     dbus_bool_t yes = 1;
     DBusMessageIter it, all;
     dbus_message_iter_init_append(m, &it);
     dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &p);
     dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &title);
     dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &all);
-    if (a->kind == 2) {
+    if (a->kind == 3) {
+        const char *slash = strrchr(name, '/');
+        if (slash && slash > name) folder(&all, name, (size_t)(slash - name));
+        if (slash) name = slash + 1;
+        option(&all, "current_name", DBUS_TYPE_STRING, &name);
+        filter(&all, "FLAC and WAV", songs, 4);
+    } else if (a->kind == 2) {
         option(&all, "current_name", DBUS_TYPE_STRING, &name);
         filter(&all, "Playlist", lists, 1);
     } else {
@@ -332,7 +354,7 @@ static void *ask(void *arg) {
     Ask *a = arg;
     char *got = NULL;
     const char *why = no_dialog;
-    DBusConnection *c = desk_alone() ? NULL : dbus_bus_get_private(DBUS_BUS_SESSION, NULL);
+    DBusConnection *c = desk_alone() ? NULL : desk_own_bus() ? desk_bus() : dbus_bus_get_private(DBUS_BUS_SESSION, NULL);
     if (c) {
         dbus_connection_set_exit_on_disconnect(c, 0);
         // Before the question, as the answer could be faster than the reply that names it.
@@ -437,6 +459,32 @@ void es_desk_show_folder(const uint8_t *path, size_t len) {
     pthread_t t;
     if (p && !pthread_create(&t, NULL, show, p)) pthread_detach(t);
     else free(p), desk_no_folder();
+}
+
+// The desktop does it, and knows where: each drive has a wastebasket of its own. It takes an open file, not a path.
+int64_t es_desk_throw_away(const uint8_t *path, size_t len, uint8_t *place, size_t cap) {
+    (void)place, (void)cap;
+    char *p = strndup((const char *)path, len);
+    struct stat st;
+    int file = p && !lstat(p, &st) && S_ISREG(st.st_mode) ? open(p, O_RDWR | O_CLOEXEC | O_NOFOLLOW) : -1;
+    dbus_threads_init_default();
+    DBusConnection *c = file >= 0 && !desk_alone() ? desk_bus() : NULL;
+    dbus_uint32_t done = 0;
+    if (c) {
+        DBusMessage *m = dbus_message_new_method_call(PORTAL, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Trash", "TrashFile"), *r = NULL;
+        if (m && dbus_connection_can_send_type(c, DBUS_TYPE_UNIX_FD) && dbus_message_append_args(m, DBUS_TYPE_UNIX_FD, &file, DBUS_TYPE_INVALID))
+            r = dbus_connection_send_with_reply_and_block(c, m, 30000, NULL);
+        if (r && !dbus_message_get_args(r, NULL, DBUS_TYPE_UINT32, &done, DBUS_TYPE_INVALID)) done = 0;
+        if (r) dbus_message_unref(r);
+        if (m) dbus_message_unref(m);
+        dbus_connection_close(c);
+        dbus_connection_unref(c);
+    }
+    if (file >= 0) close(file);
+    // What counts is that it is not there any more.
+    int gone = done == 1 && lstat(p, &st);
+    free(p);
+    return gone ? 0 : -1;
 }
 
 // ------------------------------------------------------------------ tests
