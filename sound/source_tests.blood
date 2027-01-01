@@ -71,7 +71,7 @@ fn lateness(s: Song, truth: Song) -> i64 {
 
 test "every format has its exact length" {
     provide { Source } {
-        for name in ["a.wav", "a.flac", "a.mp3", "a.m4a", "apple.m4a"] {
+        for name in ["a.wav", "a.flac", "a.mp3", "a.m4a", "apple.m4a", "apple2.m4a"] {
             let s = decode(data(name))
             std.test.assert_eq(name, s.samples.len(), 132300 * 2)
             std.test.assert_eq(name, s.frames, 132300)
@@ -97,7 +97,7 @@ test "lossless files are exact" {
 test "lossy files line up" {
     provide { Source } {
         let truth = decode(data("a.wav"))
-        for name in ["a.mp3", "a.m4a", "apple.m4a", "odd.mp3", "odd.m4a"] {
+        for name in ["a.mp3", "a.m4a", "apple.m4a", "apple2.m4a", "odd.mp3", "odd.m4a"] {
             std.test.assert_eq(name, lateness(decode(data(name)), truth), 0)
         }
     }

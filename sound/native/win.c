@@ -29,6 +29,9 @@ struct Dec {
     wchar_t *path;
     uint32_t rate, channels, early;
     uint64_t pos;  // of the first frame in `buf`
+    // An M4A says where its song starts. Some versions of Windows move their clock by that much, in either direction, and
+    // others do not. The sound is all there each time, so this is how far the clock is off.
+    int64_t clock, shift;
     float *buf;
     size_t cap, at, have;
     int done;
@@ -340,7 +343,9 @@ static int next(Dec *d) {
                 if (!grow(d, n)) n = 0;
                 if (n) memcpy(d->buf, data, n * 4 * d->channels);
                 d->have = n;
-                d->pos = when > 0 ? (uint64_t)((double)when * d->rate / 1e7 + 0.5) : 0;
+                d->clock = when > 0 ? (int64_t)((double)when * d->rate / 1e7 + 0.5) : 0;
+                // Before its zero the clock stands still. Then `pos` already is the end of the piece before, or the start.
+                if (d->clock > 0) d->pos = d->clock > d->shift ? (uint64_t)(d->clock - d->shift) : 0;
                 IMFMediaBuffer_Unlock(b);
             }
             IMFMediaBuffer_Release(b);
@@ -349,6 +354,19 @@ static int next(Dec *d) {
         if (d->have) return 1;
     }
     return 0;
+}
+
+// Reads on until the clock runs, and compares it with what has come until then. After this the reader has to be moved.
+static void find_shift(Dec *d) {
+    int64_t come = 0;
+    while (d->clock <= 0 && come < d->rate) {
+        come += (int64_t)d->have;
+        d->at = d->have;
+        if (!next(d)) break;
+    }
+    if (d->have && d->clock > 0) d->shift = d->clock - come;
+    d->pos = 0;
+    d->at = d->have = 0;
 }
 
 // The N editions of Windows come without it, and a program that needs it from the start would not even open there.
@@ -368,7 +386,6 @@ static int media_ready(void) {
 }
 
 Dec *dec_open(const char *path, int all, DecInfo *info) {
-    (void)all;
     Dec *d = calloc(1, sizeof *d);
     IMFMediaType *t = NULL;
     GUID sub = {0};
@@ -399,6 +416,7 @@ Dec *dec_open(const char *path, int all, DecInfo *info) {
     if (SUCCEEDED(IMFSourceReader_GetPresentationAttribute(d->reader, (DWORD)MF_SOURCE_READER_MEDIASOURCE, &MF_PD_DURATION, &v)))
         d->frames = (uint64_t)((double)v.uhVal.QuadPart * d->rate / 1e7 + 0.5);
     if (!next(d)) goto bad;
+    if (all) find_shift(d);
     *info = (DecInfo){d->rate, d->channels, d->frames, 0, 0};
     return d;
 bad:
@@ -436,9 +454,12 @@ int dec_seek(Dec *d, uint64_t frame) {
             d->feed = k;
             d->pos = (uint64_t)k * mp3_size(d);
         } else {
+            // Near the start the clock may stand still, so from there we count.
+            if (d->shift && from < 8192 + (uint64_t)llabs(d->shift)) from = 0;
+            d->pos = 0;
             // Windows sometimes waits forever when a reader that has come near the end is moved, so we move only new ones.
             PROPVARIANT v = {.vt = VT_I8};
-            v.hVal.QuadPart = (LONGLONG)((double)from * 1e7 / d->rate);
+            v.hVal.QuadPart = from ? (LONGLONG)((double)((int64_t)from + d->shift) * 1e7 / d->rate) : 0;
             if (((d->used || !d->reader) && !reader_open(d)) || FAILED(IMFSourceReader_SetCurrentPosition(d->reader, &GUID_NULL, &v))) {
                 d->done = 1;
                 return frame >= d->frames;  // nothing to read past the end
