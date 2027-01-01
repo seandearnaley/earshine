@@ -14,6 +14,8 @@ struct Sound {
 @group(0) @binding(4) var past_: texture_2d<f32>;
 @group(0) @binding(5) var before_: texture_2d<f32>;
 @group(0) @binding(6) var smooth_: sampler;
+struct Script_ { size: vec4i, list: array<vec4f, 256> }
+@group(0) @binding(9) var<uniform> script_: Script_;
 @group(0) @binding(7) var picture_: texture_2d<f32>;
 
 fn heard_at_(x: f32, last: f32, row: i32) -> f32 {
@@ -36,6 +38,8 @@ fn band_past(x: f32, seconds: f32) -> f32 {
   let r = ago / sound.row_;
   return mix(past_row_(x, i32(r)), past_row_(x, i32(r) + 1), fract(r));
 }
+fn script(i: i32) -> f32 { if (i < 0 || i >= script_.size.x) { return 0.0; } return script_.list[i / 4][i % 4]; }
+fn script_size() -> i32 { return script_.size.x; }
 fn before(uv: vec2f) -> vec4f { return textureSampleLevel(before_, smooth_, uv, 0.0); }
 fn since_before() -> f32 { return sound.step_; }
 fn fade(seconds: f32) -> f32 { return pow(0.1, sound.step_ / max(seconds, 0.001)); }

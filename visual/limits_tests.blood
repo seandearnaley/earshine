@@ -83,7 +83,7 @@ test "each rule names its line" {
     assert rule(one("struct S { a: array<f32, 1000>, b: array<f32, 1000>, c: array<f32, 1000>, d: array<f32, 1000>, e: array<f32, 1000> }")) == "Line 2: a struct can hold 4,096 numbers."
     assert rule(one("struct S { @size(400000000) a: f32 }")) == "Line 2: a struct can hold 4,096 numbers."
     let own = "Line 2: a visual has no inputs or entry points of its own. It gets the sound from sound.bass and the like."
-    assert rule(one("@group(0) @binding(9) var<uniform> a: vec4f;")) == own
+    assert rule(one("@group(0) @binding(11) var<uniform> a: vec4f;")) == own
     assert rule(one("@compute @workgroup_size(1) fn go() {}")) == own
     assert rule(one("override a: f32 = 1.0;")) == own
     assert rule(one("const guard_ = 1;")) == "Line 2: names that end in _ are Earshine's."
@@ -121,7 +121,7 @@ test "long sums do not end the program" {
 
 test "the reason is said, not Validation Error" {
     provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
-        let said = refused("@group(0) @binding(9) var<uniform> mine: vec4f;\n${SHADE} return mine; }")
+        let said = refused("@group(0) @binding(11) var<uniform> mine: vec4f;\n${SHADE} return mine; }")
         if opened() { Gpu.close(); assert said == "Binding is missing from the pipeline layout" }
     }
 }

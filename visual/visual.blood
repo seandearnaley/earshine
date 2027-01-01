@@ -99,6 +99,9 @@ fn between(s: str, a: str, b: str) -> Option<str> {
 priv const ROW: f64 = 0.010       // seconds between two rows of the past
 priv const RISE: f32 = 0.150      // and how long a hit takes to come up when it is calm
 
+/// What a script is told of `sound`: the first numbers of it, in their order.
+const NAMES: [str; 16] = ["loud", "bass", "mid", "treble", "drums", "melody", "kick", "snare", "hat", "kick_since", "snare_since", "hat_since", "kick_count", "beat", "bpm", "sure"]
+
 /// What the visuals are given from picture to picture. Ask for `next`, draw with `sound`, `heard` and `past`, and say `taken`
 /// when the picture was started.
 pub struct Given {
@@ -145,6 +148,11 @@ pub fn Given.next(mut g: Given, s: ears.Signals, at: f64, calm: bool) {
     ]
     for i in 0..all.len() { g.sound.put_u32_le(i * 4, all[i].to_bits()) }
 }
+
+/// For a script: the numbers of `sound` in the order of `NAMES`, when the picture is seen, and whether it must be calm.
+fn Given.told(g: Given) -> Vec<f32> { [f32.from_bits(std.bytes.load_u32_le(g.sound, i * 4)) for i in 0..NAMES.len()] }
+fn Given.at(g: Given) -> f64 { g.now }
+fn Given.calm(g: Given) -> bool { std.bytes.load_u32_le(g.sound, 80) != 0 }
 
 /// The picture that was asked for last is being drawn.
 pub fn Given.taken(mut g: Given) { g.drawn = g.now }

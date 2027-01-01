@@ -24,8 +24,14 @@ pub fn try_out(folder: str, rules: bool) -> u8 needs { Gpu, std.sys.Fs, std.task
 }
 
 fn tried(folder: str, rules: bool) -> str needs { Gpu, std.sys.Fs, std.tasks.Tasks } {
-    let (text, _) = read(Place { id: "x", folder: folder.clone(), ours: false, stamp: 0 }) catch { e => return e.text() }
+    let (text, lua) = read(Place { id: "x", folder: folder.clone(), ours: false, stamp: 0 }) catch { e => return e.text() }
     let v = try { if rules { load("x", text)? } else { load_unchecked("x", text)? } } catch { e => return e.text() }
+    let scripts: Vec<Script> = []      // one, or none
+    if lua != "" {
+        let why = rehearsed(lua, v)
+        if why != "" { return why }
+        scripts.push(Script.load(lua) catch { e => return e.text() })
+    }
     loop {
         match Gpu.open(1) { 0 => nap(), 1 => { break }, _ => { return "" } }      // no chip: that is not the visual's fault
     }
@@ -39,13 +45,16 @@ fn tried(folder: str, rules: bool) -> str needs { Gpu, std.sys.Fs, std.tasks.Tas
     }
     let g = Given.new()
     let params = pack_params(v, [])
+    for s in mut scripts { s.tune(v, []) }
     let tag: u64 = 0
     for (side, at, loud) in [(16u32, 0.0f64, true), (64, 0.0, true), (64, 1.0, false), (64, 10.0, true), (64, 100.0, true), (64, 1000.0, false), (64, 1000.1, true)] {
         // The chip may have to wake up first, so a slow picture gets two more tries.
         let best: u64 = std.u64.MAX
         for _ in 0..3 {
             tag += 1
-            let took = trial_picture(mut g, params, side, at, loud, tag)
+            g.next(if loud { all_at_once() } else { ears.Signals.new() }, at, false)
+            for s in mut scripts { Gpu.script(s.picture(g) catch { e => return e.text() }) }
+            let took = trial_picture(mut g, params, side, at, tag)
             if took == GONE { return "It made the graphics chip give up." }
             best = std.num.min(best, took)
             if best <= TRIAL_NS { break }
@@ -57,9 +66,8 @@ fn tried(folder: str, rules: bool) -> str needs { Gpu, std.sys.Fs, std.tasks.Tas
 
 priv const GONE: u64 = 0xffffffffffffffff
 
-/// Draws one picture and waits for it. The chip's time for it.
-fn trial_picture(mut g: Given, params: [u8], side: u32, at: f64, loud: bool, tag: u64) -> u64 needs { Gpu, std.tasks.Tasks } {
-    g.next(if loud { all_at_once() } else { ears.Signals.new() }, at, false)
+/// Draws the picture that `g` is ready for, and waits for it. The chip's time for it.
+fn trial_picture(mut g: Given, params: [u8], side: u32, at: f64, tag: u64) -> u64 needs { Gpu, std.tasks.Tasks } {
     Gpu.sound(g.heard, g.past)
     while Gpu.draw(side, side, pack_frame(side, side, at, 1.0), g.sound, params, tag) != 1 {
         if Gpu.lost() == 1 { return GONE }

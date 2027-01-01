@@ -62,6 +62,7 @@ static void nap(void) { nanosleep(&(struct timespec){0, 1000000}, NULL); }
 #define FRAME_ROOM 256
 #define SOUND_ROOM 256
 #define PARAMS_ROOM 4096
+#define SCRIPT_ROOM (16 + 4 * ES_VIS_NUMBERS)
 #define GUARD_ROOM 640
 #define DEEP WGPUTextureFormat_RGBA16Float
 #define FLAT WGPUTextureFormat_RGBA8Unorm
@@ -176,7 +177,7 @@ static WGPUDevice dev;
 static WGPUQueue queue;
 static WGPUBindGroupLayout look_layout, guard_layout, finish_layout;
 static WGPUPipelineLayout look_pipes, guard_pipes, finish_pipes;
-static WGPUBuffer u_frame, u_sound, u_params, b_guard;
+static WGPUBuffer u_frame, u_sound, u_params, u_script, b_guard;
 static WGPUTexture t_heard, t_past;
 static WGPUTextureView v_heard, v_past;
 static WGPUSampler s_smooth;
@@ -336,9 +337,9 @@ static int open_device(void) {
     queue = wgpuDeviceGetQueue(dev);
     tick_ns = can_time ? wgpuQueueGetTimestampPeriod(queue) : 0;
 
-    WGPUBindGroupLayoutEntry look[7] = {takes_values(0), takes_values(1), takes_values(2), takes_picture(3), takes_picture(4), takes_picture(5), takes(6)};
+    WGPUBindGroupLayoutEntry look[8] = {takes_values(0), takes_values(1), takes_values(2), takes_picture(3), takes_picture(4), takes_picture(5), takes(6), takes_values(9)};
     look[6].sampler.type = WGPUSamplerBindingType_Filtering;
-    look_layout = layout(look, 7);
+    look_layout = layout(look, 8);
     WGPUBindGroupLayoutEntry guard[4] = {takes_values(2), takes(6), takes_picture(7), takes(8)};
     guard[1].sampler.type = WGPUSamplerBindingType_Filtering;
     guard[3].buffer.type = WGPUBufferBindingType_Storage;
@@ -355,6 +356,7 @@ static int open_device(void) {
     u_frame = buffer(FRAME_ROOM, u);
     u_sound = buffer(SOUND_ROOM, u);
     u_params = buffer(PARAMS_ROOM, u);
+    u_script = buffer(SCRIPT_ROOM, u); // all 0: no numbers
     b_guard = buffer(GUARD_ROOM, WGPUBufferUsage_Storage); // all 0: dark, and no flash yet
     WGPUTextureUsage tu = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
     t_heard = texture(ES_VIS_WIDE, ES_VIS_ROWS, WGPUTextureFormat_R16Float, tu);
@@ -519,6 +521,14 @@ void es_vis_sound(const float *heard, size_t heard_n, const float *past, size_t 
     put(t_past, past, past_n, ES_VIS_BANDS, ES_VIS_PAST);
 }
 
+void es_vis_script(const float *numbers, size_t n) {
+    if (!is_open || atomic_load(&lost)) return;
+    if (n > ES_VIS_NUMBERS) n = ES_VIS_NUMBERS;
+    int32_t size[4] = {(int32_t)n, 0, 0, 0};
+    wgpuQueueWriteBuffer(queue, u_script, 0, size, sizeof size);
+    if (n) wgpuQueueWriteBuffer(queue, u_script, sizeof size, numbers, n * sizeof *numbers);
+}
+
 static void drop_buffer(WGPUBuffer *b) {
     if (*b) { wgpuBufferDestroy(*b); wgpuBufferRelease(*b); *b = NULL; }
 }
@@ -607,8 +617,8 @@ static void read_back(Shot *s, WGPUBuffer b, uint64_t n, WGPUBufferMapCallback t
 }
 
 static WGPUBindGroup look_reading(WGPUTextureView before) {
-    WGPUBindGroupEntry e[7];
-    for (uint32_t i = 0; i < 7; i++) { e[i] = (WGPUBindGroupEntry)WGPU_BIND_GROUP_ENTRY_INIT; e[i].binding = i; }
+    WGPUBindGroupEntry e[8];
+    for (uint32_t i = 0; i < 8; i++) { e[i] = (WGPUBindGroupEntry)WGPU_BIND_GROUP_ENTRY_INIT; e[i].binding = i; }
     e[0].buffer = u_frame; e[0].size = FRAME_ROOM;
     e[1].buffer = u_params; e[1].size = PARAMS_ROOM;
     e[2].buffer = u_sound; e[2].size = SOUND_ROOM;
@@ -616,10 +626,11 @@ static WGPUBindGroup look_reading(WGPUTextureView before) {
     e[4].textureView = v_past;
     e[5].textureView = before;
     e[6].sampler = s_smooth;
+    e[7].binding = 9; e[7].buffer = u_script; e[7].size = SCRIPT_ROOM;
     WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
     d.layout = look_layout;
     d.entries = e;
-    d.entryCount = 7;
+    d.entryCount = 8;
     return wgpuDeviceCreateBindGroup(dev, &d);
 }
 static WGPUBindGroupEntry gives(uint32_t at) {
@@ -851,6 +862,7 @@ void es_vis_close(void) {
         drop_buffer(&u_frame);
         drop_buffer(&u_sound);
         drop_buffer(&u_params);
+        drop_buffer(&u_script);
         drop_buffer(&b_guard);
         if (look_pipes) wgpuPipelineLayoutRelease(look_pipes);
         if (guard_pipes) wgpuPipelineLayoutRelease(guard_pipes);

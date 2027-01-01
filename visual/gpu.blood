@@ -19,6 +19,7 @@ pub extern service Gpu {
     fn load(wgsl: [u8]) -> u32 = "es_vis_load"
     fn loaded() -> u32 = "es_vis_loaded"
     fn sound(heard: [f32], past: [f32]) = "es_vis_sound"
+    fn script(numbers: [f32]) = "es_vis_script"
     fn draw(w: u32, h: u32, frame: [u8], sound: [u8], params: [u8], tag: u64) -> u32 = "es_vis_draw"
     fn newest(mut tag: u64, mut w: u32, mut h: u32, mut took_ns: u64) -> u64 = "es_vis_newest"
     fn pixels(mut rgba: [u8]) -> u64 = "es_vis_pixels"

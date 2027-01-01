@@ -10,6 +10,10 @@ pub struct Notes {
     pub w: u32 = 0
     pub h: u32 = 0
     pub what: str = ""
+    /// What the visual's script printed last.
+    pub said: str = ""
+    /// What it needed for each picture, in ms.
+    pub script: Vec<f64> = []
     priv wait: Vec<Drawn> = []
     priv kicks: u32 = 0
     priv off: Vec<f64> = []   // ms from the sound it was for to the one heard in the middle of its time
@@ -52,6 +56,13 @@ pub fn Notes.told(n: Notes) -> str {
     "in the middle of their time, after the sound they are for: ${spread(n.off)}\nfirst picture of a kick after the kick: ${spread(n.late)}"
 }
 
+pub fn Notes.scripts(n: Notes) -> str {
+    if n.script.is_empty() { return "" }
+    let s = n.script.clone()
+    s.sort()
+    "the script: ${s.len()} times, middle ${thousandth(s[s.len() / 2])} ms, 99 of 100 below ${thousandth(s[s.len() * 99 / 100])}, longest ${thousandth(s[s.len() - 1])}${if n.said == "" { "" } else { "; it printed: ${n.said}" }}"
+}
+
 pub fn Notes.size(n: Notes) -> str { "pictures ${n.w}x${n.h} every ${tenth(n.each.to_f64() / 1.0e6)} ms${if n.what == "" { "" } else { " (${n.what})" }}" }
 
 /// Where most of them lie.
@@ -64,6 +75,7 @@ fn spread(v: [f64]) -> str {
     "${s.len()} times, middle ${tenth(s[s.len() / 2])} ms, 95 of 100 from ${tenth(s[s.len() / 40])} to ${tenth(s[s.len() - 1 - s.len() / 40])}, ${near * 100 / s.len()} of 100 within 20 ms"
 }
 
+fn thousandth(x: f64) -> f64 { std.f64.round(x * 1000.0) / 1000.0 }
 fn tenth(x: f64) -> f64 { std.f64.round(x * 10.0) / 10.0 }
 
 test "notes compare a picture with the sound of its moment" {

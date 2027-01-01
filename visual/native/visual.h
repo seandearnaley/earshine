@@ -7,6 +7,7 @@
 #define ES_VIS_ROWS 3
 #define ES_VIS_BANDS 96 // and each row of `past`
 #define ES_VIS_PAST 256
+#define ES_VIS_NUMBERS 1024 // of a visual's script
 
 // Opening takes about half a second, on a thread of its own. Call it until it is not 0: 1 when a graphics chip is ready,
 // 2 when there is none. With `pixels` the pictures come back as bytes; without, as textures the Mac's window can show.
@@ -23,6 +24,8 @@ uint32_t es_vis_loaded(void);
 
 // `heard`: ES_VIS_ROWS rows of ES_VIS_WIDE. `past`: ES_VIS_PAST rows of ES_VIS_BANDS.
 void es_vis_sound(const float *heard, size_t heard_n, const float *past, size_t past_n);
+// What `script(i)` is for the next pictures, at most ES_VIS_NUMBERS. It stays until other ones come.
+void es_vis_script(const float *numbers, size_t n);
 // 1 when the picture is on its way, 0 when none can be started now.
 uint32_t es_vis_draw(uint32_t w, uint32_t h, const uint8_t *frame, size_t frame_n, const uint8_t *sound, size_t sound_n,
                      const uint8_t *params, size_t params_n, uint64_t tag);

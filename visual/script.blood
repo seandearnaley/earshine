@@ -1,0 +1,241 @@
+/// A visual's `visual.lua`: one function, `picture(now)`, that gives the shader numbers of its own. It can reach nothing but
+/// what it is told, and every way to go on for ever ends as a failure.
+namespace visual
+
+priv const FILE: str = "visual.lua"
+/// How many numbers a script may give.
+pub const NUMBERS: u64 = 1024
+priv const PICTURE_STEPS: u64 = 200000     // for one picture
+/// While it is tried. The same picture needs up to a third more steps at one time than at another, and some songs ask for more.
+priv const TRIAL_STEPS: u64 = 100000
+priv const FIRST_STEPS: u64 = 2000000     // before the first one
+priv const MEMORY: u64 = 8000000
+priv const TABLES: u64 = 20000
+priv const NO_PICTURE: str = "function picture(now) is missing"
+/// What stays the same everywhere, so that chance does too.
+priv const SEED: u64 = 1
+
+pub struct Script {
+    priv vm: lua.Vm
+    priv settings: Vec<lua.Entry> = []
+    priv last: f64 = 0.0                  // when the picture before this one was
+    priv over: str = ""                   // why it will never run again
+    /// The last thing it printed.
+    pub said: str = ""
+}
+
+/// Runs what stands outside of `picture`.
+pub fn Script.load(text: str) -> Script fails { Error } { Script.within(text, MEMORY)? }
+
+fn Script.within(text: str, memory: u64) -> Script fails { Error } {
+    let s = Script.empty(memory)?
+    s.start(text, memory)?
+    s
+}
+
+fn Script.empty(memory: u64) -> Script fails { Error } {
+    Script { vm: lua.Vm.with_limits(lua.Limits { max_steps: FIRST_STEPS, max_tables: TABLES, max_mem_bytes: memory }) catch { e => fail Error { said: in_words(e) } } }
+}
+
+fn Script.start(mut s: Script, text: str, memory: u64) fails { Error } {
+    let limits = lua.Limits { max_steps: FIRST_STEPS, max_tables: TABLES, max_mem_bytes: memory }
+    try {
+        s.vm.set_seed(SEED)
+        let _ = s.vm.run(lua.compile(std.bytes.of_str(text), limits)?)?
+        if !(s.vm.get_global("picture")? is .Function) { fail lua.Error.host(NO_PICTURE) }
+        s.vm.collect()
+        s.vm.set_limits(lua.Limits { max_steps: PICTURE_STEPS, ..limits })
+    } catch { e => fail Error { said: in_words(e) } }
+}
+
+/// The settings as the next pictures get them: a number, `true` or `false`, or a list of numbers.
+pub fn Script.tune(mut s: Script, v: Visual, given: [shader.Setting]) {
+    let (all, values) = (v.settings(), v.values(given))
+    s.settings = []
+    for i in 0..all.len() {
+        let xs = values[i]
+        let value: lua.Value = if xs.len() != 1 {
+            .Table([lua.Entry { key: .Num((k + 1).to_f64()), value: .Num(xs[k]) } for k in 0..xs.len()])
+        } else if all[i].control is .Toggle { .Bool(xs[0] != 0.0) } else { .Num(xs[0]) }
+        s.settings.push(lua.Entry { key: lua.Value.from_str(all[i].name), value: move value })
+    }
+}
+
+/// Asks the script for the numbers of the picture that `g` is ready for. After a failure the script is over.
+pub fn Script.picture(mut s: Script, g: Given) -> Vec<f32> fails { Error } {
+    if s.over != "" { fail Error { said: s.over.clone() } }
+    let told = g.told()
+    let now: Vec<lua.Entry> = []
+    for i in 0..NAMES.len() { now.push(lua.Entry { key: lua.Value.from_str(NAMES[i]), value: .Num(told[i].to_f64()) }) }
+    let since = if s.last > 0.0 && g.at() > s.last { g.at() - s.last } else { 0.0 }
+    s.last = g.at()
+    now.push(lua.Entry { key: lua.Value.from_str("time"), value: .Num(g.at()) })
+    now.push(lua.Entry { key: lua.Value.from_str("since"), value: .Num(since) })
+    now.push(lua.Entry { key: lua.Value.from_str("calm"), value: .Bool(g.calm()) })
+    now.push(lua.Entry { key: lua.Value.from_str("settings"), value: .Table(s.settings.clone()) })
+    try {
+        let got = s.vm.call("picture", [.Table(move now)])?
+        s.vm.collect()
+        for line in s.vm.take_output() { s.said = short(line) }
+        answered(got)
+    } catch { e => {
+        s.over = in_words(e)
+        fail Error { said: s.over.clone() }
+    } }
+}
+
+/// The list from 1 on. What is missing in it, or is no number, is 0.
+fn answered(v: lua.Value) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if v is .Table(all) {
+        for e in all {
+            let at = e.key.as_num() ?? 0.0
+            if at < 1.0 || at > NUMBERS.to_f64() || at != std.f64.floor(at) { continue }
+            while out.len() < at.to_u64() { out.push(0.0) }
+            let x = (e.value.as_num() ?? 0.0).to_f32()
+            out[at.to_u64() - 1] = if std.f32.is_finite(x) { x } else { 0.0 }
+        }
+    }
+    out
+}
+
+/// In one line, and not too long for the window.
+fn short(s: str) -> str {
+    let line = std.text.join(s.split("\n"), " ")
+    if line.len() <= 200 { return line }
+    "${line[0..std.text.char_start_before(line, 200)]}…"
+}
+
+/// What the script's language says, in words for people.
+fn in_words(e: lua.Error) -> str {
+    let m = e.message.clone()
+    if e.kind == .Limit {
+        return if m.contains("step") || m.contains("pattern") { "${FILE}: it takes too long" } else if m.contains("stack") { "${FILE}: it calls itself without end" } else { "${FILE}: it needs too much memory" }
+    }
+    if e.kind == .Syntax {
+        let line = between(m, "]:", ":") ?? ""
+        let what = between("${m}\n", "]:${line}: ", "\n") ?? m.clone()
+        if what == "expected 'end'" { what = "an 'end' is missing somewhere above" } else if what.starts_with("expected ") { what = "${what[9..what.len()]} is expected here" }
+        else if what.starts_with("unfinished") { what = "a text is never closed" }
+        else if what.starts_with("syntax error: ") { what = "this is not a whole statement" }
+        return if line == "" { "${FILE}: ${what}" } else { "${FILE} line ${line}: ${short(what)}" }
+    }
+    let what = if m.contains("nil value") {
+        if m.contains("arithmetic") { "it calculates with something that has no value" } else if m.contains("call") { "it calls something that does not exist" }
+        else if m.contains("index") { "it looks inside something that has no value" } else { short(m) }
+    } else if m.contains("cyclic") { "the list that it gives holds itself" } else { short(m) }
+    "${FILE}: ${what}"
+}
+
+priv const REHEARSED: u64 = 60            // pictures
+priv const MARKING: u64 = 30000000        // bytes that may be read to find a line: half a second
+
+/// Runs a script for the first 60 pictures of a made-up song. What is wrong with it, with its line if that is sure, or nothing.
+pub fn rehearsed(text: str, v: Visual) -> str {
+    let (why, _) = rehearse(text, v)
+    // A mistake in what is written knows its line.
+    if why == "" || !why.starts_with("${FILE}: ") || why.ends_with(NO_PICTURE) { return why }
+    let .Some(m) = marked(text) else { return why }
+    let (again, line) = rehearse(m, v)
+    if again != why || line == 0 { return why }
+    "${FILE} line ${line}: ${why[FILE.len() + 2..why.len()]}"
+}
+
+/// Why it failed, and the last mark that it came past.
+fn rehearse(text: str, v: Visual) -> (str, u64) {
+    let s = Script.empty(MEMORY) catch { e => return (e.text(), 0) }
+    let g = Given.new()
+    try {
+        s.start(text, MEMORY)?
+        s.vm.set_limits(lua.Limits { max_steps: TRIAL_STEPS, max_tables: TABLES, max_mem_bytes: MEMORY })
+        s.tune(v, [])
+        for i in 0..REHEARSED {
+            let at = i.to_f64() / 60.0
+            g.next(rehearsal(at), at, false)
+            s.vm.set_global("line_", .Num(0.0)) catch { _ => {} }
+            let _ = s.picture(g)?
+        }
+        ("", 0)
+    } catch { e => {
+        let mark = s.vm.get_global("line_") catch { _ => lua.Value.Nil }
+        (e.text(), (mark.as_num() ?? 0.0).to_u64())
+    } }
+}
+
+/// A song with everything in it, at 120 beats a minute.
+fn rehearsal(at: f64) -> ears.Signals {
+    let s = all_at_once()
+    let beats = (at * 2.0).to_u32()
+    let since = at - beats.to_f64() / 2.0
+    let hit = ears.Hit { level: std.f64.max(1.0 - since / 0.3, 0.0).to_f32(), since: since.to_f32(), count: beats + 1 }
+    s.kick = hit
+    s.snare = hit
+    s.hat = hit
+    s.beat = (since * 2.0).to_f32()
+    s.bpm = 120.0
+    s
+}
+
+/// The script, with a note of the line before every line where that changes nothing. Where a function ends the note is 0: what
+/// fails right after that is in the line that called it, and nobody knows which one that was.
+fn marked(text: str) -> Option<str> {
+    let lines = [l.clone() for l in text.split("\n")]
+    let marks: Vec<u8> = Vec.filled(lines.len(), 0)     // MARK, and what else goes with that line
+    let left = MARKING
+    let todo: Vec<(u64, u64)> = [(0, lines.len())]
+    while !todo.is_empty() {
+        let (from, to) = todo.pop() ?? (0, 0)
+        let fits = false
+        for way in [MARK | RETURNS | BEGINS, MARK | BEGINS, MARK | RETURNS, MARK] {
+            for i in from..to { marks[i] = way }
+            let all = with_marks(lines, marks)
+            if all.len() > left { return .None }
+            left -= all.len()
+            fits = try { let _ = lua.compile(std.bytes.of_str(all), lua.Limits { max_mem_bytes: 4 * MEMORY })?; true } catch { _ => false }
+            if fits || to - from > 1 { break }
+        }
+        if fits { continue }
+        for i in from..to { marks[i] = 0 }
+        if to - from > 1 {
+            let half = (from + to) / 2
+            todo.push((half, to))
+            todo.push((from, half))
+        }
+    }
+    .Some(with_marks(lines, marks))
+}
+
+priv const MARK: u8 = 1           // a note stands before the line
+priv const RETURNS: u8 = 2        // what it returns passes another one
+priv const BEGINS: u8 = 4         // and so does every function that begins in it
+
+fn returns(line: str) -> bool { line.trim().starts_with("return ") }
+
+fn with_marks(lines: [str], marks: [u8]) -> str {
+    let out: str = "line_ = 0; function back_(...) line_ = 0; return ... end "
+    for i in 0..lines.len() {
+        let l = lines[i].trim()
+        if marks[i] & RETURNS != 0 && returns(l) {
+            let what = if l.ends_with(";") { l[6..l.len() - 1] } else { l[6..l.len()] }
+            out.push("line_ = ${i + 1}; return back_(${if marks[i] & BEGINS != 0 { begun(what) } else { what }}\n)")
+        } else if marks[i] > 0 {
+            let none = l == "end" || l.starts_with("end ") || l.starts_with("end)") || l.starts_with("end,") || l.starts_with("end;") || l.starts_with("return")
+            out.push("line_ = ${if none { 0 } else { i + 1 }}; ${if marks[i] & BEGINS != 0 { begun(l) } else { l }}")
+        } else { out.push(lines[i]) }
+        out.push("\n")
+    }
+    out
+}
+
+/// The line with a 0 noted where a function begins in it: most of those end in it too.
+fn begun(line: str) -> str {
+    let out: str = ""
+    let parts = line.split("function")
+    for i in 0..parts.len() {
+        if i > 0 { out.push("function") }
+        let close = if i > 0 { parts[i].find(")") ?? parts[i].len() } else { parts[i].len() }
+        if close == parts[i].len() { out.push(parts[i]); continue }
+        out.push("${parts[i][0..close + 1]} line_ = 0; ${parts[i][close + 1..parts[i].len()]}")
+    }
+    out
+}

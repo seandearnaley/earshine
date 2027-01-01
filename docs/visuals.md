@@ -67,6 +67,47 @@ Notes in front of a field of `Params` make it a setting: `@range(0, 2) step(0.01
 
 Ready-made functions, such as `fbm`, `gnoise`, `hash22`, `mix_oklab` and `rot2`, come from Blood's `shader` package. Names that end in `_` are ours: do not use them.
 
+## Scripts
+
+A shader knows nothing of the picture before but what `before` shows. For things that move by themselves, count, or remember, put a `visual.lua` beside the `visual.wgsl`.
+It is Lua 5.1 with one function, `picture(now)`, which Earshine asks before every picture. What it gives back, the shader reads:
+
+```lua
+local x, speed = 0, 0
+
+function picture(now)
+  if now.kick > 0.9 then speed = 1.5 end
+  speed = speed * 0.2 ^ now.since          -- a fifth of it is left after a second
+  x = (x + speed * now.since) % 1
+  return { x }
+end
+```
+
+```wgsl
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  return vec4f(exp(-40.0 * abs(uv.x - script(0))));
+}
+```
+
+| In the script | What |
+|---|---|
+| `now.bass`, `now.kick`, `now.kick_count`, … | everything that is called `sound.…` in the shader, with the same numbers |
+| `now.time` | seconds since the visual began |
+| `now.since` | seconds since the picture before, 0 for the first one. Multiply what moves by it: screens show 30 to 240 pictures a second |
+| `now.calm` | `true` when Calm is on |
+| `now.settings.speed` | a setting: a number, `true` or `false`, or a list of numbers for a colour (red, green, blue from 0 to 1) or a place. One of several choices is its number, from 0 |
+
+| In the shader | What |
+|---|---|
+| `script(i)` | the number at that place of the list, from 0: Lua's `{ a, b }` is `script(0)` and `script(1)`. What is missing, or is no number, is 0 |
+| `script_size()` | how many numbers came, at most 1024 |
+
+What stands outside of `picture` runs once, when the visual begins or its file changes. Lua's `math`, `string`, `table` and `bit` are there. Files, other programs and the internet are not.
+`math.random` gives the same numbers every time a visual begins. What you `print` is in the report of `earshine --report`.
+
+A script has 100,000 steps for each of its first 60 pictures, which are tried before it is shown, and 200,000 for each one after that. That is enough to move 500 things,
+or to sort 300 and add up 9,000 numbers. What needs more, or more than 8 MB, is ended, and so is the visual. `local sin = math.sin` at the top makes loops cheaper.
+
 ## Flashes
 
 Some people get seizures from flashing light. So for every visual, and without a switch:

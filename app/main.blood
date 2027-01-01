@@ -318,6 +318,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             }
             if o.scroll { say(evenly(frames)) }
             if o.report { say("visual ${a.eyes.id}: ${paint.shown} pictures, ${(paint.took / std.num.max<u64>(paint.shown, 1)).to_f64() / 1.0e6} ms each on the graphics chip. ${a.eyes.why}${a.eyes.broken}")
+                if paint.notes.scripts() != "" { say(paint.notes.scripts()) }
                 say(paint.notes.told()) }
             paint.close(mut a, mut r)
             return 0

@@ -23,6 +23,11 @@ pub struct Paint {
     priv coming: Option<visual.Visual> = .None
     priv params: Vec<u8> = []         // the settings of the one that is drawn
     priv tuned: Option<u64> = .None   // and when they were packed, as `Tune.changes` counts
+    priv scripts: Vec<visual.Script> = []     // its script, if it has one
+    priv coming_scripts: Vec<visual.Script> = []
+    priv numbers: Vec<f32> = []       // what the script gave last
+    priv used: bool = true            // and a picture was started with them
+    priv failed: str = ""             // why the script is over
     priv ready: bool = false
     // The sound.
     priv ears: ears.Ears
@@ -109,6 +114,11 @@ pub fn Paint.turn(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, now:
     if paints { p.listen(a, now, since) }
     p.show(mut a, mut r, to)
     if paints && p.ready { p.draw(a, r, to, now, since) }
+    if p.failed != "" {
+        let why = std.mem.take(mut p.failed)
+        // Another one that is wanted by now is not at fault.
+        if a.eyes.shown() is .Some(s) { if s.id == p.runs && p.coming is .None { on(mut a, .Chip { news: .Refused { why } }) } }
+    }
 }
 
 /// The time from one picture to the next that this screen could have.
@@ -161,6 +171,9 @@ fn Paint.prepare(mut p: Paint, mut a: App) needs { std.sys.Fs, visual.Gpu } {
             p.ready = true
             p.begins(v.id)
             p.tuned = .None
+            p.scripts = std.mem.take(mut p.coming_scripts)
+            p.numbers = []
+            p.used = true
             p.budget = visual.Budget.new()
             p.notes.what = ""
             p.pace()
@@ -183,7 +196,7 @@ fn Paint.prepare(mut p: Paint, mut a: App) needs { std.sys.Fs, visual.Gpu } {
         a.trials.ask(id, place.folder, place.stamp)
         return
     }
-    let (text, _) = visual.read(place) catch { e => {
+    let (text, lua) = visual.read(place) catch { e => {
         on(mut a, .Chip { news: .Refused { why: e.text() } })
         return
     } }
@@ -193,7 +206,15 @@ fn Paint.prepare(mut p: Paint, mut a: App) needs { std.sys.Fs, visual.Gpu } {
         on(mut a, .Chip { news: .Refused { why: e.text() } })
         return
     } }
+    let scripts: Vec<visual.Script> = []
+    if lua != "" {
+        scripts.push(visual.Script.load(lua) catch { e => {
+            on(mut a, .Chip { news: .Refused { why: e.text() } })
+            return
+        } })
+    }
     if visual.Gpu.load(std.bytes.of_str(v.wgsl)) == 1 {
+        p.coming_scripts = move scripts
         p.asked = (id, place.stamp)
         p.coming = .Some(move v)
     }
@@ -274,7 +295,7 @@ fn Paint.show(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, to: Win)
 }
 
 /// Starts the next picture when it is time for it.
-fn Paint.draw(mut p: Paint, a: App, r: ui.app.Runner<Win, Msg>, to: Win, now: u64, since: f64) needs { ui.WindowHost, visual.Gpu } {
+fn Paint.draw(mut p: Paint, a: App, r: ui.app.Runner<Win, Msg>, to: Win, now: u64, since: f64) needs { ui.WindowHost, visual.Gpu, sound.Out } {
     p.time += since
     if now < p.last + p.each { return }
     let .Some(it) = r.window(to) else { return }
@@ -286,13 +307,31 @@ fn Paint.draw(mut p: Paint, a: App, r: ui.app.Runner<Win, Msg>, to: Win, now: u6
     p.notes.w = pw
     p.notes.h = ph
     if p.tuned != .Some(a.tune.changes) {
-        if a.eyes.runs is .Some(v) { p.params = visual.pack_params(v, a.tune.of(v.id)) }
+        if a.eyes.runs is .Some(v) {
+            p.params = visual.pack_params(v, a.tune.of(v.id))
+            for s in mut p.scripts { s.tune(v, a.tune.of(v.id)) }
+        }
         p.tuned = .Some(a.tune.changes)
     }
     p.given.next(p.heard, p.time, a.eyes.calm())
+    // While no picture can be started, the script waits too.
+    if p.used {
+        for s in mut p.scripts {
+            let began = sound.Out.now()
+            p.numbers = s.picture(p.given) catch { e => {
+                p.failed = e.text()
+                return
+            } }
+            p.notes.said = s.said.clone()
+            if p.notes.on { p.notes.script.push((sound.Out.now() - began).to_f64() / 1.0e6) }
+            p.used = false
+        }
+    }
     visual.Gpu.sound(p.given.heard, p.given.past)
+    visual.Gpu.script(p.numbers)
     if visual.Gpu.draw(pw, ph, visual.pack_frame(pw, ph, p.time, dense), p.given.sound, p.params, p.count + 1) != 1 { return }
     p.given.taken()
+    p.used = true
     p.count += 1
     p.work += 1
     p.asked_at[p.count % BACK] = now

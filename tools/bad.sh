@@ -38,12 +38,19 @@ make() {
   printf '%s\n' 'var<private> a: array<vec4f, 250000000>;' "$S return a[u32(px.x)]; }" | one memory4000
   # Out of its place.
   echo "$S var a = array<f32, 4>(1.0, 2.0, 3.0, 4.0); return vec4f(a[u32(px.x * 1000.0)]); }" | one outside
-  printf '%s\n' '@group(0) @binding(9) var<storage, read_write> m: array<f32>;' "$S m[0] = 1.0; return vec4f(m[1]); }" | one own_input
+  printf '%s\n' '@group(0) @binding(11) var<storage, read_write> m: array<f32>;' "$S m[0] = 1.0; return vec4f(m[1]); }" | one own_input
   printf '%s\n' "$S return vec4f(1.0); }" '@compute @workgroup_size(1) fn mine() { }' | one own_entry
   echo "$S guard_.gain = 100.0; return vec4f(1.0); }" | one guard
   # Numbers that are none.
   echo "$S return vec4f(0.0 / (uv.x - uv.x), sqrt(-uv.y), 1.0e38 * exp(px.x), 1.0); }" | one numbers
   echo "$S if (uv.x > 0.0) { discard; } return vec4f(1.0); }" | one discards
+  # Scripts.
+  for n in moves forever keeps turns_bad says_no; do echo "$S return vec4f(script(0), script(1), 0.0, 1.0); }" | one $n; done
+  echo 'local n = 0 function picture(now) n = n + now.since return { n, now.kick } end' | script moves
+  echo 'function picture(now) while true do end end' | script forever
+  echo 'local all = {} function picture(now) for i = 1, 500 do all[#all + 1] = {} end return {} end' | script keeps
+  echo 'local n = 0 function picture(now) n = n + 1 if n > 200 then n = nil + 1 end return { 1 } end' | script turns_bad
+  printf '%s\n' 'function picture(now)' '  local a = now.kickk' '  return { a + 1 }' 'end' | script says_no
   # No visual at all.
   : | one nothing
   echo 'This is a letter to my aunt.' | one letter
