@@ -7,7 +7,7 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <developer id="@ID@">
-    <name>The Earshine authors</name>
+    <name>@MAKER@</name>
   </developer>
   <description>
     <p>Earshine plays the music files on your computer, without gaps between the tracks of an album. It draws to the music while it plays, and people can add visuals of their own.</p>

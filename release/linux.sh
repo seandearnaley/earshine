@@ -41,9 +41,9 @@ cp LICENSE NOTICES.txt "$dir/share/doc/earshine/"
 cp "$out/ffmpeg/BUILT.txt" "$dir/share/doc/earshine/FFmpeg.txt"
 cp release/earshine.desktop "$dir/share/applications/"
 desktop-file-validate "$dir/share/applications/earshine.desktop"
-id="${ES_ID:-test.earshine}" # the owner gives the real one for a release, the same as for the Mac
+id="$(cat release/id.txt)" maker="$(sed -n 's/^Copyright (c) [0-9-]* //p' LICENSE)"
 mkdir -p "$dir/share/metainfo"
-sed "s/@ID@/$id/g; s/@VERSION@/$version/; s/@DATE@/$(date -u +%F)/" release/earshine.metainfo.xml >"$dir/share/metainfo/$id.metainfo.xml"
+sed "s/@ID@/$id/g; s/@MAKER@/$maker/; s/@VERSION@/$version/; s/@DATE@/$(date -u +%F)/" release/earshine.metainfo.xml >"$dir/share/metainfo/$id.metainfo.xml"
 for size in 16 32 48 64 128 256 512; do
     [ -f "art/icons/$size.png" ] || continue
     mkdir -p "$dir/share/icons/hicolor/${size}x$size/apps" && cp "art/icons/$size.png" "$dir/share/icons/hicolor/${size}x$size/apps/earshine.png"

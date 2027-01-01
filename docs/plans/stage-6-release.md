@@ -160,7 +160,7 @@ pub fn to_front() needs { Desk }
 - Signed with the hardened runtime and **no exceptions from it**. If something needs one, it is written down why.
 
 - [ ] **Step 1:** Without signing for real: run the bundle, play with Beam, pop the visual out, drop a visual (its trial starts Earshine again from inside the bundle), media keys, save and replace a song. Expected: as the bare program, 0 gaps
-- [ ] **Step 2:** The owner puts Apple's login into the keychain once: `xcrun notarytool store-credentials earshine`. Then sign, send to Apple, staple, and `spctl -a -vv` says "Notarized Developer ID"
+- [x] **Step 2:** The owner puts Apple's login into the keychain once: `xcrun notarytool store-credentials earshine`. Then sign, send to Apple, staple, and `spctl -a -vv` says "Notarized Developer ID"
 - [ ] **Step 3:** On a Mac where Earshine never was (the Mac mini, in a fresh folder, asked first): download with a browser, open from Downloads and from the disk image, without network too. Expected: one question by macOS, then music. Replace it with a newer one and then with the older one: list and edits are still there, or the sentence about a newer Earshine from stage 5 appears
 - [x] **Step 4:** Commit `build: the Mac app`
 

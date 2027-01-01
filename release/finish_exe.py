@@ -48,11 +48,13 @@ def block(key, value=b"", inner=(), text=False):
 
 
 def version_part(version):
+    licence = (pathlib.Path(__file__).resolve().parent.parent / "LICENSE").read_text(encoding="utf-8")
+    maker = next(l for l in licence.splitlines() if l.startswith("Copyright (c)"))
     a, b, c = map(int, version.split("."))
     high, low = a << 16 | b, c << 16
     fixed = struct.pack("<13I", 0xFEEF04BD, 0x10000, high, low, high, low, 0x3F, 0, 0x40004, 1, 0, 0, 0)
     said = {"CompanyName": "Earshine", "FileDescription": "Earshine", "FileVersion": version, "InternalName": "earshine",
-            "LegalCopyright": "The Earshine authors, MIT License", "OriginalFilename": "earshine.exe", "ProductName": "Earshine", "ProductVersion": version}
+            "LegalCopyright": f"{maker}, MIT License", "OriginalFilename": "earshine.exe", "ProductName": "Earshine", "ProductVersion": version}
     strings = [block(k, (v + "\0").encode("utf-16-le"), text=True) for k, v in said.items()]
     return block("VS_VERSION_INFO", fixed, [
         block("StringFileInfo", inner=[block("040904b0", inner=strings, text=True)], text=True),

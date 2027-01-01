@@ -14,7 +14,7 @@ Each package is built on its own system from a clean checkout, and looked into b
 has notes in it, when a program needs a library that is neither in the package nor on every system, or a newer system or processor than we promise, or when it is of another version
 than `app/package.blood`. First it looks into the folder, then at the packed files. `release/look_inside_tests.py` plants such things and runs before it.
 It knows the builder from `git config` and the computer. In the Linux room it cannot, so run it on the finished folder once more outside.
-Whoever signs with their own name puts that name into `ES_MAKER`, and it may be in the package.
+Two things are public: the app's id (`release/id.txt`, for good, the same on the Mac and Linux) and whoever `LICENSE` names.
 
 ## Before each release
 
@@ -28,9 +28,11 @@ Whoever signs with their own name puts that name into `ES_MAKER`, and it may be 
 
 ## What only the owner does
 
-- **Mac.** Once: the app's id for good, and Apple's login into the keychain with `xcrun notarytool store-credentials earshine`. Then each time:
-  `ES_ID=… ES_SIGN="Developer ID Application: …" sh release/mac.sh`, `xcrun notarytool submit --keychain-profile earshine --wait DMG`, `xcrun stapler staple DMG`.
+- **Mac.** Once: Apple's login into the keychain with `xcrun notarytool store-credentials earshine`. Then each time:
+  `ES_SIGN="Developer ID Application: …" sh release/mac.sh`, `xcrun notarytool submit --keychain-profile earshine --wait DMG`, `xcrun stapler staple DMG`.
+  macOS asks for the key two or three times. Answer within a minute or two, or `codesign` stops because Apple's time no longer fits. The certificate of today ends on 2027-02-01: what was signed
+  before stays valid, and the next version needs a new one.
 - **Windows.** `ES_SIGN` names a command that signs the file after it. `release/windows.sh` uses it for the program, the graphics library and the installer, in the order that keeps them valid.
   Without it Windows warns that the publisher is not known.
-- **Linux.** `ES_ID` is the same id as on the Mac. `release/earshine.metainfo.xml` still wants the web address once there is one (`<url type="homepage">`).
+- **Linux.** `release/earshine.metainfo.xml` still wants the web address once there is one (`<url type="homepage">`).
 - **Passwords and keys** are typed by the owner, and are never in this repository, in a log or in a chat.

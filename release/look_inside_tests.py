@@ -65,6 +65,24 @@ class Private(unittest.TestCase):
         self.assertTrue(self.found("x", link="/opt/elsewhere"))
         self.assertFalse(self.found("x", link="y/z"))
 
+    def test_what_was_made_public(self):
+        """The app's id may hold the builder's login, and the licence holder is named in LICENSE. Nothing else of the two."""
+        old = look_inside.ID, look_inside.HOLDER
+        try:
+            look_inside.ID = "io.github.marta.earshine"
+            for letters in ("utf-8", "utf-16-le"):
+                self.assertFalse(self.found(data="<id>io.github.marta.earshine</id>".encode(letters)), letters)
+                self.assertTrue(self.found(data="io.github.marta.earshine by marta".encode(letters)), letters)
+                self.assertTrue(self.found(data="io.github.marta.other".encode(letters)), letters)
+            look_inside.HOLDER = "Marta Example"
+            for letters in ("utf-8", "utf-16-le"):
+                self.assertFalse(self.found(data="Copyright Marta Example, MIT".encode(letters)), letters)
+                self.assertTrue(self.found(data="Copyright Marta Example, from marta".encode(letters)), letters)
+            self.assertFalse(self.found("share/metainfo/io.github.marta.earshine.metainfo.xml"))
+            self.assertTrue(self.found("io.github.marta.earshine/marta.log"))
+        finally:
+            look_inside.ID, look_inside.HOLDER = old
+
     def test_words_in_pictures(self):
         with tempfile.TemporaryDirectory() as box:
             for kind in (b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME"):
