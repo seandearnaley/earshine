@@ -23,6 +23,7 @@ xattr -cr "$app"
 if [ "$sign" = - ]; then stamp=--timestamp=none; else stamp=--timestamp; fi
 codesign --force --options runtime "$stamp" --sign "$sign" "$app"
 codesign --verify --strict --deep "$app"
+python3 -I release/look_inside_tests.py
 python3 -I release/look_inside.py "$app"
 
 dmg="$out/Earshine-$version-mac-arm64.dmg"
@@ -33,4 +34,5 @@ ln -s /Applications "$box/Applications"
 rm -f "$dmg"
 hdiutil create -quiet -fs APFS -format ULFO -volname Earshine -srcfolder "$box" "$dmg"
 [ "$sign" = - ] || codesign "$stamp" --sign "$sign" "$dmg"
+python3 -I release/look_inside.py "$dmg"
 ls -l "$dmg"

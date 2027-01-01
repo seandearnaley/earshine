@@ -17,6 +17,7 @@ icon=art/icons/Earshine.ico
 [ -f "$icon" ] || { icon=; echo "without an icon"; }
 python -I release/finish_exe.py "$dir/earshine.exe" "$version" $icon
 if [ -n "${ES_SIGN:-}" ]; then $ES_SIGN "$dir/earshine.exe"; $ES_SIGN "$dir/wgpu_native.dll"; fi
+python -I release/look_inside_tests.py
 python -I release/look_inside.py "$dir"
 
 rm -f "$dir.zip"
@@ -24,4 +25,5 @@ rm -f "$dir.zip"
 MSYS2_ARG_CONV_EXCL='*' "${ES_ISCC:-$out/inno/ISCC.exe}" /Qp "/DVersion=$version" "/DFrom=$(cygpath -w "$dir")" "/DOut=$(cygpath -w "$out")" \
     ${icon:+"/DIcon=$(cygpath -w "$PWD/$icon")"} "$(cygpath -w release/earshine.iss)"
 if [ -n "${ES_SIGN:-}" ]; then $ES_SIGN "$dir-setup.exe"; fi
+python -I release/look_inside.py "$dir.zip" "$dir-setup.exe"
 ls -l "$dir.zip" "$dir-setup.exe"

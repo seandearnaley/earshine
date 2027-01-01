@@ -48,6 +48,7 @@ for size in 16 32 48 64 128 256 512; do
     [ -f "art/icons/$size.png" ] || continue
     mkdir -p "$dir/share/icons/hicolor/${size}x$size/apps" && cp "art/icons/$size.png" "$dir/share/icons/hicolor/${size}x$size/apps/earshine.png"
 done
+python3 -I release/look_inside_tests.py
 python3 -I release/look_inside.py "$dir"
 tar czf "$dir.tar.gz" --owner=0 --group=0 -C "$out" "$(basename "$dir")"
 
@@ -65,4 +66,5 @@ mksquashfs "$app" "$app.img" -root-owned -noappend -no-progress -quiet -comp zst
 cat "$start" "$app.img" >"$dir.AppImage"
 chmod +x "$dir.AppImage"
 rm -rf "$app" "$app.img"
+python3 -I release/look_inside.py "$dir.tar.gz" "$dir.AppImage"
 ls -l "$dir.tar.gz" "$dir.AppImage"
