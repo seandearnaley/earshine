@@ -90,6 +90,18 @@ pub fn Take.part(t: Take, a: u64, b: u64) -> Take {
     Take { rate: t.rate, files: t.files.clone(), pieces: between(t.pieces, a, b) }
 }
 
+/// Without the files that no piece is from any more. The first one is the song itself and stays.
+pub fn Take.used(t: Take) -> Take {
+    let out = Take { rate: t.rate, files: [], pieces: t.pieces.clone() }
+    let place: Vec<u64> = []
+    for i in 0..t.files.len() {
+        place.push(out.files.len())
+        if i == 0 || t.pieces.any(|p| p.file == i) { out.files.push(t.files[i].clone()) }
+    }
+    for p in mut out.pieces { p.file = place[p.file] }
+    out
+}
+
 pub fn Edit.of(path: str, rate: u32, frames: u64) -> Edit {
     Edit { now: Take { rate, files: [File { path: path.clone(), frames }], pieces: [Piece { file: 0, from: 0, len: frames }] } }
 }

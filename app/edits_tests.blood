@@ -1,0 +1,184 @@
+namespace earshine
+
+/// An edit with all that there can be: a cut, a fade, more loudness, and a part of another song.
+fn some_edit(path: str, other: str) -> core.Edit {
+    let e = core.Edit.of(path, 44100, 100000)
+    let _ = e.delete(1000, 2000)
+    let _ = e.louder(5000, 9000, 1.37)
+    let _ = e.fade(90000, e.len(), true)
+    let _ = e.paste(50, 50, core.Edit.of(other, 48000, 7000).part(10, 6000))
+    e
+}
+
+fn weighed(paths: [str]) -> Vec<(str, Option<Stamp>)> needs { std.sys.Fs } {
+    let out: Vec<(str, Option<Stamp>)> = []
+    for p in paths { out.push((p.clone(), stamp_of(p))) }
+    out
+}
+
+fn found(mut e: Edits, path: str) -> Fit needs { std.sys.Fs } { e.find(path, weighed(e.files_of(path))) }
+
+test "an edit survives a restart" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let (song, other) = ("${dir.path()}/Żółć 🎵.wav", "${dir.path()}/other.wav")
+        write_text(song, "one")
+        write_text(other, "other")
+        let folder = "${dir.path()}/not made yet"
+        let none = Edits.load(folder, true)
+        let e = some_edit(song, other)
+        let kept = none.clone()
+        let put = kept.put(song, e, false, weighed([song.clone(), other.clone()]))
+        kept.save(folder) ?? ()
+        let back = Edits.load(folder, true)
+        let fit = found(mut back, song)
+        let marked = back.has(song) && !back.has(other)
+        // A change is kept in its place, and an undone edit not at all.
+        let _ = e.delete(0, 10)
+        let _ = back.put(song, e, true, weighed([song.clone(), other.clone()]))
+        let (one, second) = (back.cuts.len(), found(mut back, song))
+        let _ = back.put(song, core.Edit.of(song, 44100, 100000), false, weighed([song.clone()]))
+        let left = back.cuts.len()
+        std.r#test.TempDir.close(move dir)?
+        assert none == Edits {} && put && marked
+        assert fit == .Fits { take: some_edit(song, other).take(), saved: false }
+        assert one == 1 && second == .Fits { take: e.take(), saved: true } && left == 0
+    }
+}
+
+test "a changed file does not get an old edit" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let (song, other) = ("${dir.path()}/Ripples.wav", "${dir.path()}/Beta.wav")
+        write_text(song, "one")
+        write_text(other, "other")
+        let e = Edits {}
+        let _ = e.put(song, some_edit(song, other), false, weighed([song.clone(), other.clone()]))
+        std.sys.Fs.rename(song, "${song}.old") ?? ()
+        write_text(song, "another one")
+        let first = found(mut e, song)
+        let (again, marked) = (found(mut e, song), e.has(song))
+        // The new file gets an edit of its own, and the old one waits.
+        let new = core.Edit.of(song, 44100, 500)
+        let _ = new.delete(0, 100)
+        let _ = e.put(song, new, false, weighed([song.clone()]))
+        let (two, own) = (e.cuts.len(), found(mut e, song))
+        // The old file is back.
+        std.sys.Fs.rename("${song}.old", song) ?? ()
+        let back = found(mut e, song)
+        write_text(other, "not the same")
+        let elsewhere = found(mut e, song)
+        std.r#test.TempDir.close(move dir)?
+        assert first == .Aside { why: "Ripples was changed by another program, so its edit no longer fits." }
+        assert again == .Aside { why: "" } && !marked
+        assert two == 2 && own == .Fits { take: new.take(), saved: false }
+        assert back == .Fits { take: some_edit(song, other).take(), saved: false }
+        assert elsewhere == .Aside { why: "Beta was changed by another program, so the edit of Ripples no longer fits." }
+    }
+}
+
+test "a missing drive keeps the edit" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let song = "${dir.path()}/drive/Ripples.wav"
+        std.sys.Fs.make_dir_all("${dir.path()}/drive") ?? ()
+        write_text(song, "one")
+        let e = Edits {}
+        let _ = e.put(song, some_edit(song, song), false, weighed([song.clone()]))
+        e.note_draft(song, true)
+        std.sys.Fs.rename("${dir.path()}/drive", "${dir.path()}/away") ?? ()
+        e.tidy()
+        e.save(dir.path()) ?? ()
+        let e = Edits.load(dir.path(), true)
+        let gone = found(mut e, song)
+        let noted = e.drafts.len()
+        std.sys.Fs.rename("${dir.path()}/away", "${dir.path()}/drive") ?? ()
+        let back = found(mut e, song)
+        std.r#test.TempDir.close(move dir)?
+        assert gone == .Aside { why: "Ripples is not there, so the edit of Ripples cannot be shown." } && noted == 1
+        assert back is .Fits { .. }
+    }
+}
+
+test "a broken edits.json is put aside, and a newer one is not touched" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/s") ?? ()
+        write_text("/s/edits.json", "{\"format\":1,\"edits\":[{")
+        let s = Edits.load("/s", false)
+        assert s == Edits { locked: true } && exists("/s/edits.json")
+        let e = Edits.load("/s", true)
+        assert e == Edits { note: "Your unsaved edits could not be read. They were kept as edits.broken.json." }
+        assert !exists("/s/edits.json") && text_of("/s/edits.broken.json") == "{\"format\":1,\"edits\":[{"
+        let newer = "{\"format\":2,\"edits\":7}"
+        write_text("/s/edits.json", newer)
+        let n = Edits.load("/s", true)
+        n.save("/s") ?? ()
+        assert n.locked && n.note != "" && text_of("/s/edits.json") == newer
+    }
+}
+
+test "kept edits of the first format always open" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/s") ?? ()
+        // What version 0.1 wrote. This text never changes, whatever the program does later. The second one makes no sense.
+        write_text("/s/edits.json", "{\"format\":1,\"edits\":[{\"path\":\"/a.wav\",\"rate\":44100,\"saved\":true,\"files\":[{\"path\":\"/a.wav\",\"frames\":1000,\"size\":4044,\"time\":1767225600000000000}],\"pieces\":[{\"at\":0,\"n\":500},{\"f\":0,\"at\":600,\"n\":400,\"gain\":0.5,\"fades\":[{\"at\":0,\"all\":400,\"out\":true}]}]},{\"path\":\"/b.wav\",\"rate\":44100,\"files\":[{\"path\":\"/b.wav\",\"frames\":10,\"size\":1,\"time\":1}],\"pieces\":[{\"at\":5,\"n\":50}]}],\"drafts\":[{\"part\":\"/a.wav.earshine-part\",\"path\":\"/a.wav\",\"whole\":true}]}")
+        let e = Edits.load("/s", true)
+        assert e.cuts == [Edited {
+            path: "/a.wav", saved: true, stamps: [Stamp { size: 4044, time: 1767225600000000000 }]
+            take: core.Take { rate: 44100, files: [core.File { path: "/a.wav", frames: 1000 }], pieces: [
+                core.Piece { file: 0, from: 0, len: 500 }, core.Piece { file: 0, from: 600, len: 400, gain: 0.5, fades: [core.Fade { at: 0, all: 400, out: true }] },
+            ] }
+        }]
+        assert e.drafts == [Draft { part: "/a.wav.earshine-part", path: "/a.wav", whole: true }]
+    }
+}
+
+test "a second Earshine changes no edits" {
+    provide { std.sys.MemFs } {
+        let first = Edits {}
+        let now = [("/a.wav", Option.Some(Stamp { size: 1, time: 1 })), ("/b.wav", Option.Some(Stamp { size: 2, time: 2 }))]
+        assert first.put("/a.wav", some_edit("/a.wav", "/b.wav"), false, now)
+        first.note_draft("/m/c.flac", false)
+        std.sys.Fs.make_dir_all("/m") ?? ()
+        write_text("/m/c.flac.earshine-part", "half")
+        first.save("/s") ?? ()
+        let text = text_of("/s/edits.json")
+        let second = Edits.load("/s", false)
+        // It can show them, and has its own while it runs.
+        assert second.cuts == first.cuts && second.has("/a.wav")
+        second.forget("/a.wav")
+        second.tidy()
+        second.save("/s") ?? ()
+        assert text_of("/s/edits.json") == text && exists("/m/c.flac.earshine-part")
+    }
+}
+
+test "what an ended Earshine left is put in order" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m") ?? ()
+        let e = Edits {}
+        // Whole, and the old one is in the wastebasket already: this is the song now.
+        write_text("/m/a.wav.earshine-part", "new")
+        e.note_draft("/m/a.wav", true)
+        // Whole, and the old one is still there.
+        write_text("/m/b.wav.earshine-part", "new")
+        write_text("/m/b.wav", "old")
+        e.note_draft("/m/b.wav", true)
+        // Not whole.
+        write_text("/m/c.wav.earshine-part", "ne")
+        e.note_draft("/m/c.wav", true)
+        e.note_draft("/m/c.wav", false)
+        // It had its name already.
+        write_text("/m/d.wav", "new")
+        e.note_draft("/m/d.wav", true)
+        // Nobody noted this one, and that one is no part of ours.
+        write_text("/m/e.wav.earshine-part", "x")
+        write_text("/m/f.wav", "x")
+        e.drafts.push(Draft { part: "/m/f.wav", path: "/m/g.wav", whole: false })
+        e.tidy()
+        assert e.drafts.is_empty()
+        assert text_of("/m/a.wav") == "new" && text_of("/m/b.wav") == "old" && !exists("/m/c.wav") && text_of("/m/d.wav") == "new"
+        assert !exists("/m/a.wav.earshine-part") && !exists("/m/b.wav.earshine-part") && !exists("/m/c.wav.earshine-part")
+        assert exists("/m/e.wav.earshine-part") && exists("/m/f.wav") && !exists("/m/g.wav")
+    }
+}

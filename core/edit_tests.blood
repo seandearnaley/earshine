@@ -317,3 +317,18 @@ test "editing stays quick with 10,000 pieces" {
         std.test.assert_eq("10 edits took ${took} ms", took < 1000, true)  // 5 ms each when optimised, more in a test
     }
 }
+
+test "files that are no longer used are left out" {
+    let e = Edit.of("a.wav", 1000, 1000)
+    for name in ["b.wav", "c.wav", "d.wav"] { assert e.paste(500, 500, Edit.of(name, 1000, 10).take()) }
+    // In front of `a`'s second half are now d, c and b.
+    assert e.delete(510, 520)
+    let t = e.take()
+    let u = t.used()
+    assert t.files.len() == 4 && u.files == [File { path: "a.wav", frames: 1000 }, File { path: "b.wav", frames: 10 }, File { path: "d.wav", frames: 10 }]
+    assert u.pieces.len() == t.pieces.len() && u.len() == t.len()
+    for i in 0..t.pieces.len() { assert u.files[u.pieces[i].file] == t.files[t.pieces[i].file] && u.pieces[i].from == t.pieces[i].from }
+    // The song itself stays, even when nothing of it is heard.
+    let f = Edit.of("a.wav", 1000, 1000)
+    assert f.paste(0, 1000, Edit.of("b.wav", 1000, 10).take()) && f.take().used().files.len() == 2
+}
