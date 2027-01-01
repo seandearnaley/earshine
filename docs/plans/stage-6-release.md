@@ -214,7 +214,7 @@ pub fn to_front() needs { Desk }
 ### Task 11: Measure, review, publish
 
 - [ ] **Step 1:** From the packages, on each system: download size (25 MB), first sound (1 s), memory (100, 150, 250 MB), 0 gaps in 60 s, and again with Beam in full screen
-- [ ] **Step 2:** One independent review of the whole stage, then one pass of fixes, as before
+- [ ] **Step 2:** One independent review of the whole stage, then one pass of fixes, as before (tasks 1 to 8: done on 2027-01-01, what was decided is in `stage-6-decisions.md`)
 - [ ] **Step 3:** The owner at each computer's own screen and speakers, which is still open from stages 3 to 5: does Beam meet the beat, how smoothly the editor scrolls, ten cuts, a fade, a normalized M4A, a saved file in another player, a dropped visual
 - [ ] **Step 4:** Version 1.0.0, a draft. **The owner makes the repository public and publishes the release, or says to do each of the two**
 - [ ] **Step 5:** Download it as a stranger on all three and play a song. Commit `docs: record stage 6 measurements`
