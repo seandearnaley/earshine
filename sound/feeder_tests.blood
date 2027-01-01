@@ -102,12 +102,17 @@ test "a frozen window is not heard" {
     provide { Out, Source, std.tasks.PoolTasks } {
         rig { cmds, news, line =>
             tell(cmds, .Open { id: 1, path: data("whole.flac"), at: 0.0 })
-            wait_ms(100)
+            // On a busy computer it may start late. That is not what this is about.
+            for _ in 0..1000 {
+                if heard_now(line) is .Some(_) { break }
+                wait_ms(5)
+            }
+            let from = (heard_now(line) ?? Heard { id: 0, seconds: 9.0 }).seconds
             let until = Out.now() + 5000000000
             while Out.now() < until {}
             assert Out.gaps() == 0
             let h = heard_now(line) ?? Heard { id: 0, seconds: 0.0 }
-            assert h.id == 1 && h.seconds > 4.9
+            assert h.id == 1 && h.seconds - from > 4.9
             assert next_news(news) == .Some(.Started { id: 1, seconds: 6.0 })
         }
     }
