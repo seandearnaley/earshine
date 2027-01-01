@@ -30,6 +30,8 @@ Two things are public: the app's id (`release/id.txt`, for good, the same on the
 
 - **Mac.** Once: Apple's login into the keychain with `xcrun notarytool store-credentials earshine`. Then each time:
   `ES_SIGN="Developer ID Application: …" sh release/mac.sh`, `xcrun notarytool submit --keychain-profile earshine --wait DMG`, `xcrun stapler staple DMG`.
+  macOS asks for the key two or three times. Answer within a minute or two, or `codesign` stops because Apple's time no longer fits. The certificate of today ends on 2027-02-01: what was signed
+  before stays valid, and the next version needs a new one.
 - **Windows.** `ES_SIGN` names a command that signs the file after it. `release/windows.sh` uses it for the program, the graphics library and the installer, in the order that keeps them valid.
   Without it Windows warns that the publisher is not known.
 - **Linux.** `release/earshine.metainfo.xml` still wants the web address once there is one (`<url type="homepage">`).
