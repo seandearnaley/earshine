@@ -2,7 +2,7 @@
 namespace look
 
 @derive(Copy, Eq, Show)
-pub enum Icon { Previous, Play, Pause, Stop, Next, Shuffle, Repeat, RepeatOne, Volume, VolumeOff, Another, Outside, Inside, Full, Small }
+pub enum Icon { Previous, Play, Pause, Stop, Next, Shuffle, Repeat, RepeatOne, Volume, VolumeOff, Another, Settings, Outside, Inside, Full, Small }
 
 pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, ink: ui.Color, style: ui.StyleId) {
     v.canvas_static_styled(key, ui.Size { w: size, h: size }, style) { mut c => paint(mut c, which, size / 24.0, ink) }
@@ -43,6 +43,14 @@ fn paint(mut c: ui.canvas.Ctx, which: Icon, k: f32, ink: ui.Color) {
             path(mut c, k, ink, [(8.0, 4.0), (20.0, 4.0), (20.0, 16.0)])
             path(mut c, k, ink, [(4.0, 8.0), (16.0, 8.0), (16.0, 20.0), (4.0, 20.0), (4.0, 8.0)])
             path(mut c, k, ink, [(8.8, 11.2), (11.6, 14.0), (8.8, 16.8)])
+        }
+        // Three bars, each with its knob somewhere else.
+        .Settings => {
+            for (y, x) in [(6.0f32, 15.5f32), (12.0, 8.5), (18.0, 13.5)] {
+                path(mut c, k, ink, [(4.0, y), (x - 3.4, y)])
+                path(mut c, k, ink, [(x + 3.4, y), (20.0, y)])
+                c.arc(pt(x, y, k), 1.9 * k, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.8 * k, ink })
+            }
         }
         .Outside | .Inside => {
             path(mut c, k, ink, [(10.0, 5.0), (4.0, 5.0), (4.0, 20.0), (19.0, 20.0), (19.0, 14.0)])
@@ -147,7 +155,7 @@ test "a shape shrinks on every side, whichever way round it goes" {
 }
 
 test "every icon draws something, all of it inside its square" {
-    for which in [Icon.Previous, .Play, .Pause, .Stop, .Next, .Shuffle, .Repeat, .RepeatOne, .Volume, .VolumeOff, .Another, .Outside, .Inside, .Full, .Small] {
+    for which in [Icon.Previous, .Play, .Pause, .Stop, .Next, .Shuffle, .Repeat, .RepeatOne, .Volume, .VolumeOff, .Another, .Settings, .Outside, .Inside, .Full, .Small] {
         let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 24.0, 24.0), 0)
         paint(mut c, which, 1.0, ink())
         assert c.len() > 0 && c.dropped() == 0

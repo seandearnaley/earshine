@@ -1,0 +1,487 @@
+/// The visual's settings. While they are open they take the place of the list, so that the picture stays in view.
+namespace earshine
+
+pub struct Panel {
+    pub open: bool = false
+    /// How far it is scrolled, in points.
+    pub top: f64 = 0.0
+    priv of: str = ""                 // the visual whose settings these are
+    priv grip: Option<f64> = .None    // where the scrollbar is held
+    priv tone: Option<Tone> = .None
+}
+
+/// A colour as the three bars show it. Black has no hue, so the last one is kept as it was chosen, for as long as the setting is
+/// still at `text`.
+struct Tone { name: str = "", text: str = "", hue: f64, strength: f64, bright: f64 }
+
+// ------------------------------------------------------------------ what is done to it
+
+/// Opens them, or closes them. From full screen the picture goes back to where it was: they are not seen from there.
+fn App.show_settings(mut a: App) {
+    if a.panel.open && a.picture() != .Some(.Full) { return a.hide_settings() }
+    a.eyes.leave()
+    if a.picture() == .None { a.eyes.want() }
+    a.panel.open = a.eyes.shown() is .Some(_)
+    let _ = a.list.on(.Cancel, a.player.list.ids())
+    if a.panel.open { a.aloud = "Settings of ${a.visual_name()}" }
+}
+
+fn App.hide_settings(mut a: App) {
+    a.panel.open = false
+    a.panel.grip = .None
+    a.aloud = "Settings closed"
+}
+
+/// Another visual's settings begin at the top.
+fn App.follow_visual(mut a: App) {
+    let id = if a.eyes.runs is .Some(v) { v.id.clone() } else { "" }
+    if a.panel.of != id { a.panel = Panel { open: a.panel.open, of: id } }
+}
+
+/// One that could never be shown has only the name of its folder.
+fn App.visual_name(a: App) -> str {
+    if a.eyes.runs is .Some(v) { return v.name.clone() }
+    if a.eyes.name != "" { a.eyes.name.clone() } else if a.eyes.shown() is .Some(p) { p.id.clone() } else { "" }
+}
+
+/// Setting `row` and what it is at. None when the visual has changed meanwhile.
+fn App.setting(a: App, row: u64) -> Option<(shader.Param, Vec<f64>)> {
+    let .Some(v) = a.eyes.runs else { return .None }
+    if row >= v.settings().len() { return .None }
+    .Some((v.settings()[row].clone(), v.values(a.tune.of(v.id))[row].clone()))
+}
+
+/// Bar `part` of a setting: one for each number, or a colour's hue, strength and brightness.
+fn App.turn_setting(mut a: App, row: u64, part: u64, turn: look.Turn) {
+    if turn == .LetGo {
+        a.loose = true
+        return
+    }
+    let .Some((p, xs)) = a.setting(row) else { return }
+    if p.control is .Color {
+        let t = a.tone(p, xs)
+        match part {
+            0 => t.hue = turned(t.hue, 0.0, 1.0, 0.01, turn)
+            1 => t.strength = turned(t.strength, 0.0, 1.0, 0.01, turn)
+            2 => t.bright = turned(t.bright, 0.0, 1.0, 0.01, turn)
+            _ => return
+        }
+        let rgb = colour_of(t.hue, t.strength, t.bright)
+        for i in 0u64..3 { xs[i] = rgb[i] }
+        t.name = p.name.clone()
+        t.text = visual.value_text(p, xs)
+        a.panel.tone = .Some(t)
+    } else {
+        if !has_bars(p) || part >= xs.len() { return }
+        xs[part] = visual.on_step(p, turned(xs[part], p.min, p.max, visual.step_of(p), turn))
+    }
+    a.tune_to(p.name, xs)
+}
+
+fn has_bars(p: shader.Param) -> bool { match p.control { .Knob | .Int | .Angle | .Seed | .Point | .Vec => true, _ => false } }
+
+fn turned(x: f64, min: f64, max: f64, step: f64, turn: look.Turn) -> f64 {
+    let far = std.f64.max(step, (max - min) / 10.0)
+    let to = match turn {
+        .To { part } => min + part.to_f64() * (max - min)
+        .Less => x - step
+        .More => x + step
+        .MuchLess => x - far
+        .MuchMore => x + far
+        .Least => min
+        .Most => max
+        .LetGo => x
+    }
+    std.f64.max(min, std.f64.min(to, max))
+}
+
+/// A key: on or off, or one of several words.
+fn App.pick_setting(mut a: App, row: u64, to: u64) {
+    let .Some((p, xs)) = a.setting(row) else { return }
+    match p.control {
+        .Toggle => a.tune_to(p.name, [1.0 - xs[0]])
+        .Choice => if to < p.options.len() { a.tune_to(p.name, [to.to_f64()]) }
+        _ => ()
+    }
+}
+
+/// Back to the default, and without a row all of them.
+fn App.untune(mut a: App, row: Option<u64>) {
+    let .Some(v) = a.eyes.runs else { return }
+    let id = v.id.clone()
+    match row {
+        .None => a.tune.reset(id, .None)
+        .Some(i) => {
+            let .Some((p, _)) = a.setting(i) else { return }
+            a.tune.reset(id, .Some(p.name.clone()))
+        }
+    }
+    a.panel.tone = .None
+    a.tuned()
+}
+
+fn App.tone(a: App, p: shader.Param, xs: [f64]) -> Tone {
+    if a.panel.tone is .Some(t) { if t.name == p.name && t.text == visual.value_text(p, xs) { return t.clone() } }
+    let (r, g, b) = (xs[0], xs[1], xs[2])
+    let high = std.f64.max(r, std.f64.max(g, b))
+    let wide = high - std.f64.min(r, std.f64.min(g, b))
+    if wide <= 0.0 { return Tone { hue: 0.0, strength: 0.0, bright: high } }
+    let sixth = if high == r { (g - b) / wide } else if high == g { (b - r) / wide + 2.0 } else { (r - g) / wide + 4.0 }
+    Tone { hue: (if sixth < 0.0 { sixth + 6.0 } else { sixth }) / 6.0, strength: wide / high, bright: high }
+}
+
+/// Red, green and blue.
+fn colour_of(hue: f64, strength: f64, bright: f64) -> Vec<f64> {
+    [bright * (1.0 - strength * (1.0 - std.f64.max(0.0, std.f64.min(std.f64.abs((hue * 6.0 + turn) % 6.0 - 3.0) - 1.0, 1.0)))) for turn in [0.0f64, 4.0, 2.0]]
+}
+
+fn ink_of(rgb: [f64]) -> ui.Color {
+    let bits: u32 = 0
+    for i in 0u64..3 { bits = bits << 8 | std.f64.round(rgb[i] * 255.0).to_u32() }
+    look.hex(bits)
+}
+
+// ------------------------------------------------------------------ how it looks
+
+priv const LINE: f32 = 34.0
+/// The row with the name that stays at the top of the narrow window.
+priv const HEAD: f32 = 40.0
+priv const DONE_W: f32 = 58.0
+priv const EDGE: f32 = 14.0
+
+/// Where the parts of a row are.
+@derive(Copy)
+struct Cut { wide: bool, bar: f32, bar_w: f32, value: f32, hint: f32, end: f32 }
+
+fn cut(wide: bool, w: f32) -> Cut {
+    let (bar, bar_w): (f32, f32) = if wide { (150.0, 300.0) } else { (128.0, 210.0) }
+    Cut { wide, bar, bar_w, value: bar + bar_w + 14.0, hint: bar + bar_w + 102.0, end: w - 18.0 }
+}
+
+/// Beside the value there is room for the hint. Otherwise it goes below.
+fn Cut.beside(c: Cut) -> bool { c.end - c.hint >= 200.0 }
+
+enum Line { Head, Gap, Part { name: str }, Set { row: u64 }, Last }
+
+/// A line, how high it is, and where its keys are.
+struct Placed { what: Line, h: f32, keys: Vec<ui.Rect> = [], hint_y: f32 = 0.0 }
+
+/// Everything from top to bottom, for a place `room` high.
+fn lines(v: visual.Visual, mut it: ui.View<Msg>, c: Cut, room: f32) -> Vec<Placed> {
+    let all = v.settings()
+    let out: Vec<Placed> = [Placed { what: if c.wide { .Head } else { .Gap }, h: if c.wide { 40.0 } else { 8.0 } }]
+    let part = ""
+    let some = false
+    for i in 0..all.len() {
+        let p = all[i]
+        if !(has_bars(p) || p.control is .Toggle || p.control is .Choice || p.control is .Color) { continue }
+        some = true
+        if p.folder != part {
+            part = p.folder.clone()
+            if part != "" { out.push(Placed { what: .Part { name: part.clone() }, h: 32.0 }) }
+        }
+        let keys = keys_of(p, mut it, c)
+        let under = p.hint != "" && !c.beside()
+        let high = if keys.is_empty() { LINE } else { keys[keys.len() - 1].y + LINE }
+        out.push(Placed { what: .Set { row: i }, h: if !under { high } else if keys.is_empty() { high + 18.0 } else { high + 26.0 }, hint_y: if !under { 4.0 } else if keys.is_empty() { 26.0 } else { high - 1.0 }, keys })
+    }
+    if !some { return bare(c.wide, room) }
+    out.push(Placed { what: if c.wide { .Gap } else { .Last }, h: if c.wide { 8.0 } else { 44.0 } })
+    out
+}
+
+/// When there is nothing to set. Why not is said in the gap.
+fn bare(wide: bool, room: f32) -> Vec<Placed> {
+    if wide { return [Placed { what: .Head, h: 40.0 }] }
+    [Placed { what: .Gap, h: std.num.max<f32>(room - 44.0, 8.0) }, Placed { what: .Last, h: 44.0 }]
+}
+
+/// A control that Tab comes to, and what should be seen around it: its whole setting, with the heading before the first one.
+struct Stop { id: ui.Id, line: u64, from: f32, to: f32 }
+
+/// All of them in order, from `rows`, the id of what holds the lines.
+fn stops(ps: [shader.Param], all: [Placed], rows: ui.Id, room: f32) -> Vec<Stop> {
+    let out: Vec<Stop> = []
+    let y: f32 = 0.0
+    let from: f32 = 0.0
+    for i in 0..all.len() {
+        let l = all[i]
+        let to = y + l.h
+        match l.what {
+            .Set { row } => {
+                let n = if l.keys.len() > 0 { l.keys.len() } else if ps[row].control is .Color { 3 } else { numbers_in(ps[row]) }
+                for k in 0..n {
+                    // With very many keys one line of them has to do.
+                    let (top, low) = if to - from <= room { (from, to) } else if l.keys.len() > 0 { (y + l.keys[k].y, y + l.keys[k].y + LINE) } else { (y, to) }
+                    out.push(Stop { id: rows.index(row).child("at ${k}").child("it"), line: i, from: top, to: low })
+                }
+            }
+            .Last => for key in if all.len() > 2 { ["reset", "reveal"] } else { ["", "reveal"] } { if key != "" { out.push(Stop { id: rows.child("last").child(key), line: i, from, to }) } }
+            _ => ()
+        }
+        y = to
+        if l.what is .Set { .. } || l.what is .Last { from = y }
+    }
+    out
+}
+
+fn numbers_in(p: shader.Param) -> u64 { if visual.value(p, p.default) is .Some(xs) { xs.len() } else { 1 } }
+
+/// Where to scroll to, so that this is seen.
+fn Stop.top(s: Stop, top: f64, room: f32, most: f64) -> f64 {
+    let to = if s.from.to_f64() < top { s.from.to_f64() } else { std.num.max<f64>(top, (s.to - room).to_f64()) }
+    std.num.max<f64>(0.0, std.num.min<f64>(to, most))
+}
+
+/// What a control does besides its own: Backspace, or two clicks on a bar, set it back. Tab goes to the one before or after it
+/// also where that one is out of view: Blood knows only controls that are seen. And it comes into view itself with Tab, but
+/// not with a click, which does not move what it is on.
+struct Ways { back: Option<u64> = .None, bar: bool = false, see: Option<Msg> = .None, next: Option<Msg> = .None, before: Option<Msg> = .None }
+
+fn ways(all: [Stop], line: u64, k: u64, top: f64, room: f32, most: f64) -> Ways {
+    let i: u64 = 0
+    while i < all.len() && all[i].line != line { i += 1 }
+    i += k
+    let out = Ways {}
+    if i >= all.len() { return out }
+    let to = all[i].top(top, room, most)
+    if to != top { out.see = .Some(scrolled(to, most)) }
+    if i + 1 < all.len() { out.next = all[i + 1].reach(top, room, most) }
+    if i > 0 { out.before = all[i - 1].reach(top, room, most) }
+    out
+}
+
+fn Stop.reach(s: Stop, top: f64, room: f32, most: f64) -> Option<Msg> {
+    let to = s.top(top, room, most)
+    if to == top { .None } else { .Some(.Reach { id: s.id, top: to }) }
+}
+
+/// Gives the last control these.
+fn goes(mut v: ui.View<Msg>, key: str, w: Ways) {
+    let under = v.hover_within(v.scope_id().child(key))
+    if w.back is .Some(row) { for k in [ui.KeyIn.Backspace, .Delete] { v.on_key(k, ui.Mods {}, .Untune { row, by: .Key }) } }
+    if w.next is .Some(to) { v.on_key(.Tab, ui.Mods {}, to.clone()) }
+    if w.before is .Some(to) { v.on_key(.Tab, ui.Mods { shift: true }, to.clone()) }
+    v.on_input_masked(ui.InputMask.of(.Focus).with(.Down)) { move e =>
+        match e.kind {
+            .Focus => if w.see is .Some(to) { if under { .Pass } else { .Send(to.clone()) } } else { .Pass }
+            .Down { clicks, .. } => if w.back is .Some(row) { if w.bar && clicks == 2 { .Send(.Untune { row, by: .Pointer }) } else { .Pass } } else { .Pass }
+            _ => .Pass
+        }
+    }
+}
+
+/// Of one that is on or off, or one of several words: as many beside each other as there is room for.
+fn keys_of(p: shader.Param, mut it: ui.View<Msg>, c: Cut) -> Vec<ui.Rect> {
+    if p.control is .Toggle { return [ui.Rect.new(c.bar, 0.0, DONE_W, 28.0)] }
+    let out: Vec<ui.Rect> = []
+    if !(p.control is .Choice) { return out }
+    let end = if c.beside() && p.hint != "" { c.hint - 14.0 } else { c.end }
+    let (x, y) = (c.bar, 0.0f32)
+    for word in p.options {
+        let w = std.num.min<f32>(look.word_key_w(mut it, word), end - c.bar)
+        if x > c.bar && x + w > end {
+            x = c.bar
+            y += LINE
+        }
+        out.push(ui.Rect.new(x, y, w, 28.0))
+        x += w + look.KEY_GAP
+    }
+    out
+}
+
+/// In place of the list, `w` by `h`. Gives the way back to the last setting, for the key that comes after them.
+fn settings_panel(a: App, mut v: ui.View<Msg>, wide: bool, w: f32, h: f32) -> Option<Msg> {
+    let c = cut(wide, w)
+    let head = if wide { 0.0 } else { HEAD }
+    let room = h - head
+    let nothing = a.nothing_to_set()
+    let all: Vec<Placed> = []
+    if a.eyes.runs is .Some(it) { all = lines(it, mut v, c, room) } else { all = bare(wide, room) }
+    let long = all.fold(0.0f32, |n, l| n + l.h)
+    let most = std.num.max<f64>((long - room).to_f64(), 0.0)
+    let top = std.num.max<f64>(0.0, std.num.min<f64>(a.panel.top, most))
+    let me = v.scope_id().child("panel")
+    let tabs: Vec<Stop> = []
+    let none: [shader.Param; 0] = []
+    if a.eyes.runs is .Some(it) { tabs = stops(it.settings(), all, me.child("in").child("rows"), room) } else { tabs = stops(none, all, me.child("in").child("rows"), room) }
+    // From outside one comes to the first or the last, wherever the panel was scrolled to.
+    let enter = if tabs.is_empty() { Option<Msg>.None } else { tabs[0].reach(top, room, most) }
+    let back = if tabs.is_empty() { Option<Msg>.None } else { tabs[tabs.len() - 1].reach(top, room, most) }
+    for (key, to) in [(ui.KeyIn.Up, top - LINE.to_f64()), (.Down, top + LINE.to_f64()), (.PageUp, top - (room - LINE).to_f64()), (.PageDown, top + (room - LINE).to_f64()), (.Home, 0.0), (.End, most)] {
+        v.key(key, ui.Mods {}, scrolled(to, most))
+    }
+    v.stack("panel", ui.Box { h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(look.list()), radius: 6.0, clip_children: true, focus_for: me }) }) { mut v =>
+        v.describe_label("Settings of ${a.visual_name()}")
+        v.col("in", ui.Box { h: .Fill }) { mut v =>
+            if !wide { head_row(a, mut v, c, w, enter) }
+            v.list("rows", ui.Box { h: .Fixed { pt: room } }, ui.ListAt { first: 0, end: all.len(), anchor: 0, top: 0.0 - top.to_f32(), sticky: .None, count: all.len() }) { mut v =>
+                for i in 0..all.len() {
+                    let l = all[i]
+                    match l.what {
+                        .Head => v.stack("head", ui.Box { h: .Fixed { pt: l.h } }) { mut v => title(a, mut v, c, 10.0, c.end) }
+                        .Gap => v.spacer("gap ${i}", .Fill, .Fixed { pt: l.h })
+                        .Part { name } => v.stack_at("part", i, ui.Box { h: .Fixed { pt: l.h } }) { mut v =>
+                            let f = look.font(look.STRONG, 15.5)
+                            let text = look.fit(mut v, name, f, c.bar - EDGE - 10.0)
+                            words(mut v, "name", text, EDGE, 6.0, c.bar - EDGE - 10.0, f, look.ink())
+                            v.describe_heading()
+                            look.rule(mut v, "rule", c.bar, 16.0, w - c.bar - EDGE)
+                        }
+                        .Set { row } => if a.setting(row) is .Some(it) {
+                            v.stack_ix(row, ui.Box { h: .Fixed { pt: l.h } }) { mut v =>
+                                setting_row(a, mut v, c, row, l, it.0, it.1) { k => ways(tabs, i, k, top, room, most) }
+                            }
+                        }
+                        .Last => v.row("last", ui.Box { h: .Fixed { pt: l.h }, gap: 6.0, pad: ui.Insets { left: EDGE, top: 2.0 } }) { mut v => folder_keys(mut v, all.len() > 2) { k => ways(tabs, i, k, top, room, most) } }
+                    }
+                }
+            }
+        }
+        if nothing != "" {
+            let f = look.font(look.PLAIN, 15.0)
+            let space = if wide { h } else { room - 44.0 }
+            v.col("nothing", ui.Box { w: .Hug, pad: ui.Insets { left: EDGE, top: std.f32.round(head + std.num.max<f32>((space - 40.0) / 2.0, 0.0)) } }) { mut v =>
+                let text = look.fit(mut v, nothing, f, (w - EDGE * 2.0) * 1.8)
+                v.text_box("text", text, .Fixed { pt: w - EDGE * 2.0 }, .Fixed { pt: 40.0 }, v.style(ui.Style { font: f, color: .Some(look.quiet()), text_align: .Some(.Center) }))
+            }
+        }
+        look.inner_shade(mut v, "shade", w, h, 6.0, 3.0, 0.22)
+        if most > 0.0 {
+            v.row("side", ui.Box { justify: .End, pad: ui.Insets { top: head } }) { mut v =>
+                v.decorative()
+                look.scrollbar(mut v, "scroll", room.to_f64(), top, long.to_f64())
+            }
+        }
+    }
+    if wide { if enter is .Some(to) { v.on_key(.Tab, ui.Mods {}, to.clone()) } }
+    let grip = a.panel.grip
+    v.on_input_masked(ui.InputMask.pointer().with(.Wheel)) { move e =>
+        let y = (e.y - head).to_f64()
+        match e.kind {
+            .Down { button: .Left, .. } => if most > 0.0 && e.x > w - look.SCROLL_W && y >= 0.0 { .Send(to_handle(y, room.to_f64(), top, long.to_f64(), .None)) } else { .Pass }
+            .Move => if grip != .None { .Send(to_handle(y, room.to_f64(), top, long.to_f64(), grip)) } else { .Pass }
+            .Up { button: .Left } | .Cancel => if grip != .None { .Send(.PanelTo { top, grip: .None }) } else { .Pass }
+            .Wheel { dy, .. } => .Send(scrolled(top + dy.to_f64(), most))
+            _ => .Pass
+        }
+    }
+    back
+}
+
+fn scrolled(to: f64, most: f64) -> Msg { .PanelTo { top: std.num.max<f64>(0.0, std.num.min<f64>(to, most)), grip: .None } }
+
+fn to_handle(y: f64, h: f64, top: f64, all: f64, held: Option<f64>) -> Msg {
+    let (to, grip) = look.drag_handle(y, h, top, all, held)
+    .PanelTo { top: std.num.max<f64>(0.0, std.num.min<f64>(to, all - h)), grip: .Some(grip) }
+}
+
+/// Why there are no settings, or empty.
+fn App.nothing_to_set(a: App) -> str {
+    if a.eyes.broken != "" { return a.eyes.broken.clone() }
+    if a.eyes.why != "" { return a.eyes.why.clone() }
+    let .Some(v) = a.eyes.runs else { return "" }
+    if v.settings().any(|p| !(p.control is .Hidden) && !(p.control is .Monitor)) { "" } else { "${v.name} has nothing to set." }
+}
+
+/// In the narrow window it stays while the rest is scrolled.
+fn head_row(a: App, mut v: ui.View<Msg>, c: Cut, w: f32, enter: Option<Msg>) {
+    v.stack("top", ui.Box { h: .Fixed { pt: HEAD } }) { mut v =>
+        title(a, mut v, c, 10.0, w - EDGE - DONE_W - 12.0)
+        v.col("done", ui.Box { w: .Hug, pad: ui.Insets { left: w - EDGE - DONE_W, top: 5.0 } }) { mut v =>
+            look.word_key(mut v, "it", "Done", "Done", DONE_W, 28.0, .None) { by => .Press { button: .Done, by } }
+            if enter is .Some(to) { v.on_key(.Tab, ui.Mods {}, to.clone()) }
+        }
+        look.rule(mut v, "rule", 0.0, HEAD - 1.0, w)
+    }
+}
+
+/// The visual's name, and what it says about itself.
+fn title(a: App, mut v: ui.View<Msg>, c: Cut, y: f32, end: f32) {
+    let (strong, plain) = (look.font(look.STRONG, 15.5), look.font(look.PLAIN, 15.0))
+    let name = look.fit(mut v, a.visual_name(), strong, c.bar - EDGE - 10.0)
+    words(mut v, "name", name, EDGE, y, c.bar - EDGE - 10.0, strong, look.ink())
+    v.describe_heading()
+    let .Some(it) = a.eyes.runs else { return }
+    if it.about == "" { return }
+    let about = look.fit(mut v, it.about, plain, end - c.bar)
+    words(mut v, "about", about, c.bar, y, end - c.bar, plain, look.quiet())
+}
+
+/// One line of text at a place.
+fn words(mut v: ui.View<Msg>, key: str, text: str, x: f32, y: f32, w: f32, f: ui.Font, ink: ui.Color) {
+    v.col(key, ui.Box { w: .Hug, pad: ui.Insets { left: x, top: y } }) { mut v =>
+        v.text_box("text", text, .Fixed { pt: w }, .Fixed { pt: 20.0 }, v.style(ui.Style { font: f, color: .Some(ink) }))
+    }
+}
+
+fn folder_keys(mut v: ui.View<Msg>, some: bool, way: |u64| -> Ways) {
+    if some {
+        look.word_button(mut v, "reset", "Reset all", "Reset all") { by => .Press { button: .Reset, by } }
+        goes(mut v, "reset", way(0))
+    }
+    look.word_button(mut v, "reveal", "Open folder", "Open folder") { by => .Press { button: .Reveal, by } }
+    goes(mut v, "reveal", way(if some { 1 } else { 0 }))
+}
+
+fn setting_row(a: App, mut v: ui.View<Msg>, c: Cut, row: u64, l: Placed, p: shader.Param, xs: [f64], way: |u64| -> Ways) {
+    let (plain, strong) = (look.font(look.PLAIN, 15.0), look.font(look.STRONG, 15.5))
+    let value = visual.told_value(p, xs)
+    let changed = a.eyes.runs is .Some(it) && visual.value_text(p, xs) != visual.value_text(p, it.values([])[row])
+    let more = if changed { ", changed" } else { "" }
+    let label = look.fit(mut v, p.label, plain, c.bar - EDGE - 8.0)
+    words(mut v, "label", label, EDGE, 4.0, c.bar - EDGE - 8.0, plain, look.ink())
+    v.decorative()
+    match p.control {
+        .Toggle | .Choice => for k in 0..l.keys.len() {
+            let r = l.keys[k]
+            let on = if p.control is .Toggle { xs[0] != 0.0 } else { xs[0] == k.to_f64() }
+            let (word, name) = if p.control is .Toggle { (value.clone(), p.label.clone()) } else { (p.options[k].clone(), "${p.label}, ${p.options[k]}") }
+            v.col("at ${k}", ui.Box { w: .Hug, pad: ui.Insets { left: r.x, top: r.y } }) { mut v =>
+                look.word_key(mut v, "it", word, name, r.w, r.h, .Some(on)) { by => .Press { button: .Pick { row, to: k }, by } }
+                if p.control is .Toggle { v.describe_switch(on) } else { v.describe_radio(on) }
+                goes(mut v, "it", Ways { back: .Some(row), ..way(k) })
+            }
+        }
+        .Color => {
+            let t = a.tone(p, xs)
+            look.patch(mut v, "patch", c.bar, 1.0, 40.0, 26.0, ink_of(xs))
+            let long = (c.bar_w - 40.0 - 36.0) / 3.0
+            let around = [ink_of(colour_of(k.to_f64() / 6.0, 1.0, 1.0)) for k in 0u64..7]
+            let faded: Vec<ui.Color> = [ink_of(colour_of(t.hue, 0.0, t.bright)), ink_of(colour_of(t.hue, 1.0, t.bright))]
+            let dark: Vec<ui.Color> = [look.hex(0), ink_of(colour_of(t.hue, t.strength, 1.0))]
+            for (k, name, at, colours) in [(0u64, "hue", t.hue, around), (1, "strength", t.strength, faded), (2, "brightness", t.bright, dark)] {
+                v.col("at ${k}", ui.Box { w: .Hug, pad: ui.Insets { left: c.bar + 52.0 + k.to_f32() * (long + 12.0), top: 3.0 } }) { mut v =>
+                    look.colour_bar(mut v, "it", "${p.label}, ${name}", "${value}${more}", at.to_f32(), long, look.COLOUR_KNOB, colours) { turn => .Tune { row, part: k, turn } }
+                    goes(mut v, "it", Ways { back: .Some(row), bar: true, ..way(k) })
+                }
+            }
+        }
+        _ => {
+            let n = xs.len()
+            let long = (c.bar_w - 12.0 * (n - 1).to_f32()) / n.to_f32()
+            for k in 0..n {
+                let name = if n == 1 { p.label.clone() } else { "${p.label}, ${k + 1} of ${n}" }
+                let at = (xs[k] - p.min) / (p.max - p.min)
+                v.col("at ${k}", ui.Box { w: .Hug, pad: ui.Insets { left: c.bar + k.to_f32() * (long + 12.0), top: 3.0 } }) { mut v =>
+                    look.bar(mut v, "it", name, "${visual.told_value(p, [xs[k]])}${more}", at.to_f32(), long, look.SETTING_KNOB) { turn => .Tune { row, part: k, turn } }
+                    goes(mut v, "it", Ways { back: .Some(row), bar: true, ..way(k) })
+                }
+            }
+        }
+    }
+    let hint_x = c.hint
+    if l.keys.is_empty() {
+        let f = if changed { strong } else { plain }
+        let most = c.end - c.value
+        let text = look.fit(mut v, value, f, most)
+        let long = std.f32.ceil(v.measure_text(text, f)) + 2.0
+        words(mut v, "value", text, c.value, 4.0, std.num.min<f32>(long, most), f, if changed { look.ink() } else { look.quiet() })
+        v.decorative()
+        hint_x = std.num.max<f32>(hint_x, c.value + long + 14.0)
+    }
+    if p.hint == "" { return }
+    let (x, f) = if c.beside() { (hint_x, plain) } else { (c.bar, look.font(look.PLAIN, 14.0)) }
+    let hint = look.fit(mut v, p.hint, f, c.end - x)
+    words(mut v, "hint", hint, x, l.hint_y, c.end - x, f, look.quiet())
+}

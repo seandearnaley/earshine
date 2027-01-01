@@ -60,3 +60,64 @@ pub fn pack_params(v: Visual, given: [shader.Setting]) -> Vec<u8> {
     }
     shader.pack_params(v.made.schema(), out)
 }
+
+/// How far one step moves it. Blood takes 0.01 when the notes say nothing, which is too much for a small range and too little
+/// for a large one: there it is about a hundredth of the range, and at most 1.
+pub fn step_of(p: shader.Param) -> f64 {
+    let range = p.max - p.min
+    match p.control {
+        .Toggle | .Choice => return 1.0
+        .Color => return 0.01
+        .Angle => if p.step == 0.01 { return AROUND / 360.0 }
+        _ => {}
+    }
+    let s = if p.step != 0.01 || (range >= 0.2 && range <= 20.0) { p.step } else { std.f64.min(std.f64.pow(10.0, std.f64.round(std.f64.log10(range / 200.0))), 1.0) }
+    if whole(p) { std.f64.max(1.0, std.f64.round(s)) } else { s }
+}
+
+priv const AROUND: f64 = 6.283185307179586
+
+/// The chip wants whole numbers for it.
+fn whole(p: shader.Param) -> bool {
+    let _ = shader.value_of(p, "0.5") catch { _ => return true }
+    false
+}
+
+/// `x` on the nearest step, within the range. The end of the range counts as one.
+pub fn on_step(p: shader.Param, x: f64) -> f64 {
+    let s = step_of(p)
+    if x >= p.max { return p.max }
+    std.f64.max(p.min, std.f64.min(p.min + std.f64.round((x - p.min) / s) * s, p.max))
+}
+
+/// For people: as many places as its steps need, with its unit, an angle in degrees.
+pub fn told_value(p: shader.Param, xs: [f64]) -> str {
+    match p.control {
+        .Color | .Choice => return value_text(p, xs)
+        .Toggle => return if xs[0] != 0.0 { "On" } else { "Off" }
+        .Angle => return "${std.f64.round(xs[0] * 360.0 / AROUND).to_i64()}°"
+        _ => {}
+    }
+    let s = step_of(p)
+    let d: u64 = 0
+    // Blood's own numbers are short here, so 0.01 is not quite 0.01.
+    while d < 6 && (s * ten(d) < 0.999 || std.f64.abs(s * ten(d) - std.f64.round(s * ten(d))) > 0.001) { d += 1 }
+    let text = std.text.join([places(x, d) for x in xs], ", ")
+    if p.unit == "" { text } else if p.unit == "%" || p.unit == "°" { "${text}${p.unit}" } else { "${text} ${p.unit}" }
+}
+
+fn ten(d: u64) -> f64 {
+    let x = 1.0
+    for _ in 0..d { x *= 10.0 }
+    x
+}
+
+/// With `d` places after the point.
+fn places(x: f64, d: u64) -> str {
+    let n = std.f64.round(x.abs() * ten(d)).to_u64()
+    let sign = if x < 0.0 && n > 0 { "-" } else { "" }
+    if d == 0 { return "${sign}${n}" }
+    let all = "${n}"
+    while all.len() <= d { all = "0${all}" }
+    "${sign}${all[0..all.len() - d]}.${all[all.len() - d..]}"
+}

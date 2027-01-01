@@ -104,3 +104,36 @@ test "a visual without a name is called after its folder" {
     assert (load("ripples", "// @shader about(\"Rings\")\n${plain_one}")?).name == "ripples"
     assert (load("ripples", "// @shader name(\"\")\n${plain_one}")?).name == "ripples"
 }
+
+/// How a setting with these notes reads at `value`, and how far one step takes it.
+fn reads(notes: str, ty: str, value: str) -> str needs { std.test.Asserts } {
+    let v = good("one", "struct Params {\n  // ${notes}\n  a: ${ty},\n}\nfn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(1.0); }")
+    let p = v.settings()[0].clone()
+    let .Some(xs) = visual.value(p, value) else { return "does not fit" }
+    "${told_value(p, xs)} by ${plain(fine(step_of(p)))}"
+}
+
+test "a value reads as a person would write it" {
+    assert reads("@range(0, 2) step(0.01) default(1)", "f32", "1.2") == "1.20 by 0.01"
+    assert reads("@range(0, 2)", "f32", "0") == "0.00 by 0.01"
+    assert reads("@range(-1, 1) step(0.25)", "f32", "-0.5") == "-0.50 by 0.25"
+    assert reads("@range(-1, 1)", "f32", "-0.001") == "0.00 by 0.01"
+    assert reads("@range(0, 10) step(0.5) unit(s)", "f32", "2.5") == "2.5 s by 0.5"
+    assert reads("@range(0, 100) step(1) unit(%)", "f32", "40") == "40% by 1"
+    assert reads("@angle", "f32", "3.141593") == "180° by 0.017453"
+    assert reads("@int range(1, 8)", "i32", "3") == "3 by 1"
+    assert reads("@seed", "u32", "4217") == "4217 by 1"
+    assert reads("@bool", "u32", "true") == "On by 1" && reads("@bool", "u32", "false") == "Off by 1"
+    assert reads("@enum(soft, hard)", "u32", "hard") == "hard by 1"
+    assert reads("@color", "vec3f", "#ff8000") == "#ff8000 by 0.01"
+    assert reads("@xy", "vec2f", "0.5, 0.3") == "0.50, 0.30 by 0.01"
+}
+
+test "a range without a step still moves in steps that can be seen" {
+    // Blood says 0.01 then, whatever the range.
+    assert reads("@range(0, 0.01)", "f32", "0.0042") == "0.0042 by 0.0001"
+    assert reads("@range(0, 1000)", "f32", "512") == "512 by 1"
+    assert reads("@range(0, 50)", "f32", "12.5") == "12.5 by 0.1"
+    // Whole numbers never move by a part of one.
+    assert reads("@vec range(0, 9)", "vec2u", "3, 4") == "3, 4 by 1"
+}

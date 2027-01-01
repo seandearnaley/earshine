@@ -42,6 +42,14 @@ pub enum Msg {
     Ask { dialog: Dialog }
     Press { button: Button, by: look.By }
     Turn { bar: Bar, turn: look.Turn }
+    /// Bar `part` of setting `row`, of the visual that is shown.
+    Tune { row: u64, part: u64, turn: look.Turn }
+    /// Back to its default.
+    Untune { row: u64, by: look.By }
+    /// The settings are scrolled, while the handle is held at `grip` or without one.
+    PanelTo { top: f64, grip: Option<f64> }
+    /// Tab goes to a setting that is out of view.
+    Reach { id: ui.Id, top: f64 }
     Chip { news: Chip }
     /// Something is new in the folders with visuals.
     Shelf { news: Vec<News> }
@@ -65,9 +73,10 @@ pub enum Msg {
     Tabbed { on: bool }
 }
 
-/// `Enough` stops the finding of music. The last seven are for the visual: `Small` leaves full screen.
+/// `Enough` stops the finding of music. From `Full` on they are for the visual: `Small` leaves full screen, `Done` closes the
+/// settings, `Reveal` shows the visual's folder, and `Pick` is one of a setting's keys.
 @derive(Copy, Eq, Show)
-pub enum Button { Previous, Play, Stop, Next, Shuffle, Repeat, Files, Folder, Save, Enough, Full, Own, Small, Another, Earlier, Visuals, Calm }
+pub enum Button { Previous, Play, Stop, Next, Shuffle, Repeat, Files, Folder, Save, Enough, Full, Own, Small, Another, Earlier, Visuals, Calm, Settings, Done, Reset, Reveal, Pick { row: u64, to: u64 } }
 
 @derive(Copy, Eq, Show)
 pub enum Bar { Place, Volume }
@@ -112,6 +121,11 @@ pub struct App {
     pub eyes: Eyes = Eyes {}
     pub trials: Trials = Trials {}
     pub tune: Tune = Tune {}
+    pub panel: Panel = Panel {}
+    /// Gets the keys with the next picture of the window.
+    reach: Option<ui.Id> = .None
+    /// Folders to show in the system's own windows.
+    pub shows: Vec<str> = []
     /// A file dialog to open.
     pub dialog: Option<Dialog> = .None
     /// The window's size, or 0 for the usual one.
@@ -517,6 +531,10 @@ pub fn update(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>) {
         a.loose = false
         c.focus(ui.Id.none())
     }
+    if a.reach is .Some(id) {
+        a.reach = .None
+        c.focus(id)
+    }
     if a.over { c.quit() }
 }
 
@@ -531,6 +549,7 @@ pub fn on(mut a: App, m: Msg) {
     let was = a.player.order.current()
     let asked = m is .Next || m is .Previous
     take(mut a, m)
+    a.follow_visual()
     // The list goes along with the music, unless the person looks at another part of it.
     if a.player.order.current() != was { a.eyes.name_left = NAME_TICKS }
     if a.player.order.current() != was && !a.list.held() { a.show_playing(asked, was) }
@@ -627,6 +646,20 @@ fn take(mut a: App, m: Msg) {
             }
             if place { a.seek(to) } else { a.set_volume(to) }
         }
+        .Tune { row, part, turn } => a.turn_setting(row, part, turn)
+        .Untune { row, by } => {
+            if by == .Pointer { a.loose = true }
+            a.untune(.Some(row))
+        }
+        .PanelTo { top, grip } => {
+            if a.panel.grip != .None && grip == .None { a.loose = true }
+            a.panel.top = top
+            a.panel.grip = grip
+        }
+        .Reach { id, top } => {
+            a.panel.top = top
+            a.reach = .Some(id)
+        }
         .Stop => {
             if a.player.now() == .None { return }
             a.playing = false
@@ -692,10 +725,11 @@ fn take(mut a: App, m: Msg) {
         .Add { paths, play } => a.find(paths, if play { .Yes } else { .No }, .End)
         .Found { found } => a.take(found)
         .Desk { event } => match event {
-            .Hover { y, .. } => a.hover(y)
+            // While the settings are open there are no rows to drop it between.
+            .Hover { y, .. } => if !a.panel.open { a.hover(y) }
             .Leave => { let _ = a.list.on(.Away, a.player.list.ids()) }
             .Drop { paths, y, .. } => {
-                a.hover(y)
+                if !a.panel.open { a.hover(y) }
                 let at = a.list.landing ?? a.player.list.len()
                 let _ = a.list.on(.Away, a.player.list.ids())
                 a.find(in_order(paths), .IfNothing, if at >= a.player.list.len() { .End } else if at == 0 { .Start } else { .After(a.player.list.track(at - 1).id) })
@@ -880,7 +914,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let place = list_place(w, h)
     let body = ui.Gradient { from: look.body_top(), to: look.body_low(), vertical: true }
     v.col("root", ui.Box { h: .Fill, pad: ui.Insets { left: s.edge, right: s.edge, top: s.edge }, style: v.style(ui.Style { gradient: .Some(body) }) }) { mut v =>
-        v.stack("glass", ui.Box { h: .Fixed { pt: s.glass }, style: v.style(ui.Style { radius: 8.0 }) }) { mut v =>
+        let me = v.scope_id().child("glass")
+        v.stack("glass", ui.Box { h: .Fixed { pt: s.glass }, style: v.style(ui.Style { radius: 8.0, focus_for: me }) }) { mut v =>
             look.glass(mut v, place.w, s.glass)
             let seen = a.picture() == .Some(.Glass) && !a.eyes.image.is_none()
             if seen {
@@ -898,9 +933,17 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         gap(mut v, "b", s.after_bar)
         v.row("keys", ui.Box { h: .Fixed { pt: s.key_h + look.KEY_SIDE }, gap: look.KEY_GAP }) { mut v => buttons(a, mut v, s) }
         gap(mut v, "c", s.after_keys - look.KEY_SIDE)
-        list_panel(a, mut v, place.w, place.h)
+        let last: Option<Msg> = .None
+        if a.panel.open { last = settings_panel(a, mut v, s.wide, place.w, place.h) } else { list_panel(a, mut v, place.w, place.h) }
         // An empty list has these buttons itself.
-        if s.wide && a.player.list.len() > 0 {
+        if s.wide && a.panel.open {
+            gap(mut v, "d", 10.0)
+            v.row("words", ui.Box { h: .Fixed { pt: look.WORD_KEY_H + look.KEY_SIDE }, gap: 6.0 }) { mut v =>
+                folder_keys(mut v, a.eyes.runs is .Some(_) && a.nothing_to_set() == "") { k => if k == 0 { Ways { before: last.clone() } } else { Ways {} } }
+                v.space()
+                look.word_button(mut v, "done", "Done", "Done") { by => .Press { button: .Done, by } }
+            }
+        } else if s.wide && a.player.list.len() > 0 {
             gap(mut v, "d", 10.0)
             v.row("words", ui.Box { h: .Fixed { pt: look.WORD_KEY_H + look.KEY_SIDE }, gap: 6.0 }) { mut v =>
                 look.word_button(mut v, "files", "Add files", "Add files") { by => .Press { button: .Files, by } }
@@ -923,15 +966,19 @@ fn keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Space, plain, .Press { button: .Play, by: .Key })
     v.key(.Left, plain, .Skip { by: 0.0 - SKIP })
     v.key(.Right, plain, .Skip { by: SKIP })
-    for (key, to) in GOES {
-        v.key(key, plain, .Go { to, extend: false })
-        v.key(key, shift, .Go { to, extend: true })
+    // Behind the settings nobody sees what happens to the list.
+    let list = !a.panel.open
+    if list {
+        for (key, to) in GOES {
+            v.key(key, plain, .Go { to, extend: false })
+            v.key(key, shift, .Go { to, extend: true })
+        }
+        v.key(.Enter, plain, .List { event: .Enter })
+        v.key(.Delete, plain, .List { event: .Remove })
+        v.key(.Backspace, plain, .List { event: .Remove })
+        v.key(.Up, alt, .List { event: .Shift { down: false } })
+        v.key(.Down, alt, .List { event: .Shift { down: true } })
     }
-    v.key(.Enter, plain, .List { event: .Enter })
-    v.key(.Delete, plain, .List { event: .Remove })
-    v.key(.Backspace, plain, .List { event: .Remove })
-    v.key(.Up, alt, .List { event: .Shift { down: false } })
-    v.key(.Down, alt, .List { event: .Shift { down: true } })
     // Each letter as it is, and with Caps Lock.
     for up in [0u32, 32] {
         v.key(.Char { ch: 'v' - up }, plain, .Press { button: .Stop, by: .Key })
@@ -939,8 +986,10 @@ fn keys(a: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 'p' - up }, plain, .Press { button: .Previous, by: .Key })
         v.key(.Char { ch: 's' - up }, plain, .Press { button: .Shuffle, by: .Key })
         v.key(.Char { ch: 'r' - up }, plain, .Press { button: .Repeat, by: .Key })
-        v.key(.Char { ch: 'a' - up }, cmd, .List { event: .All })
-        v.key(.Char { ch: 'z' - up }, cmd, .Undo)
+        if list {
+            v.key(.Char { ch: 'a' - up }, cmd, .List { event: .All })
+            v.key(.Char { ch: 'z' - up }, cmd, .Undo)
+        }
         v.key(.Char { ch: 'o' - up }, cmd, .Ask { dialog: .Files })
         v.key(.Char { ch: 'o' - up }, ui.Mods { cmd: true, shift: true }, .Ask { dialog: .Folder })
         v.key(.Char { ch: 's' - up }, cmd, .Ask { dialog: .Save })
@@ -953,10 +1002,10 @@ fn keys(a: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: '-' }, mods, .Louder { by: 0.0 - LOUDER })
     }
     v.key(.Char { ch: '=' }, plain, .Louder { by: LOUDER })
-    if a.picture() == .Some(.Full) { v.key(.Escape, plain, .Press { button: .Small, by: .Key }) } else if a.list.held() { v.key(.Escape, plain, .List { event: .Cancel }) } else if a.lookups.len() > 0 { v.key(.Escape, plain, .Press { button: .Enough, by: .Key }) }
+    if a.picture() == .Some(.Full) { v.key(.Escape, plain, .Press { button: .Small, by: .Key }) } else if a.panel.open { v.key(.Escape, plain, .Press { button: .Done, by: .Key }) } else if a.list.held() { v.key(.Escape, plain, .List { event: .Cancel }) } else if a.lookups.len() > 0 { v.key(.Escape, plain, .Press { button: .Enough, by: .Key }) }
 }
 
-const LETTERS: [(u32, Button); 5] = [('f', .Full), ('w', .Own), ('x', .Another), ('l', .Visuals), ('c', .Calm)]
+const LETTERS: [(u32, Button); 6] = [('f', .Full), ('w', .Own), ('x', .Another), ('l', .Visuals), ('c', .Calm), ('t', .Settings)]
 priv const GOES: [(ui.KeyIn, Go); 6] = [(.Up, .Up), (.Down, .Down), (.PageUp, .PageUp), (.PageDown, .PageDown), (.Home, .Home), (.End, .End)]
 
 fn on_glass(a: App, mut v: ui.View<Msg>, s: look.Sizes, w: f32, levels: bool) {
@@ -1062,9 +1111,10 @@ fn near(a: App, mut v: ui.View<Msg>) {
 fn small_keys(a: App, mut v: ui.View<Msg>, w: f32, h: f32) {
     let spot = a.picture() ?? .Glass
     let show = a.eyes.keys_show()
-    if a.eyes.said() != "" { look.tag(mut v, "said", a.eyes.said(), w, h, 3) }
-    look.corner(mut v, "keys", w, h, 3) { mut v =>
+    if a.eyes.said() != "" { look.tag(mut v, "said", a.eyes.said(), w, h, look.SMALL_KEYS) }
+    look.corner(mut v, "keys", w, h, look.SMALL_KEYS) { mut v =>
         small_key(mut v, show, "next", "Next visual", .Another, .Another)
+        small_key(mut v, show, "settings", "Settings", .Settings, .Settings)
         if spot == .Own { small_key(mut v, show, "own", "Back into the player", .Inside, .Own) } else { small_key(mut v, show, "own", "Window of its own", .Outside, .Own) }
         if spot == .Full { small_key(mut v, show, "full", "Leave full screen", .Small, .Small) } else { small_key(mut v, show, "full", "Full screen", .Full, .Full) }
     }

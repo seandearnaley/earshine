@@ -262,7 +262,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         let ran = (sound.Out.now() - begun).to_f64() / 1.0e9
         if pressed < o.presses.len() && ran >= o.presses[pressed].0 {
             let key = o.presses[pressed].1.clone()
-            if key == "k" { on(mut a, .Near { on: true }) } else if key == "j" { on(mut a, .Skip { by: SKIP }) } else { on(mut a, .Press { button: button_of(key), by: .Key }) }
+            if key == "k" { on(mut a, .Near { on: true }) } else if key == "j" { on(mut a, .Skip { by: SKIP }) } else if key == "m" { on(mut a, .Tune { row: 0, part: 0, turn: .To { part: (pressed % 50).to_f32() / 49.0 } }) } else { on(mut a, .Press { button: button_of(key), by: .Key }) }
             pressed += 1
         }
         if o.report {
@@ -321,6 +321,8 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             a.dialog = .None
             match d { .Files => desk.pick_files(), .Folder => desk.pick_folder(), .Save => desk.pick_save("Playlist") }
         }
+        for f in a.shows { desk.show_folder(f) }
+        a.shows.clear()
         if a.aloud != "" {
             let own = r.window(.Visual) is .Some(w) && w.focused
             let _ = r.with_window(if own { .Visual } else { .Main }) { mut w => let _ = w.a11y_announce(a.aloud, false) }
@@ -388,7 +390,7 @@ fn where_all_is(a: App, r: ui.app.Runner<Win, Msg>) -> str needs { ui.WindowHost
     let main = desk.window(false)
     let size = if r.window(.Visual) is .Some(w) { " ${w.w}x${w.h} at scale ${w.scale}" } else { "" }
     let at = if a.eyes.at is .Some(p) { " at ${p.0},${p.1}" } else { "" }
-    "${what} ${a.eyes.id} (${a.eyes.name})${if a.eyes.broken == "" { "" } else { " broken: ${a.eyes.broken}" }}${if a.eyes.calm() { ", calm" } else { "" }}; player${flags(main)}; own${flags(own)}${size}${at}; pointer ${a.eyes.pointer()}, awake ${a.awake()}"
+    "${what} ${a.eyes.id} (${a.eyes.name})${if a.eyes.broken == "" { "" } else { " broken: ${a.eyes.broken}" }}${if a.eyes.calm() { ", calm" } else { "" }}${if a.panel.open { ", settings" } else { "" }}; player${flags(main)}; own${flags(own)}${size}${at}; pointer ${a.eyes.pointer()}, awake ${a.awake()}"
 }
 
 fn flags(w: desk.Window) -> str { "${if w.there { "" } else { " not there" }}${if w.full { " full" } else { "" }}${if w.hidden { " hidden" } else { "" }}" }

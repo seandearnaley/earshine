@@ -94,7 +94,7 @@ Wide from 700 pt of width and 480 of height, narrow below. The window opens at 8
 - On the glass, wide: cover, then title, artist and album, and the level display below them. Narrow: cover, title and artist.
 - Without the bottom row, its three actions stay on the keyboard, and in the list while it is empty.
 - A row: number (right-aligned at 38, further right from 1,000 tracks on), title (42% of the width), artist, length. The list's own edge is 14.
-- The scrollbar lies in the list's right edge: 6 wide, 4 from the edge, `slot` coloured, at least 28 long.
+- The scrollbar lies in the list's right edge: 6 wide, 4 from the edges, `slot` coloured, at least 28 long.
   It is there when the list is longer than its place.
 - A visual fills the glass (see The visualizer). Later, stage 5's editor takes the place of the list. The keys stay where they are.
 
@@ -102,12 +102,12 @@ Wide from 700 pt of width and 480 of height, narrow below. The window opens at 8
 
 - **Glass:** radius 8, a shadow inside its upper edge, a light line under it, and one slanted sheen across it, as bright as white at 3.5% in the picture.
 - **Key:** radius 5, a light line at its upper edge, a side of 3, a soft shadow. Pressed, it sinks by 2 and its side is 1.
-- **Knob:** radius 3, metal from left to right (`#e6eaec`, `#fbfcfc`, `#c3cacf`). Position 22x20, volume 16x26.
+- **Knob:** radius 3, metal from left to right (`#e6eaec`, `#fbfcfc`, `#c3cacf`). Position 22x20, volume 16x26, a visual's setting 16x22.
 - **Groove:** 6 high, radius 3, a shadow inside its upper edge.
 - **List:** radius 6, a shadow inside its upper edge.
 - **Level display:** 44 columns of 7 lights, 5 high and 3 apart, deep sounds on the left. A light is 6 dB. The top two are amber. It
   shows the song itself, so the volume does not change it. After a stop it falls dark.
-- **Focus ring:** Blood's own, 1.5 wide in the colour of the text, 3.5 outside the key, the knob or the list. Only for who came with
+- **Focus ring:** Blood's own, 1.5 wide in the colour of the text, 3.5 outside the key, the knob, the glass or the list. Only for who came with
   Tab: a click gives the keyboard back to the window. Blood draws it only around a box that names the control (`focus_for`).
 - **Landing line** while dragging: 2 high, `position` coloured, with a dot of 6 at its left end.
 
@@ -121,12 +121,12 @@ One picture, in one of three places. It is on at the first start.
 | In a window of its own | 480x270 at first, at least 240x135. Its size and place are remembered. If its screen is gone, it opens in the usual place |
 | Full screen | that window made full. The display stays awake while music plays. A file dialog leaves it first |
 
-- **Text on it:** black at 95% under the text, and only there, as wide as the text and 40 further, where it fades out. So amber stays
+- **Text on it:** black at 95% under the text, and only there. Beyond the text it fades out over some 45 points, as one soft shadow. So amber stays
   readable (at least 4.5 to 1) on a white picture. The sheen on the glass is a third as strong.
 - **A new track in full screen:** title and artist in the lower left for 4 s, in the glass's face, larger on a larger screen.
   Messages stand there too, since the player is hidden then. What does not fit beside the small keys goes above them.
-- **Small keys** in the picture's lower right, 36x28 each: next visual, window of its own (or back into the player), full screen (or leave
-  it). They come with the pointer or with Tab. In full screen the pointer and the keys go after 2 s of rest.
+- **Small keys** in the picture's lower right, 36x28 each: next visual, settings, window of its own (or back into the player), full screen
+  (or leave it). They come with the pointer or with Tab. In full screen the pointer and the keys go after 2 s of rest.
 - **The picture itself** is a control: two clicks or Enter make it full.
 - **What was changed** is said for 2 s: the visual's name after X, "Calm on" or "Calm off" after C.
 - **Paused**, the picture comes to rest in 2 s and then costs nothing. A covered or minimised window is not drawn for.
@@ -152,8 +152,37 @@ One picture, in one of three places. It is on at the first start.
 | W | window of its own, and back into the player |
 | X, Shift+X | next visual, the one before |
 | L | visuals on or off |
+| T | its settings, and back to the list |
 | C | calm: slow and without flashes. The system's "reduce motion" turns it on, until C is pressed |
-| Escape | leave full screen |
+| Escape | leave full screen, close the settings |
+
+### Its settings
+
+They take the place of the list while they are open, so that the picture stays in view. T, the small key, "Done" and Escape close them, and the
+list is as it was. From full screen T brings the picture back to where it was before. While visuals are off, T turns them on.
+
+| | 880x600 | 560x360 |
+|---|---|---|
+| names from, bars from, bars wide | 14, 150, 300 | 14, 128, 210 |
+| a row, one with a hint | 34, 34 | 34, 52 (60 below keys) |
+| a hint | beside the value | below the bar, 14 pt |
+| name of the visual, and what it says about itself | first row, scrolls | a row of 40 that stays, with "Done" |
+| Reset all, Open folder, Done | in place of the keys below the list | the first two after the last setting |
+
+| A setting | Its control |
+|---|---|
+| a number, an angle, a seed | a bar, filled up to its knob (16x22, without a line), and the value. Angles in degrees |
+| on or off | a key of 58x28 with a lamp that says "On" or "Off" |
+| one of several words | a key for each, the lamp lit on the one. Those that do not fit go into another line |
+| a colour | a patch of 40x26, bars for hue, strength and brightness with the colours they lead to, and its `#` number |
+| a place, or several numbers | a bar for each |
+| hidden, or only shown by the shader | nothing |
+
+- **A value that was changed** is semibold and in `ink`, a default is `quiet`. Backspace, or two clicks on a bar, set it back.
+- **A bar moves** by the setting's own step with the arrows, by a tenth of its range with Page Up and Page Down. Home and End are its ends.
+- **Tab** goes through all settings, also those out of view, and brings each into view. The arrows scroll when no setting has the keys.
+- **Nothing to set:** "Corona has nothing to set." in the middle. One that cannot be shown says why there.
+- **The keys of the list** do nothing meanwhile, and dropped files go to its end.
 
 ## When there is nothing, or something is wrong
 
@@ -181,8 +210,8 @@ One picture, in one of three places. It is on at the first start.
 | S, R | shuffle, repeat |
 | Delete or Backspace, Alt+Up, Alt+Down | remove, move the selection |
 | Cmd or Ctrl with A, Z, O, Shift+O, S | select all, undo, add files, add a folder, save the playlist |
-| F, W, X, Shift+X, L, C | the visualizer, see there |
-| Escape | leave full screen, give up a drag, stop finding |
+| F, W, X, Shift+X, L, C, T | the visualizer, see there |
+| Escape | leave full screen, close the settings, give up a drag, stop finding |
 | Tab, Shift+Tab | to the next control or the one before. There Space and Enter press it |
 | on a bar: arrows, Page Up, Page Down, Home, End | 5 s or 5%, 30 s or 20%, the start, the end |
 

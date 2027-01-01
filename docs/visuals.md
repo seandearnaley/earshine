@@ -145,9 +145,10 @@ fn shade(uv: vec2f, px: vec2f) -> vec4f {
 | `@bool default(true)` | `u32` | on or off. In the shader: `params.jump != 0u` |
 | `@enum(soft, hard) default(soft)` | `u32` | one of several words, short ones without spaces. In the shader it is a number: 0 is the first |
 | `@xy range(0, 1) default(0.5, 0.5)` | `vec2f` | a place |
+| `@vec range(0, 1) default(1, 0, 0)` | `vec2f`, `vec3f`, `vec4f` | several numbers that belong together |
 
 These go with any of them: `label("...")` is its name on the screen, `hint("...")` explains it, `@folder("...")` starts a group that the fields after it belong to as well. Without notes Earshine guesses from the
-field's type and name. What someone sets is kept, for each visual. Change a setting's name, and it starts at its default again.
+field's type and name. T shows them all below the picture, each with its control, and the picture follows at once. What someone sets is kept, for each visual. Change a setting's name, and it starts at its default again.
 
 ## Ready-made functions
 

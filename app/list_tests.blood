@@ -430,10 +430,10 @@ test "a pressed knob stays where it is, and follows the hand" {
 }
 
 test "the list's bar goes with the list" {
-    assert look.handle(280.0, 0.0, 2800.0) == (0.0, 28.0)
-    assert look.handle(280.0, 2520.0, 2800.0) == (252.0, 28.0)
+    assert look.handle(280.0, 0.0, 2800.0) == (4.0, 28.0)
+    assert look.handle(280.0, 2520.0, 2800.0) == (248.0, 28.0)
     // Never too short to take hold of.
-    assert look.handle(280.0, 279720.0, 280000.0) == (252.0, 28.0)
+    assert look.handle(280.0, 279720.0, 280000.0) == (248.0, 28.0)
     let a = full(1000)
     let w = shown(mut a, 880.0, 600.0)
     let bar = w.rect_of(at_way("list side scroll")) ?? ui.Rect.zero()

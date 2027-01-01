@@ -425,12 +425,18 @@ fn App.look_at(mut a: App, button: Button) {
             a.eyes.leave()
             a.eyes.on = false
             a.eyes.gone()
+            a.panel.open = false
         }
         .Calm => {
             a.eyes.calmed = .Some(!a.eyes.calm())
             a.eyes.settle = SETTLE_TICKS
             a.eyes.tell(if a.eyes.calm() { "Calm on" } else { "Calm off" })
         }
+        .Settings => a.show_settings()
+        .Done => a.hide_settings()
+        .Reset => a.untune(.None)
+        .Reveal => if a.eyes.shown() is .Some(p) { a.shows.push(p.folder.clone()) }
+        .Pick { row, to } => a.pick_setting(row, to)
         _ => ()
     }
     if a.eyes.why == NO_VISUALS && button != .Calm { a.say(NO_VISUALS) }
@@ -438,6 +444,8 @@ fn App.look_at(mut a: App, button: Button) {
     a.aloud = match button {
         .Visuals => if a.eyes.on { "Visual on" } else { "Visual off" }
         .Calm => if a.eyes.calm() { "Calm on" } else { "Calm off" }
+        .Settings | .Done => a.aloud.clone()
+        .Reset => "All settings are back at their defaults"
         _ => ""
     }
     a.changed()

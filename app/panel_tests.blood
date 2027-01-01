@@ -1,0 +1,396 @@
+namespace earshine
+
+/// One setting of each kind.
+const KINDS: str = "// @name(Kaleidoscope) @about(A visual that has one setting of each kind.)
+struct Params {
+  // @range(0, 30) step(1) default(6) hint(Turns in a minute)
+  speed: f32,
+  // @angle default(3.141593)
+  angle: f32,
+  // @bool default(false) hint(Left and right the same)
+  mirror: u32,
+  // @enum(Rings, Ribbon, Dust)
+  shape: u32,
+  // @color default(#ff8040) label(Colour)
+  tint: vec3f,
+  // @folder(Middle) @xy default(0.5, 0.25)
+  place: vec2f,
+  // @vec range(0, 1) step(0.1) default(0.5, 0.5, 0.5)
+  weights: vec3f,
+  // @seed default(7)
+  seed: u32,
+  // @hidden
+  secret: f32,
+  // @monitor
+  clock: f32,
+}
+"
+
+/// Running this visual, with its settings open.
+fn setting(params: str, body: str) -> App needs { std.test.Asserts } {
+    let a = seeing()
+    a.eyes.id = "corona"
+    a.eyes.runs = .Some(visual.load("corona", "${params}fn shade(uv: vec2f, px: vec2f) -> vec4f { ${body} }") catch { e => {
+        std.test.fail_msg(e.text())
+        return a
+    } })
+    on(mut a, .Press { button: .Settings, by: .Key })
+    a
+}
+
+const WHITE: str = "return vec4f(1.0);"
+
+/// Control `k` of setting `i`.
+fn spot(i: u64, k: u64) -> ui.Id { at_way("panel in rows").index(i).child("at ${k}").child("it") }
+
+/// Presses Tab until something that begins like this has the keys.
+fn tab_says(mut a: App, mut w: ui.Scene<Msg>, what: str) -> bool {
+    for _ in 0..90 {
+        strike(mut a, mut w, .Tab, NONE)
+        if w.a11y.speak(w.focused()).starts_with(what) { return true }
+    }
+    false
+}
+
+/// What Tab meets in the panel, one line each.
+fn met(mut a: App, mut w: ui.Scene<Msg>, from: str) -> str needs { std.test.Asserts } {
+    assert tab_says(mut a, mut w, from)
+    let out: Vec<str> = []
+    while out.len() < 90 {
+        let says = w.a11y.speak(w.focused())
+        if out.len() > 0 && says == out[0] { break }
+        out.push(says)
+        strike(mut a, mut w, .Tab, NONE)
+    }
+    std.text.join(out, "\n")
+}
+
+fn sets(a: App) -> str { rows(a.tune, "corona") }
+
+test "every kind of setting has a control" {
+    for (w, h) in SIZES {
+        let a = setting(KINDS, WHITE)
+        let s = shown(mut a, w, h)
+        let all = met(mut a, mut s, "Speed")
+        // `speak` writes ? for each byte of a letter that is not ASCII.
+        for what in ["Speed, button, 6\nAngle, button, 180??\nMirror, switch\n", "Shape, Rings, radio button, checked\nShape, Ribbon, radio button\nShape, Dust, radio button\n"
+            "Colour, hue, button, #ff8040\nColour, strength, button, #ff8040\nColour, brightness, button, #ff8040\n"
+            "Place, 1 of 2, button, 0.50\nPlace, 2 of 2, button, 0.25\nWeights, 1 of 3, button, 0.5\n", "Seed, button, 7\n", "Reset all, button\nOpen folder, button"] {
+            if !all.contains(what) { std.test.fail_msg("\"${what}\" is not in:\n${all}") }
+        }
+        assert !all.contains("Secret") && !all.contains("Clock") && all.contains("Done, button")
+        // Each works from the keyboard.
+        for (what, key, want) in [
+            ("Speed", ui.KeyIn.Right, "speed=7"), ("Speed", .PageUp, "speed=10"), ("Speed", .End, "speed=30"), ("Speed", .Left, "speed=29"), ("Speed", .Home, "speed=0")
+            ("Mirror", .Space, "speed=0 mirror=true"), ("Shape, Dust", .Space, "speed=0 mirror=true shape=Dust"), ("Mirror", .Enter, "speed=0 shape=Dust")
+            ("Place, 2", .Up, "speed=0 shape=Dust place=0.5, 0.26"), ("Weights, 3", .End, "speed=0 shape=Dust place=0.5, 0.26 weights=0.5, 0.5, 1")
+            ("Seed", .Right, "speed=0 shape=Dust place=0.5, 0.26 weights=0.5, 0.5, 1 seed=8"), ("Speed", .Backspace, "shape=Dust place=0.5, 0.26 weights=0.5, 0.5, 1 seed=8")
+            ("Place, 1", .Delete, "shape=Dust weights=0.5, 0.5, 1 seed=8"), ("Shape, Ribbon", .Backspace, "weights=0.5, 0.5, 1 seed=8"), ("Reset all", .Space, "")
+        ] {
+            assert tab_says(mut a, mut s, what)
+            strike(mut a, mut s, key, NONE)
+            if sets(a) != want { std.test.fail_msg("${what}, ${key}: ${sets(a)}") }
+            hold(mut a, 4)
+        }
+        // And with the pointer, the whole way.
+        strike(mut a, mut s, .Home, NONE)
+        press_at(mut a, mut s, spot(0, 0), 0.5)
+        assert sets(a) == "speed=15" && s.focused().is_none()
+        same_text("set", says_at(s, spot(0, 0)), "Speed, button, 15, changed")
+    }
+}
+
+fn says_at(s: ui.Scene<Msg>, id: ui.Id) -> str { s.a11y.speak(id) }
+
+test "what is set arrives in the picture" {
+    provide { visual.Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        visual.Gpu.library(std.bytes.of_str(std.sys.Env.var_non_empty("ES_WGPU") ?? ""))
+        let is = visual.Gpu.open(1)
+        for _ in 0..5000 { if is == visual.WORKING { rest(); is = visual.Gpu.open(1) } }
+        // One stripe for each kind, white once it is what this test sets.
+        let a = setting(KINDS, "
+            let k = i32(uv.x * 8.0);
+            var ok = false;
+            if k == 0 { ok = params.speed == 7.0; }
+            if k == 1 { ok = abs(params.angle - 6.283185) < 0.001; }
+            if k == 2 { ok = params.mirror == 1u; }
+            if k == 3 { ok = params.shape == 2u; }
+            if k == 4 { ok = all(abs(params.tint - vec3f(1.0, 0.0, 0.0)) < vec3f(0.01)); }
+            if k == 5 { ok = all(abs(params.place - vec2f(0.5, 1.0)) < vec2f(0.001)); }
+            if k == 6 { ok = all(abs(params.weights - vec3f(0.0, 0.5, 0.6)) < vec3f(0.001)); }
+            if k == 7 { ok = params.seed == 8u; }
+            return vec4f(vec3f(select(0.0, 1.0, ok)), 1.0);")
+        let s = shown(mut a, 880.0, 600.0)
+        if is == visual.DONE {
+            same_text("before", stripes(a, 1), "........")
+            let want = ""
+            for (what, key) in [("Speed", ui.KeyIn.Right), ("Angle", .End), ("Mirror", .Space), ("Shape, Dust", .Space), ("Colour, hue", .Home), ("Colour, strength", .End), ("Place, 2", .End), ("Weights, 1", .Home), ("Weights, 3", .Right), ("Seed", .Up)] {
+                assert tab_says(mut a, mut s, what)
+                strike(mut a, mut s, key, NONE)
+                hold(mut a, 4)
+            }
+            same_text("after", stripes(a, 2), "########")
+        }
+        visual.Gpu.close()
+        while visual.Gpu.gone() == 0 { rest() }
+    }
+}
+
+fn rest() needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(2)) ?? () }
+
+/// One picture of what runs, with what is set: # for a white stripe, . for a black one.
+fn stripes(a: App, tag: u64) -> str needs { visual.Gpu, std.tasks.Tasks } {
+    let .Some(v) = a.eyes.runs else { return "nothing runs" }
+    while visual.Gpu.load(std.bytes.of_str(v.wgsl)) == 0 { rest() }
+    for _ in 0..5000 { if visual.Gpu.loaded() != visual.WORKING { break }; rest() }
+    let g = visual.Given.new()
+    let params = visual.pack_params(v, a.tune.of("corona"))
+    let sent = false
+    for _ in 0..5000 {
+        if !sent { sent = visual.Gpu.draw(80, 8, visual.pack_frame(80, 8, 1.0, 1.0), g.sound, params, tag) == 1 }
+        let (got, w, h, took) = (0u64, 0u32, 0u32, 0u64)
+        if visual.Gpu.newest(mut got, mut w, mut h, mut took) != 0 && got == tag {
+            let rgba: Vec<u8> = Vec.filled(80 * 8 * 4, 0)
+            if visual.Gpu.pixels(mut rgba) != 0 { return std.text.join([if rgba[(4 * 80 + k * 10 + 5) * 4] > 127 { "#" } else { "." } for k in 0u64..8], "") }
+        }
+        rest()
+    }
+    "no picture came"
+}
+
+test "forty settings can be reached" {
+    let text = "struct Params {\n"
+    for i in 0u64..40 { text.push("  // ${if i % 10 == 0 { "@folder(Part ${i / 10}) " } else { "" }}@range(0, 1) default(0) hint(The one with ${i})\n  s${i}: f32,\n") }
+    text.push("}\n")
+    for (w, h) in SIZES {
+        let a = setting(text, WHITE)
+        let s = shown(mut a, w, h)
+        let panel = s.rect_of(at_way("panel")) ?? ui.Rect.zero()
+        let head: f32 = if w > 700.0 { 0.0 } else { 40.0 }
+        assert panel.h > 100.0
+        for back in [false, true] {
+            for n in 0u64..40 {
+                let i = if back { 39 - n } else { n }
+                if n == 0 && !back { assert tab_says(mut a, mut s, "S0,") } else if n > 0 { strike(mut a, mut s, .Tab, if back { SHIFT } else { NONE }) }
+                if s.focused() != spot(i, 0) { same_text("stop ${n}", says_at(s, s.focused()), "S${i}") }
+                // The whole of it, also under the row that stays.
+                let r = s.rect_of(spot(i, 0)) ?? ui.Rect.zero()
+                if r.h < 20.0 || r.y < panel.y + head || r.y + r.h > panel.y + panel.h { std.test.fail_msg("S${i} is at ${r.y}, ${r.h} high, in ${panel.y} to ${panel.y + panel.h}") }
+            }
+        }
+        // Coming back from elsewhere begins at the first again, and from behind at the last.
+        for _ in 0..39 { strike(mut a, mut s, .Tab, NONE) }
+        assert s.focused() == spot(39, 0) && a.panel.top > 300.0
+        for _ in 0..40 {
+            if says_at(s, s.focused()).starts_with("S0,") { break }
+            strike(mut a, mut s, .Tab, NONE)
+        }
+        assert s.focused() == spot(0, 0) && a.panel.top == 0.0
+        if w > 700.0 {
+            for _ in 0..30 {
+                strike(mut a, mut s, .Tab, SHIFT)
+                if says_at(s, s.focused()).starts_with("Reset all") { break }
+            }
+            strike(mut a, mut s, .Tab, SHIFT)
+            same_text("from behind", says_at(s, s.focused()), "S39, button, 0.00")
+        }
+        // The wheel, and the keys when no setting has them.
+        press_at(mut a, mut s, at_way("keys loudness volume"), 0.97)
+        strike(mut a, mut s, .End, NONE)
+        let low = s.rect_of(spot(39, 0)) ?? ui.Rect.zero()
+        assert low.y > panel.y && low.y + low.h < panel.y + panel.h
+        strike(mut a, mut s, .Home, NONE)
+        let top = (s.rect_of(spot(0, 0)) ?? ui.Rect.zero()).y
+        strike(mut a, mut s, .Down, NONE)
+        assert (s.rect_of(spot(0, 0)) ?? ui.Rect.zero()).y == top - 34.0
+        strike(mut a, mut s, .Up, NONE)
+        send_input(mut a, mut s, .Wheel { x: panel.x + 60.0, y: panel.y + 70.0, dx: 0.0, dy: 50.0 })
+        assert (s.rect_of(spot(0, 0)) ?? ui.Rect.zero()).y == top - 50.0
+        send_input(mut a, mut s, .Wheel { x: panel.x + 60.0, y: panel.y + 70.0, dx: 0.0, dy: -500.0 })
+        assert (s.rect_of(spot(0, 0)) ?? ui.Rect.zero()).y == top && a.list.top == 0.0
+    }
+}
+
+test "the settings open and close" {
+    let a = setting(KINDS, WHITE)
+    let w = shown(mut a, 880.0, 600.0)
+    assert a.panel.open && w.rect_of(at_way("list")) is .None
+    strike(mut a, mut w, .Escape, NONE)
+    assert !a.panel.open && !(w.rect_of(at_way("list")) is .None)
+    letter(mut a, mut w, 't')
+    assert a.panel.open && a.aloud == "Settings of Kaleidoscope"
+    hold(mut a, 4)
+    letter(mut a, mut w, 'T')
+    assert !a.panel.open
+    hold(mut a, 4)
+    // The small key, and the one that says so.
+    assert tab_says(mut a, mut w, "Settings")
+    strike(mut a, mut w, .Space, NONE)
+    assert a.panel.open
+    hold(mut a, 4)
+    assert tab_says(mut a, mut w, "Done")
+    strike(mut a, mut w, .Space, NONE)
+    assert !a.panel.open
+}
+
+test "the settings bring the picture back from full screen, and on" {
+    let a = setting(KINDS, WHITE)
+    for from in [Spot.Glass, .Own] {
+        for open in [false, true] {
+            a.eyes.go(from)
+            a.eyes.go(.Full)
+            a.panel.open = open
+            hold(mut a, 4)
+            on(mut a, .Press { button: .Settings, by: .Key })
+            hold(mut a, 4)
+            assert a.picture() == .Some(from) && a.panel.open
+        }
+    }
+    on(mut a, .Press { button: .Visuals, by: .Key })
+    assert a.picture() == .None && !a.panel.open
+    hold(mut a, 4)
+    on(mut a, .Press { button: .Settings, by: .Key })
+    assert a.picture() == .Some(.Own) && a.panel.open
+    // Turning it off closes them: there is nothing to see them in.
+    on(mut a, .Press { button: .Visuals, by: .Key })
+    assert !a.panel.open
+    // Without any visual there is nothing to open.
+    let none = full(3)
+    none.eyes.offer([])
+    on(mut none, .Press { button: .Settings, by: .Key })
+    assert !none.panel.open && none.message == NO_VISUALS
+}
+
+test "keys do not reach the list behind the settings" {
+    let a = setting(KINDS, WHITE)
+    for own in [false, true] {
+        let w = if own { own_window(mut a) } else { shown(mut a, 880.0, 600.0) }
+        for (key, mods) in [(ui.KeyIn.Down, NONE), (.Down, SHIFT), (.End, NONE), (.Char { ch: 'a' }, CMD), (.Enter, NONE), (.Backspace, NONE), (.Delete, NONE), (.Down, ALT)] {
+            if own { tap_there(mut a, key, mods) } else { strike(mut a, mut w, key, mods) }
+        }
+        assert chosen(a).is_empty() && a.player.list.ids() == [1, 2, 3] && a.name() == "Song 0"
+    }
+    // What belongs to the player still does.
+    let w = shown(mut a, 880.0, 600.0)
+    strike(mut a, mut w, .Right, NONE)
+    letter(mut a, mut w, 'n')
+    assert a.name() == "Song 1"
+    // Files land at the end: there are no rows to drop them between.
+    on(mut a, .Desk { event: .Hover { x: 100.0, y: 330.0 } })
+    assert a.list.landing == .None
+    on(mut a, .Desk { event: .Drop { paths: ["/n/x.mp3"], x: 100.0, y: 330.0 } })
+    files(mut a, 1, ["/n/x.mp3"])
+    assert a.player.list.track(3).path == "/n/x.mp3"
+}
+
+test "two clicks set one back" {
+    let a = setting(KINDS, WHITE)
+    let w = shown(mut a, 880.0, 600.0)
+    press_at(mut a, mut w, spot(0, 0), 0.5)
+    press_at(mut a, mut w, spot(4, 1), 0.5)
+    assert sets(a).starts_with("speed=15 tint=#")
+    for (i, k, want) in [(4u64, 1u64, "speed=15"), (0, 0, "")] {
+        let r = w.rect_of(spot(i, k)) ?? ui.Rect.zero()
+        let (x, y) = (r.x + r.w * 0.8, r.y + r.h / 2.0)
+        for _ in 0..2 {
+            send_input(mut a, mut w, .Down { x, y })
+            send_input(mut a, mut w, .Up { x, y })
+        }
+        same_text("${i}", sets(a), want)
+        assert w.focused().is_none()
+    }
+}
+
+test "a colour that turns black keeps its hue" {
+    let a = setting(KINDS, WHITE)
+    for (part, turn) in [(0u64, look.Turn.To { part: 0.6 }), (2, .Least), (1, .Least), (2, .Most), (1, .Most)] { on(mut a, .Tune { row: 4, part, turn }) }
+    // 0.6 of the way around is a blue.
+    assert sets(a) == "tint=#0066ff"
+    // Set from elsewhere since then: that one counts.
+    a.tune_to("tint", [0.0, 1.0, 0.0])
+    on(mut a, .Tune { row: 4, part: 2, turn: .Less })
+    assert sets(a) == "tint=#00fc00"
+}
+
+test "a visual with nothing to set says so" {
+    for (w, h) in SIZES {
+        let a = setting("// @name(Plain)\n", WHITE)
+        let s = shown(mut a, w, h)
+        assert says(s, "panel nothing text").contains("Plain has nothing to set.")
+        let all = met(mut a, mut s, "Open folder")
+        assert all.contains("Done, button") && !all.contains("Reset all")
+        // One that cannot be shown says why, as the glass does.
+        a.eyes.broken = "corona cannot be shown. Line 3: what is this?"
+        let t = shown(mut a, w, h)
+        assert says(t, "panel nothing text").contains("Line 3")
+        // It may never have been shown. Its file is what one needs then.
+        a.eyes.runs = .None
+        a.eyes.name = ""
+        on(mut a, .Size { w: w.to_f64(), h: h.to_f64() })
+        let u = shown(mut a, w, h)
+        assert met(mut a, mut u, "Open folder").contains("Done, button")
+        assert says(u, if w > 700.0 { "panel in rows head name text" } else { "panel in top name text" }).starts_with("corona")
+    }
+}
+
+test "its folder is opened" {
+    let a = setting(KINDS, WHITE)
+    on(mut a, .Press { button: .Reveal, by: .Key })
+    assert a.shows == ["/v/corona"]
+}
+
+test "another visual shows its own settings, from the top" {
+    let a = setting(KINDS, WHITE)
+    let w = shown(mut a, 560.0, 360.0)
+    strike(mut a, mut w, .End, NONE)
+    assert a.panel.top > 100.0
+    a.eyes.runs = .Some(visual.load("ink", "struct Params {\n  // @range(0, 1)\n  flow: f32,\n}\nfn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(1.0); }") catch { e => { std.test.fail_msg(e.text()); return } })
+    on(mut a, .Chip { news: .Ready { name: "Ink" } })
+    assert a.panel.top == 0.0 && a.panel.open
+    // A setting that is gone by the time its control is used.
+    on(mut a, .Tune { row: 7, part: 0, turn: .More })
+    on(mut a, .Untune { row: 7, by: .Key })
+    on(mut a, .Press { button: .Pick { row: 7, to: 1 }, by: .Key })
+    on(mut a, .Tune { row: 0, part: 3, turn: .More })
+    assert a.tune.kept.is_empty()
+}
+
+test "what Tab reaches in the settings has a ring, and a screen reader meets no drawing" {
+    for (w, h) in SIZES {
+        let a = setting(KINDS, WHITE)
+        let s = shown(mut a, w, h)
+        let nodes = s.a11y.update.nodes.clone()
+        for n in nodes {
+            if n.role == .Group && n.label_len == 0 && !nodes.any(|m| m.parent == n.id) { std.test.fail_msg("an empty group at ${n.bounds.x}, ${n.bounds.y}: ${n.bounds.w} by ${n.bounds.h}") }
+        }
+        strike(mut a, mut s, .Tab, NONE)
+        let first = s.focused()
+        for _ in 0..60 {
+            if !ringed(s) { std.test.fail_msg("no ring: ${s.a11y.speak(s.focused())}") }
+            strike(mut a, mut s, .Tab, NONE)
+            if s.focused() == first { break }
+        }
+        assert s.focused() == first
+    }
+}
+
+test "more words than fit go into a second line, and nothing leaves the panel" {
+    let words = std.text.join(["Word number ${i}" for i in 0u64..12], ", ")
+    let text = "struct Params {\n  // @enum(${words}) hint(Many of them, and a long line about what they do that goes on and on, far past the end of it)\n  many: u32,\n  // @vec range(0, 1) default(0.25, 0.25, 0.25, 0.25) label(A name that is far too long for its place) hint(Left, right, near, far)\n  four: vec4f,\n  // @enum(${std.text.repeat("x", 90)}, y)\n  wide: u32,\n}\n"
+    for (w, h) in [(880.0f32, 600.0f32), (700.0, 480.0), (1600.0, 900.0), (560.0, 360.0)] {
+        let a = setting(text, WHITE)
+        let s = shown(mut a, w, h)
+        let p = s.rect_of(at_way("panel")) ?? ui.Rect.zero()
+        let (ys, last): (Set<u64>, ui.Rect) = (Set.new(), ui.Rect.zero())
+        for k in 0u64..12 {
+            let r = s.rect_of(spot(0, k)) ?? ui.Rect.zero()
+            let _ = ys.insert(r.y.to_u64())
+            assert r.w > 20.0 && r.x + r.w <= p.x + p.w - 14.0
+            if r.y == last.y { assert r.x >= last.x + last.w }
+            last = r
+        }
+        assert ys.len() >= 2
+        let under = s.rect_of(spot(1, 0)) ?? ui.Rect.zero()
+        assert under.y > last.y + last.h && (s.rect_of(spot(2, 0)) ?? ui.Rect.zero()).w < p.w
+    }
+}
