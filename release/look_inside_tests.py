@@ -83,6 +83,24 @@ class Private(unittest.TestCase):
         finally:
             look_inside.ID, look_inside.HOLDER = old
 
+    def test_nothing_is_started_beside_the_keys(self):
+        """The signing job only looks: a program that was built elsewhere must not run where the certificate is."""
+        if os.name == "nt":
+            return
+        with tempfile.TemporaryDirectory() as box:
+            program, trace = pathlib.Path(box, "earshine"), pathlib.Path(box, "ran")
+            program.write_text(f"#!/bin/sh\ntouch '{trace}'\necho Earshine 1.2.3\n")
+            program.chmod(0o755)
+            os.environ["ES_LOOK_ONLY"] = "1"
+            try:
+                self.assertIsNone(look_inside.complaint(program, pathlib.Path(box), "1.2.3"))
+                self.assertFalse(trace.exists())
+            finally:
+                del os.environ["ES_LOOK_ONLY"]
+            self.assertIsNone(look_inside.complaint(program, pathlib.Path(box), "1.2.3"))
+            self.assertTrue(trace.exists())
+            self.assertIn("1.2.4", look_inside.complaint(program, pathlib.Path(box), "1.2.4"))
+
     def test_words_in_pictures(self):
         with tempfile.TemporaryDirectory() as box:
             for kind in (b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME"):

@@ -527,8 +527,11 @@ test "a folder that cannot be opened is not called empty" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.new()?
         put(dir.path(), ["open/1.mp3", "shut/2.mp3"]) ?? ()
-        let _ = shell_line("chmod 000 '${dir.path()}/shut'")
+        // Nothing is shut for root, which the tests are in a container.
+        let _ = shell_line("chmod 000 '${dir.path()}/shut'; ls '${dir.path()}/shut' >/dev/null 2>&1 && touch '${dir.path()}/root'")
+        let root = std.sys.Fs.exists("${dir.path()}/root") ?? false
         for (path, message) in [("shut", "That folder could not be opened."), ("", "1 folder could not be opened. Its music is not in the list.")] {
+            if root { continue }
             let a = App.new(Session {}, 1)
             on(mut a, .Add { paths: ["${dir.path()}/${path}"], play: false })
             find_all(mut a)

@@ -24,8 +24,14 @@ exec /usr/bin/clang -DUI_LINUX_HAS_WGPU=1 -ffile-prefix-map=$root=earshine $(pkg
 END
 chmod +x "$tools/clang"
 export BLOOD_CC="$tools/clang" LD_LIBRARY_PATH="$root/visual/wgpu:$out/ffmpeg/usr/lib"
+# Blood starts the tests without that variable. So the room knows the two folders until the package is made, which has to do without.
+ours=/etc/ld.so.conf.d/earshine.conf
+printf '%s\n' "$root/visual/wgpu" "$out/ffmpeg/usr/lib" >"$ours"
+ldconfig
 sh tools/check.sh ${1:+"$1"} # "build" leaves the tests out
-unset LD_LIBRARY_PATH # the package has to do without
+unset LD_LIBRARY_PATH
+: >"$ours"
+ldconfig
 
 dir="$out/Earshine-$version-linux-x86_64"
 rm -rf "$dir" && mkdir -p "$dir/bin" "$dir/lib/earshine" "$dir/share/earshine" "$dir/share/doc/earshine" "$dir/share/applications"

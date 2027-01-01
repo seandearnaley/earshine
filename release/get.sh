@@ -28,7 +28,7 @@ esac
 case "$what" in
 blood)
     fetch "https://github.com/anomalyco/blood/releases/download/v$blood/blood-$blood-$name" "$sum" "$name"
-    case "$name" in *.zip) unzip -q "$into/$name" -d "$into" ;; *) tar xzf "$into/$name" -C "$into" ;; esac ;;
+    case "$name" in *.zip) python -I -m zipfile -e "$into/$name" "$into" ;; *) tar xzf "$into/$name" -C "$into" ;; esac ;;
 inno)
     fetch "https://github.com/jrsoftware/issrc/releases/download/is-$(echo $inno | tr . _)/innosetup-$inno-x64.exe" \
         8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0 setup.exe

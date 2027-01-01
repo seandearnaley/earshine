@@ -211,6 +211,14 @@ def pe(name, path, data, shipped):
         old_processors(name, tool(reader, "-d", "--no-show-raw-insn", path))
 
 
+def complaint(program, folder, version):
+    """What is wrong with the version it says. With ES_LOOK_ONLY nothing is started: the job that signs must not run what it did not build."""
+    if os.environ.get("ES_LOOK_ONLY"):
+        return None
+    said = subprocess.run([program, "--version"], capture_output=True, check=False, cwd=folder, timeout=30).stdout.decode().strip()
+    return None if said == f"Earshine {version}" else f"says '{said}' and not 'Earshine {version}'"
+
+
 def main():
     places = [pathlib.Path(a).resolve() for a in sys.argv[1:]]
     if places and all(p.is_file() for p in places):
@@ -244,9 +252,9 @@ def main():
     if len(programs) != 1:
         bad("earshine", f"is there {len(programs)} times")
     for p in programs:
-        said = subprocess.run([p, "--version"], capture_output=True, check=False, cwd=folder, timeout=30).stdout.decode().strip()
-        if said != f"Earshine {version}":
-            bad(p.name, f"says '{said}' and not 'Earshine {version}'")
+        why = complaint(p, folder, version)
+        if why:
+            bad(p.name, why)
     for f in folder.rglob("Info.plist"):
         if f"<string>{version}</string>" not in f.read_text(encoding="utf-8"):
             bad("Info.plist", f"does not say {version}")

@@ -388,7 +388,8 @@ static int open_device(void) {
     wgpuAdapterGetInfo(adapter, &ai);
     int soft = ai.adapterType == WGPUAdapterType_CPU;
     wgpuAdapterInfoFreeMembers(ai);
-    if (soft) return 0; // drawn by the processor, it would take the time the sound needs
+    // Drawn by the processor, it would take the time the sound needs. Only tests may, where nothing plays (release/Containerfile).
+    if (soft && !getenv("ES_SOFT_CHIP")) return 0;
     WGPULimits can = WGPU_LIMITS_INIT;
     wgpuAdapterGetLimits(adapter, &can);
     WGPUDeviceDescriptor dd = WGPU_DEVICE_DESCRIPTOR_INIT;

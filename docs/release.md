@@ -23,7 +23,7 @@ Two things are public: the app's id (`release/id.txt`, for good, the same on the
 1. `git tag v0.1.0 && git push origin v0.1.0`. The tag has to be the version in `app/package.blood`.
 2. Everything is built new, without anything kept from earlier runs.
 3. GitHub asks the owner whether the Mac app may be signed (environment "release"). After a yes `release/mac_sign.sh` signs it, sends it to Apple, and attaches Apple's answer.
-   That job builds nothing, so no foreign code runs beside the keys.
+   That job builds nothing and does not start what it signs, so no foreign code runs beside the keys.
 4. A **draft** appears under Releases, with the packages, the two sources, `SHA256SUMS`, and GitHub's proof of where each package was built. Only a person publishes it. Its text is `release/notes.md`.
 
 Release, started by hand under Actions, only tries the building. Nothing is signed or drafted then.

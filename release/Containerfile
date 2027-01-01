@@ -7,4 +7,7 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 # Blood's window needs Clang 19 or newer. It is asked for under its plain name.
 RUN for tool in clang ld.lld lld; do ln -s ../lib/llvm-20/bin/$tool /usr/bin/$tool; done
-ENV LIBCLANG_PATH=/usr/lib/llvm-20/lib
+# Rust wants a linker under this name.
+RUN ln -s clang /usr/bin/cc
+# The tests may draw with Mesa on the processor: there is no graphics chip in here.
+ENV LIBCLANG_PATH=/usr/lib/llvm-20/lib ES_SOFT_CHIP=1
