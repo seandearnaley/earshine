@@ -80,7 +80,7 @@ fn Lines.release(move l: Lines) {
 }
 
 /// Sound, files and the session each have a task of their own; this one only runs the window.
-fn run(o: Options) -> u8
+fn run(move o: Options) -> u8
     needs {
         std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks,
         ui.WindowHost, ui.MacUnsafeHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files, desk.Waste, visual.Gpu
@@ -89,21 +89,43 @@ fn run(o: Options) -> u8
     let begun = sound.Out.now()
     let folder = place_to_keep(o.session)
     // The hold ends with the program.
-    let hold: Option<desk.Hold> = .None
+    let hold: desk.Hold = .Taken
     if folder != "" && o.plain() {
         // Only who was just started may let another one come to the front.
         desk.give_front()
+        // A second copy of the Mac app hears of its songs only now, and it ends before it has a window.
+        if o.files.is_empty() && taken(folder) { o.files = desk.asked() }
         match start(folder, whole_paths(o.files), begun) {
             .Handed => return 0
-            .First { hold: h } => hold = .Some(h)
-            .Beside => hold = .Some(.Taken)
+            .First { hold: h } => hold = h
+            .Beside => ()
         }
+    } else if folder != "" { hold = held(folder) }
+    let l = Lines.new()
+    let code: u8 = 0
+    scope {
+        let porter = fork {
+            door(folder, hold, l.shut, l.calls)
+            let _ = l.over.try_send(.Door)
+        }
+        code = play(o, l, folder, hold, begun)
+        let _ = porter.join_ok()
     }
+    l.release()
+    code
+}
+
+/// The same once it is clear that this Earshine opens a window.
+fn play(o: Options, l: Lines, folder: str, hold: desk.Hold, begun: u64) -> u8
+    needs {
+        std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks,
+        ui.WindowHost, ui.MacUnsafeHost, sound.Out, sound.Source, sound.Use, desk.Desk, desk.Files, desk.Waste, visual.Gpu
+    }
+{
     let found = sound.Out.open(sound.OUT_SYSTEM)
     let rate: u32 = if found > 0 { found } else { 48000 }  // the feeder hears of the real one later
     let line = std.sync.Mutex.new(sound.Timeline.new(rate))
-    let l = Lines.new()
-    let last = if folder == "" { Session { locked: true } } else if hold is .Some(h) { Session.under(folder, h) } else { Session.open(folder).0 }
+    let last = if folder == "" { Session { locked: true } } else { Session.under(folder, hold) }
     // While another Earshine has the folder, the mark in it is that one's.
     let marks = if last.locked { "" } else { folder }
     let kept = Edits.load(folder, !last.locked)
@@ -119,6 +141,8 @@ fn run(o: Options) -> u8
     let ours = near_program(["visuals", "../Resources/visuals", "../../share/earshine/visuals", "../visuals"], "") ?? ""
     let theirs = if o.visuals != "" { whole_paths([o.visuals.clone()])[0].clone() } else if folder == "" { "" } else { std.path.join_in(std.path.host_flavor(), folder, "visuals") }
     visual.make_folder(theirs)
+    // From here on every path is a whole one.
+    if o.plain() { desk.leave_folder() }
     a.about.lists = folder.clone()
     a.about.visuals = theirs.clone()
     let places = visual.find(ours, theirs)
@@ -156,13 +180,12 @@ fn run(o: Options) -> u8
             save_songs(l.orders, l.stops, l.saving)
             let _ = l.over.try_send(.Saver)
         }
-        let porter = fork {
-            if marks != "" { door(marks, l.shut, l.calls) }
-            let _ = l.over.try_send(.Door)
-        }
         pass_on(mut a, l)
         if !o.files.is_empty() { begin(mut a, l) }
         code = window(mut a, o, l, line)
+        // Before the sound fades and the chip rests: no song may come meanwhile and not be heard.
+        let parts: Vec<Part> = [.Music, .Finder, .Keeper, .Shelf, .Trials, .Looker, .Saver]
+        if !last_calls(mut a, l) { parts.push(.Door) }
         sound.fade_out()
         let rests = chip_rests()
         if o.report { report(begun) }
@@ -172,7 +195,7 @@ fn run(o: Options) -> u8
             if a.trials.busy() { drop_mark(marks) } else { let _ = l.trials.try_send(.Forget { id: it.0.clone(), stamp: it.1 }) }
         }
         // A disk that does not answer must not keep the program alive.
-        if !finish(a, l, [.Music, .Finder, .Keeper, .Shelf, .Trials, .Looker, .Saver, .Door]) { std.sys.Process.exit(code) }
+        if !finish(a, l, parts) { std.sys.Process.exit(code) }
         // Nor one that holds the graphics chip.
         if !rests { visual.Gpu.leave(code.to_u32()) }
         let _ = feeder.join_ok()
@@ -182,11 +205,9 @@ fn run(o: Options) -> u8
         let _ = trier.join_ok()
         let _ = looker.join_ok()
         let _ = saver.join_ok()
-        let _ = porter.join_ok()
     }
     sound.Out.close()
     let _ = std.sync.Mutex.into_inner(move line)
-    l.release()
     code
 }
 
@@ -210,6 +231,7 @@ fn chip_rests() -> bool needs { visual.Gpu, std.tasks.Tasks } {
 }
 
 priv const REST_TRIES: u64 = 100
+priv const NO_WINDOW: str = "Earshine could not open its window."
 
 /// Opening the window takes a while. A file that is found at once is heard before that.
 fn begin(mut a: App, l: Lines) needs { sound.Out } {
@@ -319,7 +341,8 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         pass_on(mut a, l)
     }) {
         if !r.is_open(.Main) {
-            std.sys.Stdio.eprintln("Earshine could not open its window.")
+            std.sys.Stdio.eprintln(NO_WINDOW)
+            desk.sorry(NO_WINDOW)
             return 2
         }
         if r.window(.Main) is .Some(w) {
@@ -361,10 +384,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             if o.report { say("desk ${brief(e)}") }
             if e is .Opened { paths } { on(mut a, .Opened { paths: paths.clone(), begun: sound.Out.now() }) } else { on(mut a, .Desk { event: move e }) }
         }
-        while l.calls.try_recv() is .Ok(c) {
-            if o.report { say("opened ${c.paths.len()}: ${std.text.join(c.paths, " | ")}") }
-            on(mut a, .Opened { paths: c.paths.clone(), begun: c.begun })
-        }
+        for said in hear(mut a, l.calls) { if o.report { say(said) } }
         if a.front && scale > 0.0 { a.front = false; desk.to_front() }
         let now = sound.Out.now()
         turn(mut a, l, line, mut ticked)

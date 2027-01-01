@@ -83,6 +83,12 @@ struct Row {
 /// The last session, for this Earshine alone as long as it keeps the hold. While another one has it, the list is only shown:
 /// nothing in the folder changes.
 pub fn Session.open(folder: str) -> (Session, desk.Hold) needs { std.sys.Fs, std.tasks.Tasks, desk.Files } {
+    let hold = held(folder)
+    (Session.under(folder, hold), hold)
+}
+
+/// Takes the folder, and waits a moment for it.
+fn held(folder: str) -> desk.Hold needs { std.sys.Fs, std.tasks.Tasks, desk.Files } {
     std.sys.Fs.make_dir_all(folder) ?? ()  // saving will tell if that is not possible
     let path = lock_of(folder)
     let hold = desk.hold(path)
@@ -91,7 +97,14 @@ pub fn Session.open(folder: str) -> (Session, desk.Hold) needs { std.sys.Fs, std
         std.tasks.sleep(std.time.millis(30)) ?? ()
         hold = desk.hold(path)
     }
-    (Session.under(folder, hold), hold)
+    hold
+}
+
+/// Whether another Earshine has the folder right now.
+fn taken(folder: str) -> bool needs { desk.Files } {
+    let hold = desk.hold(lock_of(folder))
+    desk.let_go(hold)
+    hold == .Taken
 }
 
 /// Whoever holds this file has the folder.

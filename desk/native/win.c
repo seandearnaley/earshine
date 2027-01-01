@@ -8,13 +8,31 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <dwmapi.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static HWND window;  // the player's
 static double points = 1;  // pixels in a point
 
+// Earshine is a window program, so a console it was started from does not show what it says. Only who wrote an option wants to
+// read something, and Ctrl+C there would end us.
+static void use_console(void) {
+    if (!wcsstr(GetCommandLineW(), L" --") || GetStdHandle(STD_OUTPUT_HANDLE) || !AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    HANDLE out = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (out == INVALID_HANDLE_VALUE) return;
+    SetStdHandle(STD_OUTPUT_HANDLE, out);
+    SetStdHandle(STD_ERROR_HANDLE, out);
+    if (!freopen("CONOUT$", "w", stderr)) return;
+    setvbuf(stderr, NULL, _IONBF, 0);
+}
+
 __attribute__((constructor)) static void prepare(void) {
+    // Explorer starts us in the folder of the song. A library that the system lacks would be looked for there.
+    SetDllDirectoryW(L"");
+    // For release/earshine.iss: it cannot remove a program that runs. The handle goes with us.
+    CreateMutexW(NULL, FALSE, L"Earshine");
+    use_console();
     // Blood's coloured letters need 32 MB of memory, and it only draws the list with them: the same window then has two kinds.
     if (!GetEnvironmentVariableA("BLOOD_UI_CLEARTYPE", NULL, 0)) SetEnvironmentVariableA("BLOOD_UI_CLEARTYPE", "0");
 }
@@ -118,6 +136,23 @@ static BOOL CALLBACK look(HWND h, LPARAM out) {
 }
 
 void *desk_window(void) { return window; }
+
+// Otherwise the folder of the first song could not be moved, and its stick not be taken out.
+void es_desk_leave_folder(void) {
+    wchar_t to[MAX_PATH];
+    UINT n = GetSystemDirectoryW(to, MAX_PATH);
+    if (n && n < MAX_PATH) SetCurrentDirectoryW(to);
+}
+
+void es_desk_sorry(const uint8_t *text, size_t len) {
+    if (GetStdHandle(STD_ERROR_HANDLE)) return;  // it was read there
+    wchar_t w[512];
+    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)len, w, 511);
+    w[n > 0 ? n : 0] = 0;
+    MessageBoxW(NULL, w, L"Earshine", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+}
+
+uint64_t es_desk_asked(uint8_t *paths, size_t cap) { (void)paths, (void)cap; return 0; }
 
 void es_desk_give_front(void) { AllowSetForegroundWindow(ASFW_ANY); }
 void es_desk_to_front(void) {

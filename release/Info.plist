@@ -43,6 +43,7 @@
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<!-- What macOS shows when it asks whether Earshine may read there. -->
+	<key>NSAppleMusicUsageDescription</key><string>Earshine plays the music you keep there.</string>
 	<key>NSDesktopFolderUsageDescription</key><string>Earshine plays the music you keep there.</string>
 	<key>NSDocumentsFolderUsageDescription</key><string>Earshine plays the music you keep there.</string>
 	<key>NSDownloadsFolderUsageDescription</key><string>Earshine plays the music you keep there.</string>

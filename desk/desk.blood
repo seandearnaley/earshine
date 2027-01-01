@@ -12,6 +12,8 @@ pub extern service Desk {
     fn close() = "es_desk_close"
     fn give_front() = "es_desk_give_front"
     fn to_front() = "es_desk_to_front"
+    fn leave_folder() = "es_desk_leave_folder"
+    fn sorry(text: [u8]) = "es_desk_sorry"
     fn window(own: u32) -> u32 = "es_desk_window"
     fn carry(own: u32, asked_ns: u64) = "es_desk_carry"
     fn seen(mut asked_ns: u64, mut seen_ns: u64) -> u32 = "es_desk_seen"
@@ -30,6 +32,7 @@ pub extern service Desk {
 pub shareable extern service Files {
     fn hold(path: [u8]) -> i64 = "es_desk_hold"
     fn let_go(hold: i64) = "es_desk_let_go"
+    fn asked(mut paths: [u8]) -> u64 = "es_desk_asked"
     fn throw_away(path: [u8], mut place: [u8]) -> i64 = "es_desk_throw_away"
 }
 
@@ -161,6 +164,22 @@ pub fn still() -> bool needs { Desk } { Desk.still() == 1 }
 pub fn give_front() needs { Desk } { Desk.give_front() }
 /// The player's window comes before all others, also when it was minimised.
 pub fn to_front() needs { Desk } { Desk.to_front() }
+
+/// The folder the program was started in can be moved again. Paths have to be whole by then.
+pub fn leave_folder() needs { Desk } { Desk.leave_folder() }
+
+/// Says why there is no window, where nobody would read it otherwise. It waits for the answer.
+pub fn sorry(text: str) needs { Desk } { Desk.sorry(std.bytes.of_str(text)) }
+
+/// The songs the Finder started this program for, when there is no window yet to hear of it. It waits a moment for them.
+/// Other systems name them on the command line.
+pub fn asked() -> Vec<str> needs { Files } {
+    let buf: Vec<u8> = Vec.filled(1 << 20, 0)
+    let n = Files.asked(mut buf)
+    let out: Vec<str> = []
+    if n > 0 { for p in std.text.from_utf8_lossy(buf[0..n - 1]).split("\u{0}") { out.push(p.clone()) } }
+    out
+}
 
 /// The window has gone.
 pub fn close() needs { Desk } { Desk.close() }

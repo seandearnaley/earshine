@@ -17,6 +17,10 @@ void es_desk_playing(const uint8_t *title, size_t title_len, const uint8_t *arti
 void es_desk_nothing(void);
 void es_desk_close(void);
 void es_desk_give_front(void);  // another program may come to the front. Only Windows asks for this
+void es_desk_leave_folder(void); // the one the program was started in, so that it can be moved. Paths have to be whole by then
+void es_desk_sorry(const uint8_t *text, size_t len);  // there is no window to say it in. Only Windows needs this, and it waits
+// macOS, before there is a window: what the Finder asks to open, a zero after each, and the size. It waits a moment for it.
+uint64_t es_desk_asked(uint8_t *paths, size_t cap);
 void es_desk_to_front(void);    // the player's window, on its thread
 // Bits: 1 it is there, 2 it is full, 4 nobody can see it. `own` is the visual's window, the other one the player's.
 uint32_t es_desk_window(uint32_t own);

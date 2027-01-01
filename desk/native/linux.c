@@ -23,6 +23,10 @@ __attribute__((constructor)) static void prepare(void) {
     if (x && *x && !(wayland && !strcmp(wayland, "1"))) unsetenv("WAYLAND_DISPLAY");
 }
 
+void es_desk_leave_folder(void) { if (chdir("/")) return; }
+void es_desk_sorry(const uint8_t *text, size_t len) { (void)text, (void)len; }  // release/earshine.sh says it
+uint64_t es_desk_asked(uint8_t *paths, size_t cap) { (void)paths, (void)cap; return 0; }
+
 // ------------------------------------------------------------------ dropped files (XDND 5)
 // Its messages come to the connection that made the window, so they are taken out of Blood's events. All the rest runs
 // on a connection of our own.
