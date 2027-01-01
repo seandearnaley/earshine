@@ -330,6 +330,7 @@ fn Paint.draw(mut p: Paint, a: App, r: ui.app.Runner<Win, Msg>, to: Win, now: u6
         }
         p.tuned = .Some(a.tune.changes)
     }
+    p.given.shape(sw, sh)
     p.given.next(p.heard, p.time, a.eyes.calm())
     // While no picture can be started, the script waits too.
     if p.used {

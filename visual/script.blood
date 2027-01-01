@@ -71,6 +71,9 @@ pub fn Script.picture(mut s: Script, g: Given) -> Vec<f32> fails { Error } {
     s.last = g.at()
     now.push(lua.Entry { key: lua.Value.from_str("time"), value: .Num(g.at()) })
     now.push(lua.Entry { key: lua.Value.from_str("since"), value: .Num(since) })
+    let (wide, high) = g.sides()
+    now.push(lua.Entry { key: lua.Value.from_str("wide"), value: .Num(wide) })
+    now.push(lua.Entry { key: lua.Value.from_str("high"), value: .Num(high) })
     now.push(lua.Entry { key: lua.Value.from_str("calm"), value: .Bool(g.calm()) })
     now.push(lua.Entry { key: lua.Value.from_str("settings"), value: .Table(s.settings.clone()) })
     try {
@@ -129,6 +132,7 @@ fn in_words(e: lua.Error) -> str {
 
 priv const REHEARSED: u64 = 60            // pictures, in the first second
 priv const SUNG: u64 = 60                 // and then, a tenth of a second apart, without drums
+priv const SHAPES: [(u32, u32); 3] = [(1920, 1080), (832, 176), (600, 1200)]
 priv const MARKING: u64 = 30000000        // bytes that may be read to find a line: half a second
 
 /// Runs a script for a made-up song: a second with everything, six with a melody only, and single moments until long after. What is wrong with it, with its line if that is sure, or nothing.
@@ -161,6 +165,8 @@ fn rehearse(text: str, v: Visual) -> (str, u64) {
                 let (at, loud) = LATER[i - REHEARSED - SUNG]
                 (at, if loud { all_at_once() } else { ears.Signals.new() })
             }
+            let (w, h) = SHAPES[i / 15 % SHAPES.len()]
+            g.shape(w, h)
             g.next(heard, at, false)
             s.vm.set_global("line_", .Num(0.0)) catch { _ => {} }
             let _ = s.picture(g)?

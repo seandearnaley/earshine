@@ -80,11 +80,14 @@ There is not always a beat, or a drum. A visual that also uses `loud`, `bass` or
 | Name | What |
 |---|---|
 | `frame.time` | seconds since the visual began. It goes on evenly, also when the song jumps |
-| `before(uv)` | the picture before this one, as it was given back: for trails. For the first picture it is all 0 |
+| `before(uv)` | the picture before this one, as it was given back: for trails. It is smooth between two points, and goes on as it is at the edge. For the first picture it is all 0 |
 | `since_before()` | how many seconds lie between that picture and this one: for what moves on from picture to picture |
 | `fade(seconds)` | what to multiply `before` by, so that a tenth is left after so many seconds |
 | `frame.resolution` | the picture's size in points, a `vec2f`. It can change at any time |
 | `frame.dpr` | how many of them make one point of the window |
+
+For a trail that drifts, ask `before` a little beside: `uv + vec2f(x, -y) * min(frame.resolution.x, frame.resolution.y) / frame.resolution` is the place `x` to the right and `y` up, measured
+as `aspect_uv` does.
 
 Never count pictures. Screens show 30 to 240 a second, and a busy computer leaves some out. `before(uv) * fade(0.5)` is right on all of them; `before(uv) * 0.95` is not.
 
@@ -137,10 +140,10 @@ fn shade(uv: vec2f, px: vec2f) -> vec4f {
 |---|---|---|
 | `@range(0, 2) step(0.01) default(1)` | `f32` | a number from 0 to 2 |
 | `@range(1, 12) default(5)` | `i32`, `u32` | a whole number |
-| `@angle default(0.5)` | `f32` | a direction, from 0 to 6.283. People see degrees. With `vec2f(cos(a), sin(a))` and `aspect_uv`, 0 is to the right, and more turns against the clock |
+| `@angle default(0.5)` | `f32` | a direction, from 0 to 6.283. People see degrees. With `vec2f(cos(a), sin(a))` and `aspect_uv`, 0 is to the right, and more turns against the clock. `rot2` goes the other way |
 | `@color default(#ff8040)` | `vec3f`, `vec4f` | a colour, as a colour picker has it: put it through `srgb_to_linear` |
 | `@bool default(true)` | `u32` | on or off. In the shader: `params.jump != 0u` |
-| `@enum(soft, hard) default(soft)` | `u32` | one of several words. In the shader it is a number: 0 is the first |
+| `@enum(soft, hard) default(soft)` | `u32` | one of several words, short ones without spaces. In the shader it is a number: 0 is the first |
 | `@xy range(0, 1) default(0.5, 0.5)` | `vec2f` | a place |
 
 These go with any of them: `label("...")` is its name on the screen, `hint("...")` explains it, `@folder("...")` starts a group that the fields after it belong to as well. Without notes Earshine guesses from the
@@ -175,7 +178,7 @@ It is Lua 5.1 with one function, `picture(now)`, which Earshine asks before ever
 local x, speed, kicks = 0, 0, 0
 
 function picture(now)
-  if now.kick_count ~= kicks and now.kick_since < 0.3 then speed = 1.5 end   -- once for each kick
+  if now.kick_count ~= kicks and now.kick_since < 0.3 then speed = 1.5 end   -- once for each kick, see below
   kicks = now.kick_count
   speed = speed * 0.2 ^ now.since          -- a fifth of it is left after a second
   x = (x + speed * now.since) % 1
@@ -200,6 +203,7 @@ What stands outside of `picture` runs once: when the visual is shown, or one of 
 | `now.bass` `now.kick` `now.kick_count` | everything that is called `sound.…` in the shader, with the same numbers |
 | `now.time` | seconds since the visual began |
 | `now.since` | seconds since the picture before, 0 for the first one. Multiply what moves by it. It is long when the computer was busy: `math.min(now.since, 0.05)` keeps things from jumping |
+| `now.wide` `now.high` | the picture's shape: the shorter side is 1, the other more. 1.78 and 1 on most screens, 4.7 and 1 in the strip above the list |
 | `now.calm` | `true` when Calm is on |
 | `now.settings.speed` | the setting called `speed`: a number, `true` or `false`, or a list of numbers for a colour (red, green, blue from 0 to 1) or a place. One of several words is its number, from 0 |
 
@@ -221,9 +225,11 @@ end
 `~=` and not `>`, because the count begins again with a new song and goes back with a jump. `now.kick_since < 0.3`, because without it those would be taken for a kick, and so would the moment
 in which the visual is shown.
 
-A script does not get `band`, the waves, or the picture's size and shape. For things that have a distance or a direction, calculate as `aspect_uv` does, and compare with it in the shader: 0 is the
-middle, up is more, and the shorter side goes from -0.5 to 0.5. Then circles are round and angles are right in every window. How far the longer side goes depends on the window: to 0.9 on a
-16:9 screen, to 2.4 in the small strip above the list. Where that matters, let the script give a place from 0 to 1, and multiply it in the shader by `frame.resolution.x / frame.resolution.y`.
+Things that fly, meet or bounce need places in which a distance is the same in every direction. Calculate as `aspect_uv` does: 0 in the middle, up is more, from `-now.wide / 2` to `now.wide / 2` and from
+`-now.high / 2` to `now.high / 2`. Then compare with `aspect_uv(px)` in the shader, and circles are round and angles right in every window. The shape changes when the window does, and may be a narrow
+strip: look at `now.wide` for every picture.
+
+A script does not get `band` or the waves, and nothing of what the shader calculates.
 
 ### Scripts in the shader
 
@@ -265,7 +271,7 @@ To look inside a script, write `error("x is " .. x)` where you want to know it. 
 | What | At most |
 |---|---|
 | `visual.wgsl`, and `visual.lua` | 64 KB each |
-| rounds of all loops together, for one point | 256. A loop that wants more ends there |
+| rounds of all loops together, for one point | 256. Outer and inner rounds count, and one for each size in every `fbm`: 50 rounds with an `fbm(p, 4)` in each are all there is. What wants more ends there |
 | steps of one point, when every call is written out | 60,000. That is far away: Corona, a rich one of ours, has about 11,000 |
 | signs that calculate in one statement | 200 |
 | places in an `array` | 1,024, and the size is one number or a `const` |

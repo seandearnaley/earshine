@@ -232,3 +232,19 @@ test "a mistake that comes late names its line, too" {
         assert said == "visual.lua line 3: it calculates with something that has no value"
     }
 }
+
+test "a script knows the window's shape, as aspect_uv has it" {
+    let s = script("function picture(now) return { now.wide, now.high } end")
+    let g = Given.new()
+    for (w, h, wide, high) in [(1600u32, 400u32, 4.0f32, 1.0f32), (300, 600, 1.0, 2.0), (500, 500, 1.0, 1.0)] {
+        g.shape(w, h)
+        assert (s.picture(g) catch { _ => [] }) == [wide, high]
+    }
+}
+
+test "the trial has windows of several shapes" {
+    let v = good("x", "fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(script(0)); }")
+    for when in ["now.wide > 4", "now.high > 1.5", "now.wide < 2 and now.wide > 1.5"] {
+        assert rehearsed("function picture(now)\n  if $when then error('seen') end\n  return { 1 }\nend", v) == "visual.lua line 2: seen"
+    }
+}

@@ -72,6 +72,7 @@ fn picture(mut g: Given, mut s: Vec<Script>, h: Heard, params: [u8], at: f64, wa
 
 /// Draws what `g` is ready for and waits for it.
 fn drawn(mut g: Given, mut s: Vec<Script>, params: [u8], at: f64, w: u32, h: u32) -> Shown needs { Gpu, std.tasks.Tasks, std.test.Asserts } {
+    g.shape(w, h)
     for one in mut s {
         let none: Vec<f32> = []
         Gpu.script(one.picture(g) catch { e => { std.test.fail_msg(e.text()); none.clone() } })

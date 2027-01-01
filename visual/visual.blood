@@ -111,6 +111,9 @@ pub struct Given {
     pub heard: Vec<f32>
     /// The bands every 10 ms, whatever the screen does: PAST x BANDS, the newest in row `head`.
     pub past: Vec<f32>
+    /// What a script is told of the shape. The shorter one is 1.
+    priv wide: f64
+    priv high: f64
     priv head: u64
     priv row: f64                 // when the newest row was
     priv now: f64                 // when `next` was asked for last; before the first time: less than 0
@@ -118,10 +121,17 @@ pub struct Given {
     priv hits: [f32; 3]
 }
 
+/// The shape of the picture: how wide and how high it is when the shorter side is 1.
+pub fn Given.shape(mut g: Given, w: u32, h: u32) {
+    let side = std.num.max(std.num.min(w, h), 1).to_f64()
+    g.wide = w.to_f64() / side
+    g.high = h.to_f64() / side
+}
+
 pub fn Given.new() -> Given {
     Given {
         sound: Vec.filled(96, 0u8), heard: Vec.filled(ROWS * WIDE, 0.0), past: Vec.filled(PAST * BANDS, 0.0)
-        head: 0, row: 0.0, now: 0.0 - 1.0, drawn: 0.0, hits: [0.0; 3]
+        head: 0, row: 0.0, now: 0.0 - 1.0, drawn: 0.0, hits: [0.0; 3], wide: 16.0 / 9.0, high: 1.0
     }
 }
 
@@ -153,6 +163,7 @@ pub fn Given.next(mut g: Given, s: ears.Signals, at: f64, calm: bool) {
 /// For a script: the numbers of `sound` in the order of `NAMES`, when the picture is seen, and whether it must be calm.
 fn Given.told(g: Given) -> Vec<f32> { [f32.from_bits(std.bytes.load_u32_le(g.sound, i * 4)) for i in 0..NAMES.len()] }
 fn Given.at(g: Given) -> f64 { g.now }
+fn Given.sides(g: Given) -> (f64, f64) { (g.wide, g.high) }
 fn Given.calm(g: Given) -> bool { std.bytes.load_u32_le(g.sound, 80) != 0 }
 
 /// The picture that was asked for last is being drawn.

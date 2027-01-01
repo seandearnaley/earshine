@@ -176,3 +176,38 @@ How long one picture takes the graphics chip, in ms, measured with `ES_LOOK` in 
 | Beam | 3.8 | 7.4 | 3.3 |
 
 The same moments of Corona differ by 0.01 (Linux) and 0.03 (Windows) of 255 from the Mac's.
+
+## Stage 4, 2026-12-31
+
+Not complete yet: what the panel for settings costs, the Windows PC with a sound device, and the computers' own screens are missing.
+
+### A visual that is not ours
+
+Measured with a copy of Corona, and with one that has a script. Window 880x600, volume 0, 7 s each. The PC had no sound device, so its gaps say nothing.
+
+| | Mac (M1 Pro) | Linux (Intel UHD 630) | Windows PC |
+|---|---|---|---|
+| The trial in a process of its own, middle / longest of 10 | 46 / 49 ms | 90 / 97 ms | 354 / 494 ms |
+| First sound after | 0.21 to 0.42 s | 0.07 to 0.08 s | 0.17 to 0.25 s |
+| Memory in MB, glass / full screen / off | 62 / 167 / 56 | 64 / 82 / 53 | 89 / 146 / 63 |
+| Processor, % of one core, glass / full screen / off | 51 / 43 / 11 | 61 / 48 / 17 | 16 / 35 / 20 |
+| Gaps in the sound | 0 | 0 | not known |
+
+### Visuals that try to do harm
+
+`tools/bad.sh` writes 37 of them: loops without end, far too much work, wrong numbers, scripts that eat memory, files that are no text. All of them are shown one after the other while a song plays,
+each for 6 s and then again for 2 s. Nothing crashed or hung, and the music never stopped. The Mac's screen was locked, so there the pictures were drawn but not seen.
+
+| | Mac | Linux | Windows PC |
+|---|---|---|---|
+| Gaps in the sound | 0 | 0 | not known |
+| Longest time in which the window did not answer | 58 ms | 33 ms | 92 ms |
+| Memory after the first and the second round, without the rules for their text | 77, 78 MB | 85, 90 MB | 117, 110 MB |
+
+Without the rules, trying the worst one on Windows kept the window busy for up to 166 ms. The rules refuse it before it is tried.
+
+### The guide
+
+Agents who had never seen Earshine wrote visuals with a script and four settings from `docs/visuals.md` alone. "Lanterns" and "Cleave" passed the trial at the first try, "Eels" at the second, and then all
+three passed the same tests as ours. One picture at 1100x720 takes the Mac's graphics chip 1.6, 0.9 and 2.2 ms. What they had to guess is in the guide now. All three missed the window's shape in
+the script, so scripts get it now (`now.wide`, `now.high`).
