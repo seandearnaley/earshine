@@ -24,6 +24,11 @@ pub struct Options {
     pub presses: Vec<(f64, str)> = []
     /// The folder of a visual that is only to be tried, or empty. Earshine starts itself with this.
     pub trial: str = ""
+    /// Only tools/bad.sh turns these off: the rules for a visual's text, and the trial in another process.
+    pub rules: bool = true
+    pub trials: bool = true
+    /// And this has it draw for a window that nobody sees.
+    pub seen: bool = false
     /// What is wrong with the command line, or empty.
     pub wrong: str = ""
 }

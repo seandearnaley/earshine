@@ -14,6 +14,8 @@ priv const TOO_MUCH: f64 = 0.6
 priv const ROOM: f64 = 0.45
 /// So long it has to be so.
 priv const SLOW_NS: u64 = 1500000000
+/// Unless three pictures in a row take so many times as long as there is: the window waits for the same chip.
+priv const FAR_TOO_SLOW: f64 = 3.0
 priv const EASY_NS: u64 = 10000000000
 priv const HOPELESS_NS: u64 = 3000000000
 /// Slow again so soon after a change for the better: that was a mistake. It is not made again for so long; then all may be different.
@@ -71,7 +73,10 @@ pub fn Budget.took(mut b: Budget, ns: u64, frame_ns: u64) -> Verdict {
     let sorted = b.last.clone()
     sorted.sort()
     let middle = sorted[sorted.len() / 2].to_f64()
-    let share = middle / each.to_f64()
+    let n = b.last.len()
+    let least = std.num.min(b.last[n - 1], std.num.min(b.last[n - 2], b.last[n - 3])).to_f64()
+    let far = least > FAR_TOO_SLOW * each.to_f64()
+    let share = (if far { std.f64.max(least, middle) } else { middle }) / each.to_f64()
     let passed = std.num.max(ns, each)
     b.slow = if share > TOO_MUCH { b.slow + passed } else { 0 }
     let smallest = SIDES.len() - 1
@@ -83,7 +88,7 @@ pub fn Budget.took(mut b: Budget, ns: u64, frame_ns: u64) -> Verdict {
     let mistake = b.rose && b.since < SOON_NS
     b.hopeless = if b.step == smallest && share > 2.0 { b.hopeless + passed } else { 0 }
     if b.hopeless >= HOPELESS_NS { return .Stop }
-    if b.slow >= SLOW_NS {
+    if b.slow >= SLOW_NS || far {
         if !b.half && frame_ns < FAST_NS {
             if mistake { b.barred = true; b.barred_ns = BARRED_NS }
             b.half = true
@@ -234,4 +239,34 @@ test "a busy spell is not forever" {
         let _ = run(mut b, 700.0, HZ60, { t => if t > 2.0 && t < 5.0 || t > again && t < again + 3.0 { 30.0e6 } else { 3.0e6 } })
         assert b.size(1600, 900) == (1600, 900)
     }
+}
+
+/// How long the oldest picture has been on its way. One that takes more than a second is not worth waiting for.
+pub struct Late { priv waited: f64 = 0.0 }
+
+pub fn Late.new() -> Late { Late {} }
+
+/// In seconds.
+priv const LATE: f64 = 1.0
+/// So much of one turn counts. A turn that was longer may be a computer that slept.
+priv const TURN: f64 = 0.25
+
+/// After each turn of the window's loop: whether a picture is on its way, whether one came, and how long the turn was. True
+/// when it is too late.
+pub fn Late.turn(mut l: Late, waits: bool, came: bool, seconds: f64) -> bool {
+    l.waited = if waits && !came { l.waited + std.f64.min(seconds, TURN) } else { 0.0 }
+    l.waited > LATE
+}
+
+test "a visual that is far too slow shrinks after three pictures" {
+    let b = Budget.new()
+    let _ = b.size(1600, 900)
+    for _ in 0..60 { assert b.took(5000000, HZ60) == .Same }
+    assert b.took(150000000, HZ60) == .Same
+    assert b.took(150000000, HZ60) == .Same
+    assert b.took(150000000, HZ60) == .Smaller
+    assert b.size(1600, 900) == (560, 315)
+    // Two may be another program's fault.
+    b = Budget.new()
+    for i in 0..90u64 { assert b.took(if i % 30 < 2 { 150000000 } else { 5000000 }, HZ60) == .Same }
 }

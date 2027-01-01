@@ -34,7 +34,7 @@ test "a script remembers" {
         // The next visual has none.
         Gpu.script([])
         p = seen(mut g, ears.Signals.new(), 2.6, 32, 16, false)
-        Gpu.close()
+        shut()
         assert ((part(p, 2, 2, 10, 10) - 0.0).abs() < 0.01) && ((part(p, 20, 2, 10, 10) - 0.0).abs() < 0.01)
     }
 }
@@ -69,7 +69,7 @@ test "what a script gets is what the shader gets" {
                 match look() { .Some(x) => { p = move x; break }, .None => {} }
                 wait_ms(1)
             }
-            Gpu.close()
+            shut()
             // When it is calm the first picture comes up slowly, but all of it alike.
             assert part(p, 1, 2, 6, 12) > 0.05 && (part(p, 1, 2, 6, 12) - part(p, 9, 2, 6, 12)).abs() < 0.01
         }

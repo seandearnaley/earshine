@@ -42,6 +42,12 @@ fn opened() -> bool needs { Gpu, std.tasks.Tasks, std.sys.Env } {
     false
 }
 
+/// Closes it and waits until that is done. Otherwise the test program would end in the middle of it.
+fn shut() needs { Gpu, std.tasks.Tasks } {
+    Gpu.close()
+    while Gpu.gone() == 0 { wait_ms(1) }
+}
+
 /// 1 when it is ready to draw, 2 when it was refused.
 fn made(wgsl: str) -> u32 needs { Gpu, std.tasks.Tasks } {
     while Gpu.load(std.bytes.of_str(wgsl)) == 0 { wait_ms(1) }
@@ -95,7 +101,7 @@ const NONE: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
 test "this computer has a graphics chip for the tests" {
     provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
         assert opened()
-        Gpu.close()
+        shut()
     }
 }
 
@@ -106,7 +112,7 @@ test "only the library beside the program is used" {
         Gpu.library([])
         let is = Gpu.open(1)
         for _ in 0..5000 { if is == WORKING { wait_ms(2); is = Gpu.open(1) } }
-        Gpu.close()
+        shut()
         assert is == FAILED
     }
 }
@@ -121,7 +127,7 @@ test "a plain colour comes back" {
             assert near(s.rgba[i * 4], 255, 1) && near(s.rgba[i * 4 + 1], 188, 1) && near(s.rgba[i * 4 + 2], 0, 1) && s.rgba[i * 4 + 3] == 255
         }
         assert s.took > 0 && s.took < 1_000_000_000
-        Gpu.close()
+        shut()
     }
 }
 
@@ -134,7 +140,7 @@ test "the last picture can be built on" {
         assert near(s.rgba[0], 188, 3) // 0.5 of light
         // Another size goes on from there instead of from black.
         assert near(shot(48, 16, NONE, 6).rgba[0], 203, 3) // 0.6
-        Gpu.close()
+        shut()
     }
 }
 
@@ -169,7 +175,7 @@ test "only finished pictures are handed out" {
             if last == 2200 { break }
         }
         assert last == 2200 && seen >= 20
-        Gpu.close()
+        shut()
     }
 }
 
@@ -185,7 +191,7 @@ test "a broken visual leaves the one before" {
         assert why.contains("nonsense")
         assert why.contains("wgsl:20:") // the line it is on
         assert shot(16, 16, NONE, 2).rgba[1] == 255
-        Gpu.close()
+        shut()
     }
 }
 
@@ -207,20 +213,20 @@ test "other sizes, also silly ones" {
             if i == 9 { start = sound.Use.memory() }
         }
         assert sound.Use.memory() < start + RESERVE
-        Gpu.close()
+        shut()
     }
 }
 
 test "closing gives the memory back" {
     provide { Gpu, std.sys.Host, sound.Use, std.tasks.PoolTasks } {
         if !opened() { return () }
-        Gpu.close()
+        shut()
         let start: u64 = 0
         for i in 0..40 {
             assert opened()
             assert made(paint("return vec4f(1.0);")) == 1
             assert shot(1100, 720, NONE, 1).tag == 1
-            Gpu.close()
+            shut()
             if i == 4 { start = sound.Use.memory() }
         }
         assert sound.Use.memory() < start + RESERVE
@@ -236,7 +242,7 @@ test "no device is an answer" {
         assert std.text.from_utf8_lossy(text[0..n]) == "Visuals need a graphics card that Earshine can use."
         assert Gpu.load([1u8]) == 1 && Gpu.loaded() == 2
         assert Gpu.draw(10, 10, [], [], [], 1) == 0 && look() is .None
-        Gpu.close()
+        shut()
         Gpu.fake_none(0)
     }
 }
@@ -248,9 +254,81 @@ test "a lost device is told, and opens again" {
         assert shot(16, 16, NONE, 1).tag == 1 && Gpu.lost() == 0
         Gpu.fake_lost()
         assert Gpu.lost() == 1 && Gpu.draw(16, 16, [], [], [], 2) == 0
-        Gpu.close()
+        shut()
         assert opened() && Gpu.lost() == 0
         assert made(paint("return vec4f(1.0);")) == 1 && shot(16, 16, NONE, 3).tag == 3
+        shut()
+    }
+}
+
+test "a late picture stops the visual and nothing waits" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        if !opened() { return () }
+        assert made(paint("return vec4f(1.0);")) == 1 && shot(16, 16, NONE, 1).tag == 1
+        // From now on the chip never answers.
+        Gpu.fake_stuck(1)
+        let late = Late.new()
+        let (worst, turns) = (0u64, 0u64)
+        let (began, before) = (std.sys.Clock.now(), std.sys.Clock.now())
+        loop {
+            let t = std.sys.Clock.now()
+            let _ = Gpu.draw(16, 16, [], [], [], turns + 2)
+            let here = look() is .Some(_)
+            let over = late.turn(true, here, (t - before).to_f64() / 1.0e9)
+            before = t
+            worst = std.num.max(worst, std.sys.Clock.now() - t)
+            turns += 1
+            if over || turns > 3000 { break }
+            wait_ms(2)
+        }
+        let took = std.sys.Clock.now() - began
+        assert took > 900000000 && took < 2000000000 && worst < 5000000
+        let t = std.sys.Clock.now()
         Gpu.close()
+        assert std.sys.Clock.now() - t < 50000000
+        // It is still closing, and everything asked of it meanwhile gets an answer at once.
+        for _ in 0..20 { assert Gpu.gone() == 0 && Gpu.open(1) == WORKING && Gpu.load([1u8]) == 0 && Gpu.loaded() == 0 && Gpu.lost() == 0 && look() is .None; wait_ms(1) }
+        // The picture is back. Now it closes, and opens again.
+        Gpu.fake_stuck(0)
+        assert opened() && made(paint("return vec4f(1.0);")) == 1 && shot(16, 16, NONE, 3).tag == 3
+        shut()
+    }
+}
+
+test "only time in which the window runs makes a picture late" {
+    let l = Late.new()
+    // The computer slept for an hour, twice. After that the picture is there.
+    for _ in 0..2 { assert !l.turn(true, false, 3600.0) && !l.turn(true, true, 0.01) }
+    // Slow is not late: each of them comes after 0.9 s.
+    for _ in 0..5 {
+        for _ in 0..90 { assert !l.turn(true, false, 0.01) }
+        assert !l.turn(true, true, 0.01)
+    }
+    // Nothing is on its way while it rests.
+    for _ in 0..500 { assert !l.turn(false, false, 0.01) }
+    let n: u64 = 0
+    while !l.turn(true, false, 0.01) { n += 1 }
+    assert n >= 98 && n <= 101
+}
+
+test "a chip that is reset in the middle of a picture ends nothing" {
+    provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
+        for at in 0..4 {
+            if !opened() { return () }
+            assert made(paint("return vec4f(1.0);")) == 1 && shot(16, 16, NONE, 1).tag == 1
+            // While nothing is on its way, while something is, with new sizes, and while another visual is made ready.
+            if at == 1 { assert Gpu.draw(16, 16, [], [], [], 2) == 1 }
+            if at == 3 { assert Gpu.load(std.bytes.of_str(paint("return vec4f(0.5);"))) == 1 }
+            Gpu.fake_reset()
+            for i in 0..200 {
+                if Gpu.lost() == 1 { break }
+                let _ = Gpu.draw(if at == 2 { 32 } else { 16 }, 16, [], [], [], i + 3)
+                let _ = look()
+                let _ = Gpu.loaded()
+                wait_ms(1)
+            }
+            assert Gpu.lost() == 1
+            shut()
+        }
     }
 }

@@ -121,7 +121,7 @@ test "every visual shows something at every moment, and not only white" {
                 if best < 0.004 || all > 0.8 { std.test.fail_msg("$id at ${i / 60} s: all $all, brightest $best") }
             }
         }
-        Gpu.close()
+        shut()
     }
 }
 
@@ -145,7 +145,7 @@ test "every visual follows the sound" {
                 if off < 0.05 * std.f64.max(x, y) || off < 0.004 { std.test.fail_msg("$id at $at s: $off apart, $x with and $y without") }
             }
         }
-        Gpu.close()
+        shut()
     }
 }
 
@@ -183,7 +183,7 @@ test "every setting at its least and most still gives numbers" {
                 if (bad > 0) != (id == "") || p.rgba.is_empty() { std.test.fail_msg("$id, setting $k: $bad points are no numbers") }
             }
         }
-        Gpu.close()
+        shut()
     }
 }
 
@@ -212,7 +212,7 @@ test "every visual looks as approved" {
             let off = apart(card(h, v), Shown { tag: 0, w: want.w, h: want.h, took: 0, rgba: want.pixels })
             if off > 2.0 { std.test.fail_msg("$id is $off of 255 away from its approved picture") }
         }
-        Gpu.close()
+        shut()
     }
 }
 
@@ -233,7 +233,7 @@ test "a film for people" {
                 if i >= 1440 { std.sys.Fs.write("$to/$id-${i - 1440}.rgba", p.rgba) catch { _ => std.test.fail_msg("cannot write to $to") } }
             }
         }
-        Gpu.close()
+        shut()
     }
 }
 
@@ -267,7 +267,7 @@ test "pictures for people" {
                 times.push("$id ${w}x$high: ${all[45].to_f64() / 1.0e6} ms\n")
             }
         }
-        Gpu.close()
+        shut()
         std.sys.Fs.write("$to/times.txt", std.bytes.of_str(times)) catch { _ => () }
     }
 }

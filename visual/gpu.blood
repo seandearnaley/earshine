@@ -15,6 +15,8 @@ pub const FAILED: u32 = 2
 pub extern service Gpu {
     fn open(pixels: u32) -> u32 = "es_vis_open"
     fn close() = "es_vis_close"
+    fn gone() -> u32 = "es_vis_gone"
+    fn leave(code: u32) = "es_vis_leave"
     fn error(mut text: [u8]) -> u64 = "es_vis_error"
     fn load(wgsl: [u8]) -> u32 = "es_vis_load"
     fn loaded() -> u32 = "es_vis_loaded"
@@ -28,4 +30,6 @@ pub extern service Gpu {
     fn library(path: [u8]) = "es_vis_library"
     fn fake_none(on: u32) = "es_vis_fake_none"
     fn fake_lost() = "es_vis_fake_lost"
+    fn fake_stuck(on: u32) = "es_vis_fake_stuck"
+    fn fake_reset() = "es_vis_fake_reset"
 }

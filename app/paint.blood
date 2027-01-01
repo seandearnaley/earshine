@@ -15,6 +15,8 @@ priv const SLOT: ui.ExternalSlot = ui.ExternalSlot { raw: 1u32 }
 priv enum Engine { Off, Opens, On }
 
 pub struct Paint {
+    /// Whether the rules for a visual's text hold.
+    pub rules: bool = true
     priv mac: bool
     priv engine: Engine = .Off
     // The visual.
@@ -50,6 +52,7 @@ pub struct Paint {
     priv time: f64 = 0.0              // seconds that the visual has run
     priv count: u64 = 0
     priv work: u64 = 0                // pictures that are on their way
+    priv late: visual.Late
     priv win: Option<Win> = .None     // the window that has it
     priv held: ui.ImageId = ui.ImageId.none()
     priv rgba: Vec<u8> = []
@@ -60,7 +63,7 @@ pub struct Paint {
 }
 
 pub fn Paint.new() -> Paint {
-    Paint { asked: ("", 0), mac: std.os.target() is .MacOs, ears: ears.Ears.new(48000), heard: ears.Signals.new(), given: visual.Given.new(), aim: visual.Aim.new(), budget: visual.Budget.new(), asked_at: Vec.filled(BACK, 0) }
+    Paint { asked: ("", 0), mac: std.os.target() is .MacOs, ears: ears.Ears.new(48000), heard: ears.Signals.new(), given: visual.Given.new(), aim: visual.Aim.new(), budget: visual.Budget.new(), late: visual.Late.new(), asked_at: Vec.filled(BACK, 0) }
 }
 
 /// One turn. Call it often.
@@ -71,11 +74,13 @@ pub fn Paint.turn(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, now:
     if p.win is .Some(w) { if w != to || a.picture() == .None { p.let_go(mut a, mut r) } }
     if !a.eyes.opens() {
         p.close(mut a, mut r)
+        a.eyes.closing = visual.Gpu.gone() == 0
         return
     }
     if p.engine != .On {
         let got = visual.Gpu.open(if p.mac { 0 } else { 1 })
         p.engine = if got == visual.DONE { .On } else { .Opens }
+        a.eyes.closing = visual.Gpu.gone() == 0
         if got == visual.FAILED {
             p.close(mut a, mut r)
             on(mut a, .Chip { news: .None })
@@ -109,11 +114,12 @@ pub fn Paint.turn(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, now:
         p.notes.seen(s.0, s.1)
     }
     let paints = a.paints()
-    let since = std.f64.min((now - p.before).to_f64() / 1.0e9, 0.1)
+    let whole = (now - p.before).to_f64() / 1.0e9
+    let since = std.f64.min(whole, 0.1)
     p.before = now
     if paints { p.listen(a, now, since) }
-    p.show(mut a, mut r, to)
-    if paints && p.ready { p.draw(a, r, to, now, since) }
+    p.show(mut a, mut r, to, whole)
+    if paints && p.ready && a.eyes.opens() { p.draw(a, r, to, now, since) }
     if p.failed != "" {
         let why = std.mem.take(mut p.failed)
         // Another one that is wanted by now is not at fault.
@@ -202,7 +208,7 @@ fn Paint.prepare(mut p: Paint, mut a: App) needs { std.sys.Fs, visual.Gpu } {
     } }
     // It was just written again, and nobody tried that. The shelf will say so.
     if place.now() != place.stamp { return }
-    let v = visual.load(id, text) catch { e => {
+    let v = try { if p.rules { visual.load(id, text)? } else { visual.load_unchecked(id, text)? } } catch { e => {
         on(mut a, .Chip { news: .Refused { why: e.text() } })
         return
     } }
@@ -258,11 +264,22 @@ fn Paint.listen(mut p: Paint, a: App, now: u64, since: f64) needs { sound.Out } 
 }
 
 /// Gives the window the newest picture.
-fn Paint.show(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, to: Win) needs { ui.WindowHost, ui.MacUnsafeHost, visual.Gpu, desk.Desk } {
-    if !r.is_open(to) || a.eyes.broken != "" { return }
+fn Paint.show(mut p: Paint, mut a: App, mut r: ui.app.Runner<Win, Msg>, to: Win, since: f64) needs { ui.WindowHost, ui.MacUnsafeHost, visual.Gpu, desk.Desk } {
+    if !r.is_open(to) || a.eyes.broken != "" {
+        p.late = visual.Late.new()
+        return
+    }
     let (tag, w, h, took) = (0u64, 0u32, 0u32, 0u64)
     let got = visual.Gpu.newest(mut tag, mut w, mut h, mut took)
+    // Nothing more is asked of the chip then, and nobody waits for it.
+    if p.late.turn(p.work > 0, got != 0, since) {
+        p.late = visual.Late.new()
+        p.notes.what = "late"
+        on(mut a, .Chip { news: .TooMuch })
+        return
+    }
     if got == 0 { return }
+    a.eyes.ran += std.f64.min(since, 0.1)
     p.work = p.count - tag
     let first = p.held.is_none()
     let (mac, held) = (p.mac, p.held)

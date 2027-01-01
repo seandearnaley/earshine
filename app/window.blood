@@ -552,6 +552,7 @@ fn take(mut a: App, m: Msg) {
     match m {
         .Tick => {
             a.eyes.tick(a.playing)
+            a.trials.look(a.eyes)
             if a.message_left > 0 {
                 a.message_left -= 1
                 if a.message_left == 0 {
@@ -767,9 +768,8 @@ fn take(mut a: App, m: Msg) {
         }
         .Chip { news } => {
             if news is .Ready { name } { if a.eyes.turned { a.aloud = name.clone() } }
-            a.eyes.hear(news)
-            let why = a.eyes.why.clone()
-            if why != "" { a.say(why) }
+            let what = a.eyes.hear(news)
+            if what != "" { a.say(what) }
         }
         .Shelf { news } => {
             let what = a.eyes.learn(news)

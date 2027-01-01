@@ -1,0 +1,57 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index ba92673..accad69 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -189,7 +189,8 @@ impl Drop for WGPUDeviceImpl {
+             // pre v27 this would wait for 60 seconds instead of waiting indefinitely
+             match context.device_poll(self.id, wgt::PollType::wait_indefinitely()) {
+                 Ok(_) => (),
+-                Err(err) => handle_error_fatal(err, "WGPUDeviceImpl::drop"),
++                // A chip that is gone is no reason to end the program. Whoever asked has heard of it.
++                Err(_) => (),
+             }
+ 
+             context.device_drop(self.id);
+@@ -972,7 +973,8 @@ pub unsafe extern "C" fn wgpuBufferGetConstMappedRange(
+         },
+     ) {
+         Ok((ptr, _)) => ptr,
+-        Err(err) => handle_error_fatal(err, "wgpuBufferGetConstMappedRange"),
++        // As webgpu.h says it.
++        Err(_) => return std::ptr::null(),
+     };
+ 
+     buf.as_ptr()
+@@ -3072,9 +3074,9 @@ pub unsafe extern "C" fn wgpuQueueSubmit(
+     command_count: usize,
+     commands: *const native::WGPUCommandBuffer,
+ ) {
+-    let (queue_id, context) = {
++    let (queue_id, context, error_sink) = {
+         let queue = queue.as_ref().expect("invalid queue");
+-        (queue.queue.id, &queue.queue.context)
++        (queue.queue.id, &queue.queue.context, &queue.error_sink)
+     };
+ 
+     let command_buffers = make_slice(commands, command_count)
+@@ -3087,7 +3089,7 @@ pub unsafe extern "C" fn wgpuQueueSubmit(
+         .collect::<SmallVec<[_; 4]>>();
+ 
+     if let Err(cause) = context.queue_submit(queue_id, &command_buffers) {
+-        handle_error_fatal(cause.1, "wgpuQueueSubmit");
++        handle_error(error_sink, cause.1, None, "wgpuQueueSubmit");
+     }
+ }
+ 
+@@ -4506,9 +4508,8 @@ pub unsafe extern "C" fn wgpuDevicePoll(
+     match context.device_poll(device_id, maintain) {
+         Ok(wgt::PollStatus::QueueEmpty) => true,
+         Ok(_) => false,
+-        Err(cause) => {
+-            handle_error_fatal(cause, "wgpuDevicePoll");
+-        }
++        // The device is lost, and its callback has said so.
++        Err(_) => false,
+     }
+ }
+ 

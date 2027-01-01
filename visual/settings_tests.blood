@@ -94,7 +94,7 @@ test "a new visual is never drawn with the old one's settings" {
             }
             from_a = !from_a
         }
-        Gpu.close()
+        shut()
     }
 }
 

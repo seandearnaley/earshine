@@ -54,11 +54,11 @@ test "a circle of calls is left to the compiler" {
 /// What the graphics side says about a visual, or nothing when it takes it.
 fn refused(text: str) -> str needs { Gpu, std.tasks.Tasks, std.sys.Env, std.test.Asserts } {
     if !opened() { return "cyclic" }
-    let v = load_unchecked("x", text) catch { e => { Gpu.close(); return e.text() } }
+    let v = load_unchecked("x", text) catch { e => { shut(); return e.text() } }
     let is = made(v.wgsl)
     let said: Vec<u8> = Vec.filled(4096, 0)
     let n = Gpu.error(mut said)
-    Gpu.close()
+    shut()
     if is == DONE { "" } else { v.complaint(std.text.from_utf8_lossy(said[0..n])) }
 }
 
@@ -122,6 +122,6 @@ test "long sums do not end the program" {
 test "the reason is said, not Validation Error" {
     provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
         let said = refused("@group(0) @binding(11) var<uniform> mine: vec4f;\n${SHADE} return mine; }")
-        if opened() { Gpu.close(); assert said == "Binding is missing from the pipeline layout" }
+        if opened() { shut(); assert said == "Binding is missing from the pipeline layout" }
     }
 }

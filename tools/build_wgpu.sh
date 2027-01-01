@@ -1,13 +1,14 @@
 #!/bin/sh
 # Builds the graphics library the visuals draw with, into visual/wgpu/ (not in git). Once per computer, about 2 minutes.
-# Ours and not the ready-made one: it asks for memory in small blocks and brings only the graphics system we use.
+# Ours and not the ready-made one: it asks for memory in small blocks, it does not end the program when the graphics chip is
+# gone, and it brings only the graphics system we use.
 # On Windows run it in Git Bash. It downloads the source (3 MB) and the Rust parts named in its lock file (about 40 MB).
 set -eu
 cd "$(dirname "$0")/.."
 tag=v29.0.1.1
 commit=6aed50955d934ac36049ba8d002034841633ae02 # also pins the headers, a submodule
 into="$PWD/visual/wgpu"
-patch="$PWD/tools/wgpu-small-memory.patch"
+tools="$PWD/tools"
 
 missing() { echo "build_wgpu: $1" >&2; exit 1; }
 command -v git >/dev/null || missing "Git is missing."
@@ -37,7 +38,7 @@ fi
 [ "$(git -C "$src" rev-parse HEAD)" = "$commit" ] || missing "the source is not the one we know ($tag). Look before you go on."
 git -C "$src" -c core.autocrlf=false submodule --quiet update --init --depth 1 ffi/webgpu-headers
 git -C "$src" checkout -q -- src
-git -C "$src" apply "$patch"
+git -C "$src" apply "$tools/wgpu-small-memory.patch" "$tools/wgpu-lost-chip.patch"
 (cd "$src" && cargo build --release --locked --no-default-features --features "wgsl,$with")
 cp "$src/target/release/$lib" "$into/"
 if [ "$lib" = wgpu_native.dll ]; then

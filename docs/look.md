@@ -135,6 +135,11 @@ One picture, in one of three places. It is on at the first start.
   the level display is there. A card that goes away is asked for again after 1, 2 and 4 s.
 - **A visual with a mistake:** "ripples cannot be shown. Line 7: no definition in scope for `colr`" stands where the picture was: under the track's name on the glass, in
   the middle of its own window or the full screen. It stays until the file is right, and then the picture is back by itself. No window closes for it.
+- **A visual that is too much,** at its smallest size or because a picture took longer than a second: "Ripples is too much for this computer. Press X for another visual."
+  The level display is back. After 30 s it gets one more chance, since another program may have been the reason. After that someone has to ask for it.
+- **The graphics card stops** while somebody else's visual is shown: "The graphics card stopped while Ripples was shown, so another visual takes its place." It is one of ours.
+- **Earshine or the computer ended** while somebody else's visual was shown in its first ten seconds: at the next start "Earshine ended while ripples was shown. Press X for
+  another. Saving its file tries it again." stands where the picture was. Coming back to it with X, or L twice, tries it again too.
 - **A new visual:** "Ripples is here. Press X." for 4 s, and X leads to it first. Several: "3 new visuals are here. Press X."
 - **Dropped on the window,** a folder with a `visual.wgsl`, or a single `.wgsl` file, is copied to the person's own visuals and shown at once: "Ripples was added." for 4 s, even
   when visuals were off. When the name is taken it becomes "Ripples 2". Songs in the same drop go to the list as always, and so does music that lies beside the visual.

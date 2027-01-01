@@ -1,4 +1,4 @@
-// Runs a visual's shader on the graphics chip. Everything here belongs to the window's thread, and nothing waits but `close`.
+// Runs a visual's shader on the graphics chip. Everything here belongs to the window's thread, and nothing waits.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -12,7 +12,11 @@
 // Opening takes about half a second, on a thread of its own. Call it until it is not 0: 1 when a graphics chip is ready,
 // 2 when there is none. With `pixels` the pictures come back as bytes; without, as textures the Mac's window can show.
 uint32_t es_vis_open(uint32_t pixels);
-void es_vis_close(void); // gives all the memory back; waits for the picture in work
+// Gives all the memory back as soon as the chip has answered what it was asked. Until then `open` says 0, and everything else
+// does nothing.
+void es_vis_close(void);
+uint32_t es_vis_gone(void); // 1 when that is done, or nothing was open
+void es_vis_leave(uint32_t code); // ends the program at once, for when the chip does not answer
 uint64_t es_vis_error(char *text, size_t room);
 
 // Starts making a visual ready, which takes about 0.2 s. 0 when the one before is still being made: ask again. The text has
@@ -43,3 +47,5 @@ void es_vis_trial(uint32_t seconds, uint32_t megabytes);
 void es_vis_library(const uint8_t *path, size_t bytes); // Windows: where the graphics library is, when not beside the program
 void es_vis_fake_none(uint32_t on);
 void es_vis_fake_lost(void);
+void es_vis_fake_stuck(uint32_t on); // from now on it does not answer
+void es_vis_fake_reset(void); // the chip is gone, and nobody has said so yet

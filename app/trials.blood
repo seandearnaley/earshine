@@ -1,8 +1,22 @@
 /// Tries other people's visuals in a process of its own before Earshine takes them. What crashes or never ends does it there.
+/// What still ends Earshine or the whole computer leaves a mark on the disk, and is not shown again by itself.
 namespace earshine
 
 @derive(Eq, Show)
-pub struct Trial { pub id: str, pub folder: str, pub stamp: u64 }
+pub struct Trial {
+    pub id: str
+    pub folder: str
+    pub stamp: u64
+    /// It went well before, so only its mark is to be written.
+    pub known: bool = false
+}
+
+/// What the task beside the window is asked to do.
+pub enum Errand {
+    Try { it: Trial }
+    /// All is well: the mark goes.
+    Forget
+}
 
 @derive(Eq, Show)
 pub enum Outcome { Fine, Refused { why: str } }
@@ -26,21 +40,87 @@ pub fn outcome(code: Option<u8>, line: str) -> Outcome {
     .Refused { why }
 }
 
+/// The file in the session's folder that says which visual of somebody else's is on the graphics chip.
+pub const MARK: str = "visual.trying"
+/// After so many seconds of pictures it is trusted.
+pub const TRUSTED: f64 = 10.0
+
+fn mark_path(folder: str) -> str { std.path.join_in(std.path.host_flavor(), folder, MARK) }
+
+/// Without a folder nothing is kept.
+pub fn write_mark(folder: str, id: str, stamp: u64) needs { std.sys.Fs } {
+    if folder != "" { std.sys.Fs.write_durable(mark_path(folder), std.bytes.of_str("${stamp}\n${id}\n"), .Stable) ?? () }
+}
+
+pub fn drop_mark(folder: str) needs { std.sys.Fs } { if folder != "" { std.sys.Fs.remove(mark_path(folder)) ?? () } }
+
+/// Which one Earshine ended with the last time: its id and its stamp.
+pub fn mark_in(folder: str) -> Option<(str, u64)> needs { std.sys.Fs } {
+    if folder == "" { return .None }
+    let lines = (std.sys.Fs.read_text(mark_path(folder)) ?? "").split("\n")
+    if lines.len() != 3 || lines[1] == "" { return .None }
+    let stamp = std.num.parse_u64(lines[0]) ?? return .None
+    .Some((lines[1].clone(), stamp))
+}
+
 /// One at a time, and only the newest wish waits.
 pub struct Trials {
     priv waits: Option<Trial> = .None
     priv runs: Option<Trial> = .None
     priv good: Map<str, u64> = Map.new()   // the stamps that went well: once is enough
+    priv marked: Option<(str, u64)> = .None  // the one whose mark is on the disk
+    priv blamed: bool = false                // since the last time
+    priv forget: bool = false
 }
 
-/// Whether this visual, as its files are now, went well before.
-pub fn Trials.passed(t: Trials, id: str, stamp: u64) -> bool { (t.good.get(id) ?? 0) == stamp }
+/// Whether this visual, as its files are now, went well and its mark is written. Then the graphics chip may have it.
+pub fn Trials.passed(t: Trials, id: str, stamp: u64) -> bool { t.went_well(id, stamp) && !t.blamed && t.marked == .Some((id.clone(), stamp)) }
+
+fn Trials.went_well(t: Trials, id: str, stamp: u64) -> bool {
+    let at = t.good.get(id) catch { _ => return false }
+    at == stamp
+}
+
+/// Earshine ended while this one was shown, and nobody has asked for it since.
+pub fn Trials.blames(t: Trials, e: Eyes) -> bool {
+    let .Some((id, stamp)) = t.marked else { return false }
+    t.blamed && e.stands(id, stamp) && e.waits_for_file()
+}
+
+/// Now and then: whether the mark is still needed.
+fn Trials.look(mut t: Trials, e: Eyes) {
+    let .Some((id, stamp)) = t.marked else { return }
+    if t.blames(e) { return }
+    // While the chip is at work it does not matter what is wanted by now.
+    if e.closing { return }
+    if e.stands(id, stamp) && !e.waits_for_file() && e.place() is .Some(_) {
+        t.blamed = false
+        if e.ran < TRUSTED { return }
+    }
+    t.marked = .None
+    t.blamed = false
+    t.forget = true
+}
+
+/// Earshine is about to end. `rests`: the chip has nothing more to do.
+pub fn Trials.ends(mut t: Trials, e: Eyes, rests: bool) { if rests && t.marked is .Some(_) && !t.blames(e) { t.marked = .None; t.forget = true } }
+
+/// Once, when the mark is to go.
+pub fn Trials.forgets(mut t: Trials) -> bool { std.mem.replace(mut t.forget, false) }
+
+/// Its mark was there at the start: Earshine, or the whole computer, ended while it was shown.
+pub fn App.blame(mut a: App, id: str, stamp: u64) {
+    a.trials.marked = .Some((id.clone(), stamp))
+    if !a.eyes.stands(id, stamp) { return }
+    a.trials.blamed = true
+    a.eyes.spoils("Earshine ended while ${id} was shown. Press X for another. Saving its file tries it again.")
+}
 
 /// One is running now.
 pub fn Trials.busy(t: Trials) -> bool { t.runs is .Some(_) }
 
 pub fn Trials.ask(mut t: Trials, id: str, folder: str, stamp: u64) {
-    let new = Trial { id: id.clone(), folder: folder.clone(), stamp }
+    let new = Trial { id: id.clone(), folder: folder.clone(), stamp, known: t.went_well(id, stamp) }
     if t.runs is .Some(r) { if r == new { t.waits = .None; return } }
     t.waits = .Some(move new)
 }
@@ -55,7 +135,12 @@ pub fn Trials.start(mut t: Trials) -> Option<Trial> {
 /// Takes in how it went. None when something newer is wanted by now.
 pub fn Trials.next(mut t: Trials, it: Tried) -> Option<(str, u64, Outcome)> {
     t.runs = .None
-    if it.how == .Fine { t.good.insert(it.it.id.clone(), it.it.stamp) }
+    if it.how == .Fine {
+        t.good.insert(it.it.id.clone(), it.it.stamp)
+        t.marked = .Some((it.it.id.clone(), it.it.stamp))
+        t.blamed = false
+        t.forget = false
+    }
     if t.waits is .Some(_) { return .None }
     .Some((it.it.id.clone(), it.it.stamp, it.how.clone()))
 }
@@ -66,15 +151,25 @@ fn run_trial(cmd: std.sys.Command) -> Outcome needs { std.sys.Process } {
     outcome(if o.timed_out { .None } else { match o.status { .Code { code } => .Some(code), .Signal { .. } => .Some(visual.CRASHED), .Unknown => .Some(visual.CRASHED) } }, o.stdout)
 }
 
-/// Works until `asks` is closed.
-pub fn try_them(asks: std.sync.Channel<Trial>, answers: std.sync.Channel<Tried>) needs { std.sys.Process } {
+/// Works until `asks` is closed. The mark is kept in `folder`. Without `tries` every one is taken as it is.
+pub fn try_them(asks: std.sync.Channel<Errand>, answers: std.sync.Channel<Tried>, folder: str, tries: bool) needs { std.sys.Process, std.sys.Fs } {
     loop {
-        let it = asks.recv() catch { _ => return }
+        let it = match asks.recv() catch { _ => return } {
+            .Forget => { drop_mark(folder); continue }
+            .Try { it } => it
+        }
+        if it.known || !tries {
+            write_mark(folder, it.id, it.stamp)
+            if answers.send(Tried { it, how: .Fine }) is .Err(_) { return }
+            continue
+        }
         let cmd = std.sys.command(std.sys.Process.self_path() ?? "")
         std.sys.arg(mut cmd, "--try-visual")
         std.sys.arg(mut cmd, it.folder)
         std.sys.timeout(mut cmd, KILL_NS)
         let how = run_trial(cmd)
+        // Earshine may have ended meanwhile. Then nothing is shown any more.
+        if how == .Fine && !answers.is_closed() { write_mark(folder, it.id, it.stamp) }
         if answers.send(Tried { it, how }) is .Err(_) { return }
     }
 }

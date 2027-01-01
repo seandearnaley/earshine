@@ -19,6 +19,9 @@ pub enum Chip {
 }
 
 pub const NO_CHIP: str = "Visuals need a graphics card that Earshine can use. The music plays on."
+/// It was too much. So long after that it gets one more chance: another program may have been the reason.
+priv const AGAIN_TICKS: u64 = 30 * TICKS_PER_SECOND
+
 pub const NO_VISUALS: str = "There are no visuals. Put Earshine's own back, or add one."
 
 /// So long the system has to make a window full, or to take it back.
@@ -56,8 +59,14 @@ pub struct Eyes {
     pub at: Option<(f64, f64)> = .None
     /// The player's window is known to the system, so that a second one is not taken for it.
     pub apart: bool = false
+    /// So many seconds of pictures the one that is shown has made.
+    pub ran: f64 = 0.0
+    /// The chip was given back and is still at work on its last picture.
+    pub closing: bool = false
     priv places: Vec<visual.Place> = []
     priv broken_at: u64 = 0           // the stamp of the file that was wrong
+    priv much: bool = false           // it was too much once already
+    priv again: u64 = 0               // ticks until it is tried again after that
     priv fresh: str = ""              // the newest one, to which X leads next
     priv turned: bool = false         // its name is to be said when it is there
     priv telling: str = ""
@@ -97,6 +106,23 @@ fn Eyes.at_id(e: Eyes, id: str) -> Option<u64> {
 /// Its file is wrong as it is now, so there is no use in trying it again.
 pub fn Eyes.waits_for_file(e: Eyes) -> bool { e.broken != "" && (match e.shown() { .Some(p) => p.stamp, .None => 0 }) == e.broken_at }
 
+/// Something is wrong with the one that is shown, as its file is now.
+fn Eyes.spoils(mut e: Eyes, why: str) {
+    e.broken = why.clone()
+    e.broken_at = if e.shown() is .Some(p) { p.stamp } else { 0 }
+    e.gone()
+}
+
+/// This one of somebody else's, with this file, is shown or would be.
+pub fn Eyes.stands(e: Eyes, id: str, stamp: u64) -> bool { if e.shown() is .Some(p) { p.id == id && p.stamp == stamp && !p.ours } else { false } }
+
+/// Why there is no picture does not count any more.
+fn Eyes.anew(mut e: Eyes) {
+    if e.why != NO_CHIP { e.why = "" }
+    e.much = false
+    e.again = 0
+}
+
 /// One more, in alphabetical order.
 fn Eyes.put(mut e: Eyes, p: visual.Place) {
     if e.at_id(p.id) is .Some(i) { e.places[i] = p.clone(); return }
@@ -121,7 +147,7 @@ fn Eyes.learn(mut e: Eyes, news: [News]) -> str {
             .Changed { place } => {
                 if e.at_id(place.id) is .Some(i) { e.places[i] = place.clone() }
                 // It was too much before. It may not be now.
-                if place.id == e.id && e.why != NO_CHIP { e.why = "" }
+                if place.id == e.id { e.anew() }
             }
             .Gone { id } => {
                 let .Some(i) = e.at_id(id) else { continue }
@@ -129,13 +155,13 @@ fn Eyes.learn(mut e: Eyes, news: [News]) -> str {
                 if id != e.id || e.places.is_empty() { continue }
                 e.id = e.places[i % e.places.len()].id.clone()
                 e.broken = ""
-                if e.why != NO_CHIP { e.why = "" }
+                e.anew()
             }
             .Added { place, name: called } => {
                 e.put(place)
                 e.id = place.id.clone()
                 e.broken = ""
-                if e.why != NO_CHIP { e.why = "" }
+                e.anew()
                 e.on = true
                 said = "${called} was added."
             }
@@ -196,6 +222,8 @@ fn Eyes.want(mut e: Eyes) {
         e.wait = 0
     }
     e.broken = ""
+    e.much = false
+    e.again = 0
     e.on = true
     e.settle = SETTLE_TICKS
 }
@@ -226,6 +254,7 @@ fn Eyes.turn(mut e: Eyes, by: u64) {
 
 /// Gives up, until someone asks for it.
 fn Eyes.fail(mut e: Eyes, why: str) {
+    e.again = 0
     if e.spot == .Full { e.spot = e.back }
     e.why = why.clone()
     e.gone()
@@ -239,33 +268,57 @@ fn Eyes.gone(mut e: Eyes) {
     e.tabbed = false
 }
 
-fn Eyes.hear(mut e: Eyes, news: Chip) {
+fn Eyes.hear(mut e: Eyes, news: Chip) -> str {
     match news {
         .Ready { name } => {
             e.ready = true
             e.broken = ""
             e.well = 0
+            e.ran = 0.0
             e.name = name.clone()
             if e.turned { e.tell(name) }
             e.turned = false
         }
-        .Refused { why } => {
-            e.broken = "${e.id} cannot be shown. ${why}"
-            e.broken_at = if e.shown() is .Some(p) { p.stamp } else { 0 }
-            e.gone()
+        .Refused { why } => e.spoils("${e.id} cannot be shown. ${why}")
+        .TooMuch => {
+            let first = !e.much
+            e.fail("${e.name} is too much for this computer.${if e.places.len() > 1 { " Press X for another visual." } else { "" }}")
+            e.much = true
+            if first { e.again = AGAIN_TICKS }
         }
-        .TooMuch => e.fail("${e.name} is too much for this computer.${if e.places.len() > 1 { " Press X for another visual." } else { "" }}")
         .None | .Lost => {
+            let shows = e.ready
             e.gone()
-            if news is .None && e.tries == 0 || e.tries == WAITS.len() { return e.fail(NO_CHIP) }
+            if news is .None && e.tries == 0 || e.tries == WAITS.len() { e.fail(NO_CHIP); return e.why.clone() }
             e.wait = WAITS[e.tries] * TICKS_PER_SECOND
             e.tries += 1
+            if news is .Lost && shows { return e.suspects() }
         }
     }
+    e.why.clone()
+}
+
+/// The graphics chip stopped while this was shown. When it is somebody else's, one of ours is taken, and that is said.
+fn Eyes.suspects(mut e: Eyes) -> str {
+    let .Some(p) = e.shown() else { return "" }
+    if p.ours { return "" }
+    let what = "The graphics card stopped while ${e.name} was shown"
+    for other in e.places {
+        if other.ours {
+            e.id = other.id.clone()
+            return "${what}, so another visual takes its place."
+        }
+    }
+    e.spoils("${what}. Saving its file tries it again.")
+    ""
 }
 
 fn Eyes.tick(mut e: Eyes, playing: bool) {
     if e.wait > 0 { e.wait -= 1 }
+    if e.again > 0 {
+        e.again -= 1
+        if e.again == 0 && e.why != NO_VISUALS { e.why = "" }
+    }
     if e.ready && e.tries > 0 {
         e.well += 1
         if e.well >= WELL_TICKS { e.tries = 0 }

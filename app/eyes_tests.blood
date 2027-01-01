@@ -675,3 +675,61 @@ test "visual: when there is no other one, X is not spoken of" {
     on(mut a, .Chip { news: .TooMuch })
     assert a.message == "Corona is too much for this computer."
 }
+
+test "visual: tried once more, then not" {
+    let a = seeing()
+    on(mut a, .Chip { news: .TooMuch })
+    hold(mut a, 30 * TICKS_PER_SECOND - 1)
+    assert a.picture() == .None
+    // Another program may have been the reason.
+    hold(mut a, 1)
+    assert a.picture() == .Some(.Glass) && a.eyes.id == "aurora"
+    on(mut a, .Chip { news: .Ready { name: "Aurora" } })
+    on(mut a, .Chip { news: .TooMuch })
+    assert a.note() == "Aurora is too much for this computer. Press X for another visual."
+    hold(mut a, 300 * TICKS_PER_SECOND)
+    assert a.picture() == .None
+    // Who asks gets two more tries.
+    tap(mut a, 'l')
+    assert a.picture() == .Some(.Glass)
+    on(mut a, .Chip { news: .TooMuch })
+    hold(mut a, 30 * TICKS_PER_SECOND)
+    assert a.picture() == .Some(.Glass)
+}
+
+test "visual: another one is not held to what the first one did" {
+    let a = seeing()
+    on(mut a, .Chip { news: .TooMuch })
+    hold(mut a, 10 * TICKS_PER_SECOND)
+    tap(mut a, 'x')
+    on(mut a, .Chip { news: .Ready { name: "Corona" } })
+    on(mut a, .Chip { news: .TooMuch })
+    hold(mut a, 29 * TICKS_PER_SECOND)
+    assert a.picture() == .None
+    hold(mut a, TICKS_PER_SECOND)
+    assert a.picture() == .Some(.Glass) && a.eyes.id == "corona"
+}
+
+test "visual: after a lost chip ours comes, not theirs" {
+    let a = with_strangers()
+    goes_well(mut a, "Ripples")
+    on(mut a, .Chip { news: .Lost })
+    assert a.eyes.id == "corona" && a.note() == "The graphics card stopped while Ripples was shown, so another visual takes its place."
+    hold(mut a, TICKS_PER_SECOND)
+    assert a.eyes.opens() && a.eyes.id == "corona"
+    // One of ours is taken again.
+    on(mut a, .Chip { news: .Ready { name: "Corona" } })
+    hold(mut a, MESSAGE_TICKS)
+    on(mut a, .Chip { news: .Lost })
+    assert a.eyes.id == "corona" && a.note() == ""
+}
+
+test "visual: after a lost chip, with theirs only" {
+    let a = full(3)
+    a.eyes.offer([stranger("ripples", 7)])
+    goes_well(mut a, "Ripples")
+    on(mut a, .Chip { news: .Lost })
+    assert a.eyes.broken == "The graphics card stopped while Ripples was shown. Saving its file tries it again."
+    hold(mut a, 60 * TICKS_PER_SECOND)
+    assert a.eyes.waits_for_file() && a.picture() == .Some(.Glass)
+}

@@ -8,7 +8,10 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln(USAGE)
             return 64
         }
-        if o.trial != "" { return visual.try_out(o.trial, std.sys.Env.var_non_empty("ES_NO_RULES") is .None) }
+        o.rules = std.sys.Env.var_non_empty("ES_NO_RULES") is .None
+        o.trials = std.sys.Env.var_non_empty("ES_NO_TRIAL") is .None
+        o.seen = std.sys.Env.var_non_empty("ES_SEEN") is .Some(_)
+        if o.trial != "" { return visual.try_out(o.trial, o.rules) }
         run(o)
     }
 }
@@ -20,7 +23,7 @@ struct Lines {
     asks: std.sync.Channel<Ask>
     finds: std.sync.Channel<Found>
     saves: std.sync.Channel<Keep>
-    trials: std.sync.Channel<Trial>
+    trials: std.sync.Channel<Errand>
     tried: std.sync.Channel<Tried>
     /// Which visual is shown or to be added, and what is new with the visuals.
     cares: std.sync.Channel<Care>
@@ -36,7 +39,7 @@ fn Lines.new() -> Lines {
     Lines {
         cmds: std.sync.Channel.new(16), news: std.sync.Channel.new(64), asks: std.sync.Channel.new(128)
         finds: std.sync.Channel.new(256), saves: std.sync.Channel.new(1), over: std.sync.Channel.new(5)
-        trials: std.sync.Channel.new(1), tried: std.sync.Channel.new(1), cares: std.sync.Channel.new(16), shelf: std.sync.Channel.new(16)
+        trials: std.sync.Channel.new(4), tried: std.sync.Channel.new(1), cares: std.sync.Channel.new(16), shelf: std.sync.Channel.new(16)
     }
 }
 
@@ -69,6 +72,8 @@ fn run(o: Options) -> u8
     let folder = place_to_keep(o.session)
     // The hold ends with the program.
     let (last, _) = if folder == "" { (Session { locked: true }, desk.Hold.Unknown) } else { Session.open(folder) }
+    // While another Earshine has the folder, the mark in it is that one's.
+    let marks = if last.locked { "" } else { folder }
     let a = App.new(move last, begun)
     if o.volume is .Some(v) { a.volume = v }
     a.output = found > 0
@@ -79,6 +84,7 @@ fn run(o: Options) -> u8
     let places = visual.find(ours, theirs)
     a.eyes.offer(places)
     if o.visual is .Some(v) { a.eyes.begin(v.0, v.1) }
+    if mark_in(marks) is .Some(m) { a.blame(m.0, m.1) }
     if a.eyes.on && a.eyes.why != "" && a.message == "" { on(mut a, .Shelf { news: [] }) }
     let code: u8 = 0
     scope {
@@ -99,16 +105,24 @@ fn run(o: Options) -> u8
             let _ = l.over.try_send(.Shelf)
         }
         let trier = fork {
-            try_them(l.trials, l.tried)
+            try_them(l.trials, l.tried, marks, o.trials)
             let _ = l.over.try_send(.Trials)
         }
         pass_on(mut a, l)
         if !o.files.is_empty() { begin(mut a, l) }
         code = window(mut a, o, l, line)
         sound.fade_out()
+        let rests = chip_rests()
         if o.report { report(begun) }
+        a.trials.ends(a.eyes, rests)
+        if a.trials.forgets() {
+            // A trial that still runs is not waited for, and neither is what stands behind it.
+            if a.trials.busy() { drop_mark(marks) } else { let _ = l.trials.try_send(.Forget) }
+        }
         // A disk that does not answer must not keep the program alive.
         if !finish(a, l, [.Music, .Finder, .Keeper, .Shelf, .Trials]) { std.sys.Process.exit(code) }
+        // Nor one that holds the graphics chip.
+        if !rests { visual.Gpu.leave(code.to_u32()) }
         let _ = feeder.join_ok()
         let _ = finder.join_ok()
         let _ = keeper.join_ok()
@@ -120,6 +134,17 @@ fn run(o: Options) -> u8
     l.release()
     code
 }
+
+/// Waits for the graphics chip, but not for long. False when it is still at work.
+fn chip_rests() -> bool needs { visual.Gpu, std.tasks.Tasks } {
+    for _ in 0..REST_TRIES {
+        if visual.Gpu.gone() == 1 { return true }
+        std.tasks.sleep(std.time.millis(5)) ?? ()
+    }
+    false
+}
+
+priv const REST_TRIES: u64 = 100
 
 /// Opening the window takes a while. A file that is found at once is heard before that.
 fn begin(mut a: App, l: Lines) needs { sound.Out } {
@@ -188,7 +213,7 @@ fn whole_paths(paths: [str]) -> Vec<str> needs { std.sys.Fs } {
 }
 
 fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, sound.Out, desk.Desk, visual.Gpu }
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.MacUnsafeHost, sound.Out, sound.Use, desk.Desk, visual.Gpu }
 {
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
@@ -206,6 +231,9 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
     let picture: u64 = 0  // the number of the cover the window has
     let paint = Paint.new()
     paint.notes.on = o.report
+    paint.rules = o.rules
+    let said = ""
+    let slow = Slow {}
     let around = Around {}
     let pressed: u64 = 0
     let state = ""
@@ -230,6 +258,7 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             if w.w > 0.0 && w.h > 0.0 { on(mut a, .Size { w: w.w.to_f64(), h: w.h.to_f64() }) }
         }
         around.look(mut a, mut r, sound.Out.now())
+        if o.seen { a.eyes.unseen = [false, false] }
         let ran = (sound.Out.now() - begun).to_f64() / 1.0e9
         if pressed < o.presses.len() && ran >= o.presses[pressed].0 {
             let key = o.presses[pressed].1.clone()
@@ -242,7 +271,13 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
                 told = sound.Out.now()
                 let at = sound.Out.heard(told)
                 if at >= 0 { say("clock ${told} ${at} ${sound.Out.rate()}") }
+                say("memory ${(sound.Use.memory().to_f64() / 1048576.0).to_u64()} MB")
             }
+            if a.note() != said {
+                said = a.note()
+                if said != "" { say("says: ${said}") }
+            }
+            if ran > 1.0 { slow.turn((sound.Out.now() - passed).to_f64() / 1.0e6, a.eyes.id) }
             let new = "${where_all_is(a, r)}; ${paint.notes.size()}"
             if new != state { say("${std.f64.floor(ran * 100.0) / 100.0} s: ${new}") }
             state = new
@@ -298,7 +333,8 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
         pass_on(mut a, l)
         // Nothing is drawn while nothing shown has changed. What is dragged scrolls as smoothly as the screen can.
         paint.turn(mut a, mut r, sound.Out.now())
-        if a.trials.start() is .Some(t) { let _ = l.trials.try_send(move t) }
+        if a.trials.forgets() { let _ = l.trials.try_send(.Forget) }
+        if a.trials.start() is .Some(it) { let _ = l.trials.try_send(.Try { it }) }
         if a.stale() {
             r.invalidate(.Main)
             if r.is_open(.Visual) { r.invalidate(.Visual) }
@@ -319,13 +355,24 @@ fn window(mut a: App, o: Options, l: Lines, line: std.sync.Mutex<sound.Timeline>
             if o.scroll { say(evenly(frames)) }
             if o.report { say("visual ${a.eyes.id}: ${paint.shown} pictures, ${(paint.took / std.num.max<u64>(paint.shown, 1)).to_f64() / 1.0e6} ms each on the graphics chip. ${a.eyes.why}${a.eyes.broken}")
                 if paint.notes.scripts() != "" { say(paint.notes.scripts()) }
-                say(paint.notes.told()) }
+                say(paint.notes.told())
+                say("longest turns of the window: ${std.text.join([t.1.clone() for t in slow.worst], ", ")}") }
             paint.close(mut a, mut r)
             return 0
         }
     }
     paint.close(mut a, mut r)
     0
+}
+
+/// For the report: the longest turns of the window's loop. A key that is pressed waits that long at most.
+struct Slow { worst: Vec<(f64, str)> = [] }
+
+fn Slow.turn(mut s: Slow, ms: f64, id: str) {
+    if s.worst.len() == 5 && ms <= s.worst[4].0 { return }
+    s.worst.push((ms, "${std.f64.round(ms)} ms (${id})"))
+    s.worst.sort_by(|a: (f64, str), b: (f64, str)| if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal })
+    if s.worst.len() > 5 { let _ = try s.worst.pop() }
 }
 
 fn button_of(key: str) -> Button {

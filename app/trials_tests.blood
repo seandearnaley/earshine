@@ -53,3 +53,166 @@ test "an answer to an old wish is not taken" {
     assert t.next(Tried { it: Trial { id: "a", folder: "/v/a", stamp: 1 }, how: .Refused { why: "x" } }) == .None
     assert (t.start() ?? Trial { id: "", folder: "", stamp: 0 }).stamp == 2
 }
+
+// ------------------------------------------------------------------ the mark
+
+fn stranger(id: str, stamp: u64) -> visual.Place { visual.Place { id: id.clone(), folder: "/v/${id}", ours: false, stamp } }
+
+/// Plays, with two strangers and one of ours, and the first stranger is wanted.
+fn with_strangers() -> App {
+    let a = full(3)
+    let corona = places_named(["corona"])
+    a.eyes.offer([stranger("ripples", 7), corona[0].clone(), stranger("spark", 1)])
+    a
+}
+
+/// The trial of the one that is wanted ends well, and it is shown.
+fn goes_well(mut a: App, name: str) {
+    let p = a.eyes.shown() ?? stranger("", 0)
+    a.trials.ask(p.id, p.folder, p.stamp)
+    let t = a.trials.start() ?? Trial { id: "", folder: "", stamp: 0 }
+    on(mut a, .Tried { it: Tried { it: t, how: .Fine } })
+    on(mut a, .Chip { news: .Ready { name: name.clone() } })
+}
+
+test "the mark is a file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let f = dir.path().clone()
+        let none = mark_in(f)
+        write_mark(f, "a b – 波", 18446744073709551615)
+        let some = mark_in(f)
+        write_mark(f, "b", 2)
+        let other = mark_in(f)
+        drop_mark(f)
+        let gone = mark_in(f)
+        drop_mark(f)
+        // Without a folder there is none, and rubbish is none.
+        write_mark("", "b", 2)
+        let bare = mark_in("")
+        write_text("${f}/${MARK}", "what is this")
+        let odd = mark_in(f)
+        let all = (std.sys.Fs.list(f) ?? []).len()
+        std.r#test.TempDir.close(move dir)?
+        assert none == .None && some == .Some(("a b – 波", 18446744073709551615u64)) && other == .Some(("b", 2u64))
+        assert gone == .None && bare == .None && odd == .None && all == 1
+    }
+}
+
+test "the mark is there before the graphics chip gets it, and goes when all is well" {
+    let a = with_strangers()
+    assert !a.trials.passed("ripples", 7)
+    goes_well(mut a, "Ripples")
+    assert a.trials.passed("ripples", 7) && a.trials.start() == .None && !a.trials.forgets()
+    // Nine seconds of pictures are not enough, and neither is a pause.
+    a.eyes.ran = 9.0
+    hold(mut a, 60 * TICKS_PER_SECOND)
+    assert !a.trials.forgets()
+    a.eyes.ran = 10.0
+    hold(mut a, 1)
+    assert a.trials.forgets() && !a.trials.forgets()
+    // From now on it has to be written again, but not tried again.
+    assert !a.trials.passed("ripples", 7)
+    a.trials.ask("ripples", "/v/ripples", 7)
+    assert a.trials.start() == .Some(Trial { id: "ripples", folder: "/v/ripples", stamp: 7, known: true })
+}
+
+test "the mark goes when another one is shown, or none" {
+    let keys: [u32; 2] = ['x', 'l']
+    for key in keys {
+        let a = with_strangers()
+        goes_well(mut a, "Ripples")
+        tap(mut a, key)
+        hold(mut a, 1)
+        assert a.trials.forgets()
+    }
+}
+
+test "a visual that ended Earshine is not shown again by itself" {
+    let a = with_strangers()
+    a.blame("ripples", 7)
+    assert a.eyes.broken == "Earshine ended while ripples was shown. Press X for another. Saving its file tries it again."
+    assert a.eyes.waits_for_file() && !a.paints() && a.picture() == .Some(.Glass) && a.trials.blames(a.eyes)
+    hold(mut a, 60 * TICKS_PER_SECOND)
+    // And at the next start it is the same.
+    assert a.eyes.waits_for_file() && !a.trials.forgets() && a.trials.blames(a.eyes)
+    tap(mut a, 'x')
+    assert a.eyes.id == "corona" && a.eyes.broken == "" && !a.trials.blames(a.eyes)
+    hold(mut a, 1)
+    assert a.trials.forgets()
+    // Another one than the one that would be shown is not spoken of.
+    let b = with_strangers()
+    b.blame("spark", 1)
+    assert b.eyes.broken == "" && !b.trials.blames(b.eyes)
+    hold(mut b, 1)
+    assert b.trials.forgets()
+}
+
+test "saving its file gives it another chance" {
+    let a = with_strangers()
+    a.blame("ripples", 7)
+    on(mut a, .Shelf { news: [News.Changed { place: stranger("ripples", 8) }] })
+    assert !a.eyes.waits_for_file() && !a.trials.passed("ripples", 8)
+    hold(mut a, 1)
+    assert a.trials.forgets()
+    goes_well(mut a, "Ripples")
+    assert a.eyes.broken == "" && a.picture() == .Some(.Glass)
+    // Its file was changed while Earshine was closed.
+    let b = with_strangers()
+    b.blame("ripples", 6)
+    assert b.eyes.broken == ""
+}
+
+test "a person may ask for it all the same" {
+    let a = with_strangers()
+    a.blame("ripples", 7)
+    tap(mut a, 'l')
+    tap(mut a, 'l')
+    assert a.eyes.id == "ripples" && !a.eyes.waits_for_file() && a.picture() == .Some(.Glass)
+}
+
+test "a normal end takes the mark away" {
+    let a = with_strangers()
+    goes_well(mut a, "Ripples")
+    a.trials.ends(a.eyes, true)
+    assert a.trials.forgets()
+    // While the chip is still at work on its picture, nobody knows how that ends.
+    let b = with_strangers()
+    goes_well(mut b, "Ripples")
+    b.trials.ends(b.eyes, false)
+    assert !b.trials.forgets()
+    // And what ended Earshine the last time was not shown since.
+    let c = with_strangers()
+    c.blame("ripples", 7)
+    c.trials.ends(c.eyes, true)
+    assert !c.trials.forgets()
+    let d = with_strangers()
+    d.trials.ends(d.eyes, true)
+    assert !d.trials.forgets()
+}
+
+test "the mark is written for a visual that went well, and for no other" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let f = dir.path().clone()
+        let asks: std.sync.Channel<Errand> = std.sync.Channel.new(4)
+        let answers: std.sync.Channel<Tried> = std.sync.Channel.new(4)
+        let marks: Vec<Option<(str, u64)>> = []
+        scope {
+            let t = fork { try_them(asks, answers, f, true) }
+            // One that is known is not tried again. The other one is no visual at all.
+            for e in [Errand.Try { it: Trial { id: "a", folder: "/v/a", stamp: 3, known: true } }, .Forget, .Try { it: Trial { id: "b", folder: "/v/b", stamp: 1 } }] {
+                let waits = e is .Try { .. }
+                let _ = asks.send(e.clone())
+                if waits { let _ = answers.recv_timeout(20000000000) } else { std.tasks.sleep(std.time.millis(200)) ?? () }
+                marks.push(mark_in(f))
+            }
+            asks.close()
+            let _ = t.join_ok()
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move answers)
+        std.r#test.TempDir.close(move dir)?
+        assert marks == [.Some(("a", 3u64)), .None, .None]
+    }
+}

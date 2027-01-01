@@ -2,6 +2,10 @@
 # Visuals that try to do harm. The same on every system (Git Bash on Windows).
 #   tools/bad.sh make FOLDER        writes them there, a folder each
 #   tools/bad.sh try PROGRAM [NAME...]  has Earshine try each of them, or those named, without the rules for their text
+#   tools/bad.sh play PROGRAM SONG [NAME...]  plays the song silently and shows each of them for 6 s, and then again for 2 s, all in
+#                                   one run. Then it tells how each went, and how the music, the keys and the memory did
+# ES_SEEN=1 draws with play even where the system says that the window is hidden, as behind a locked screen.
+# RULES= keeps the rules with try, ES_NO_RULES=1 turns them off with play.
 set -eu
 S='fn shade(uv: vec2f, px: vec2f) -> vec4f {'
 
@@ -75,6 +79,44 @@ try() {
   done
   echo "longest ${worst}s"
   rm -rf "$to"
+}
+
+play() {
+  program=$1 song=$2; shift 2
+  top=$(mktemp -d)
+  make "$top/all"
+  mkdir "$top/v" "$top/session"
+  n=2
+  for d in "$top"/all/*/; do
+    name=$(basename "$d")
+    [ $# = 0 ] || case " $* " in *" $name "*) ;; *) continue ;; esac
+    mv "$d" "$top/v/"
+    n=$((n + 1))
+  done
+  # Ours are among them, and it starts with the first of those. Two rounds, 6 s and then 2 s each, and no visual after each round.
+  press= at=6 i=1
+  while [ $i -lt $n ]; do press="$press$at:x," at=$((at + 6)) i=$((i + 1)); done
+  press="$press$at:l,$((at + 6)):l," at=$((at + 8)) i=0
+  while [ $i -lt $n ]; do press="$press$at:x," at=$((at + 2)) i=$((i + 1)); done
+  press="$press$at:l"
+  i=0; while [ $i -le $((at / 60 + 1)) ]; do set -- "$@" "$song"; i=$((i + 1)); done
+  while [ $# -gt $i ]; do shift; done
+  code=0
+  "$program" "$@" --volume 0 --session "$top/session" --visuals "$top/v" --visual "glass:beam" --press "$press" --report --seconds $((at + 7)) > "$top/out.txt" 2>&1 || code=$?
+  tr -d '\r' < "$top/out.txt" | awk '
+    / s: (Spot|no picture)/ { split($0, p, " s: "); rest = p[2]; off = rest ~ /^no picture/; sub(/^(Spot\.[A-Za-z]*|no picture) /, "", rest)
+                    id = rest; sub(/ .*/, "", id); if (id != last) { show(); last = id; why = "" }
+                    if (rest ~ / broken: /) { why = rest; sub(/.* broken: /, "", why); sub(/; player.*/, "", why) } }
+    /^says: /     { if ($0 ~ /nothing to play sound/) silent = 1; else if (why == "") why = substr($0, 7) }
+    /^memory /    { mem = $2; if (mem > most) most = mem; if (off) rest_mem[rounds + 1] = mem; else if (was) rounds++; was = off }
+    /^gaps|^longest/ { tell = tell $0 "\n" }
+    function show() { if (last != "" && !(last in told)) { told[last] = 1; printf "%-12s %4s MB  %s\n", last, mem, substr(why == "" ? "shown" : why, 1, 150) } }
+    END { show(); printf "%smemory without a visual: %s MB after the first round, %s after the second, %s at most\n", tell, rest_mem[1], rest_mem[2], most
+          if (silent) print "THERE WAS NO SOUND DEVICE, so gaps mean nothing" }'
+  echo "exit $code$([ -e "$top/session/visual.trying" ] && echo ', THE MARK IS STILL THERE')"
+  [ $code = 0 ] || tail -5 "$top/out.txt"
+  [ -z "${KEEP:-}" ] || cp "$top/out.txt" "$KEEP"
+  rm -rf "$top"
 }
 
 "$@"

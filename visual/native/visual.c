@@ -166,9 +166,11 @@ typedef struct { WGPURenderPipeline visual, finish; WGPUComputePipeline guard; }
 
 static atomic_int opening = -1, loading = -1; // -1: never asked
 static atomic_int lost;
-static int is_open, with_pixels, none;
-static Thread open_thread, load_thread;
-static int open_joined, load_joined;
+static atomic_int closing; // 1: at work, 2: done, and its thread is still to be joined
+static atomic_int stuck;   // for tests: the chip never answers
+static int is_open, with_pixels, none, close_threaded;
+static Thread open_thread, load_thread, close_thread;
+static int open_joined = 1, load_joined = 1;
 static char err[4096];
 
 static WGPUInstance inst;
@@ -196,6 +198,7 @@ static int deep_at;
 static int fresh; // another visual: it must not find what the one before it kept
 static uint32_t deep_w, deep_h;
 static Shot *shots[3];
+static int sent_out; // answers from the chip that are still to come, for all of them
 static uint64_t serial;
 
 static WGPUStringView sv(const char *s) { return (WGPUStringView){s, strlen(s)}; }
@@ -379,6 +382,7 @@ static RUNS open_run(void *x) {
 }
 
 uint32_t es_vis_open(uint32_t pixels) {
+    if (!es_vis_gone()) return WORKING;
     if (atomic_load(&opening) < 0) {
         err[0] = 0;
         with_pixels = pixels != 0;
@@ -465,6 +469,7 @@ static RUNS load_run(void *x) {
 }
 
 uint32_t es_vis_loaded(void) {
+    if (atomic_load(&closing)) return 0;
     int is = atomic_load(&loading);
     if (is == WORKING || is < 0) return 0;
     if (!load_joined) {
@@ -478,7 +483,7 @@ uint32_t es_vis_loaded(void) {
 }
 
 uint32_t es_vis_load(const char *wgsl, size_t bytes) {
-    if (atomic_load(&loading) == WORKING) return 0;
+    if (atomic_load(&closing) || atomic_load(&loading) == WORKING) return 0;
     es_vis_loaded(); // take over the one before
     load_joined = 1;
     if (!is_open || !(load_text = malloc(bytes ? bytes : 1))) { atomic_store(&loading, FAILED); return 1; }
@@ -581,6 +586,7 @@ static void shot_leave(Shot **at) {
 }
 
 static void answered(Shot *s) {
+    sent_out--;
     if (--s->waits) return;
     if (s->orphan) { shot_free(s); return; }
     s->state = READY;
@@ -613,6 +619,7 @@ static void read_back(Shot *s, WGPUBuffer b, uint64_t n, WGPUBufferMapCallback t
     i.callback = then;
     i.userdata1 = s;
     s->waits++;
+    sent_out++;
     wgpuBufferMapAsync(b, WGPUMapMode_Read, 0, n, i);
 }
 
@@ -732,11 +739,18 @@ static void values(WGPUBuffer b, const uint8_t *from, size_t n, size_t room) {
     if (n) wgpuQueueWriteBuffer(queue, b, 0, from, n & ~(size_t)3);
 }
 
+// Takes in what the chip has answered. 0 when there is nothing to go on with.
+static int listen(void) {
+    if (atomic_load(&stuck)) return 0;
+    wgpuDevicePoll(dev, 0, NULL);
+    return !atomic_load(&lost);
+}
+
 uint32_t es_vis_draw(uint32_t w, uint32_t h, const uint8_t *frame, size_t frame_n, const uint8_t *sound, size_t sound_n,
                      const uint8_t *params, size_t params_n, uint64_t tag) {
     if (!is_open || atomic_load(&lost) || !w || !h || w > 8192 || h > 8192) return 0;
     if (!use.visual) return 0;
-    wgpuDevicePoll(dev, 0, NULL);
+    if (!listen()) return 0;
     if (w != deep_w || h != deep_h) resize(w, h);
     Shot *s = NULL;
     for (int i = 0; i < 3 && !s; i++) if (shots[i] && shots[i]->state == FREE) s = shots[i];
@@ -779,6 +793,7 @@ uint32_t es_vis_draw(uint32_t w, uint32_t h, const uint8_t *frame, size_t frame_
     s->sent = now_ns();
     s->took = 0;
     s->state = BUSY;
+    sent_out++;
     s->waits = 1; // so that an answer that comes at once does not finish it too early
     wgpuQueueSubmit(queue, 1, &cb);
     wgpuCommandBufferRelease(cb);
@@ -787,6 +802,7 @@ uint32_t es_vis_draw(uint32_t w, uint32_t h, const uint8_t *frame, size_t frame_
     di.callback = on_done;
     di.userdata1 = s;
     s->waits++;
+    sent_out++;
     wgpuQueueOnSubmittedWorkDone(queue, di);
     if (s->stamps) read_back(s, s->stamps_here, 16, on_stamps);
     if (with_pixels) read_back(s, s->bytes, (uint64_t)s->stride * h, on_bytes);
@@ -804,7 +820,7 @@ static void hand_back(Shot *s) {
 
 uint64_t es_vis_newest(uint64_t *tag, uint32_t *w, uint32_t *h, uint64_t *took_ns) {
     if (!is_open || atomic_load(&lost)) return 0;
-    wgpuDevicePoll(dev, 0, NULL);
+    if (!listen()) return 0;
     Shot *best = NULL;
     for (int i = 0; i < 3; i++) if (shots[i] && shots[i]->state == READY && (!best || shots[i]->serial > best->serial)) best = shots[i];
     if (!best) return 0;
@@ -840,16 +856,32 @@ uint64_t es_vis_pixels(uint8_t *rgba, size_t bytes) {
     return 0;
 }
 
-uint32_t es_vis_lost(void) { return (uint32_t)atomic_load(&lost); }
+uint32_t es_vis_lost(void) { return !atomic_load(&closing) && atomic_load(&lost); }
 
-void es_vis_close(void) {
-    if (atomic_load(&opening) >= 0 && !open_joined) { thread_join(open_thread); open_joined = 1; }
-    if (atomic_load(&loading) >= 0 && !load_joined) { thread_join(load_thread); load_joined = 1; }
+#define GIVE_UP_NS 10000000000u
+#define GONE_NS 1000000000u // a chip that is lost answers soon, or never
+
+// What the chip still has to answer is waited for here, on a thread of its own: a picture can take seconds, and some never come.
+static RUNS close_run(void *x) {
+    (void)x;
+    if (!open_joined) { thread_join(open_thread); open_joined = 1; }
+    if (!load_joined) { thread_join(load_thread); load_joined = 1; }
     free(load_text);
     load_text = NULL;
+    int back = 1;
     if (dev) {
+        uint64_t began = now_ns();
+        while (atomic_load(&stuck) || sent_out > 0) {
+            if (!atomic_load(&stuck)) wgpuDevicePoll(dev, 0, NULL);
+            uint64_t took = now_ns() - began;
+            if (took > (atomic_load(&lost) ? GONE_NS : GIVE_UP_NS)) { back = 0; break; }
+            nap();
+        }
+    }
+    // What the chip may still be working on must not be taken from it: the library would end the program. Then all of it stays
+    // where it is, and the next one is opened beside it.
+    if (dev && back) {
         for (int i = 0; i < 3; i++) shot_leave(&shots[i]);
-        wgpuDevicePoll(dev, 1, NULL); // so that every answer still finds its picture
         drop_pipes(&use);
         drop_pipes(&made);
         drop_view(&carry);
@@ -873,8 +905,16 @@ void es_vis_close(void) {
         wgpuQueueRelease(queue);
         wgpuDeviceRelease(dev);
     }
-    if (adapter) wgpuAdapterRelease(adapter);
-    if (inst) wgpuInstanceRelease(inst);
+    if (back) {
+        if (adapter) wgpuAdapterRelease(adapter);
+        if (inst) wgpuInstanceRelease(inst);
+    }
+    for (int i = 0; i < 3; i++) shots[i] = NULL;
+    for (int i = 0; i < 2; i++) { deep[i] = NULL; deep_view[i] = NULL; look_group[i] = guard_group[i] = finish_group[i] = NULL; }
+    use = made = (Pipes){0};
+    carry = v_heard = v_past = NULL;
+    t_heard = t_past = NULL;
+    u_frame = u_sound = u_params = u_script = b_guard = NULL;
     s_smooth = NULL;
     look_pipes = guard_pipes = finish_pipes = NULL;
     look_layout = guard_layout = finish_layout = NULL;
@@ -882,12 +922,36 @@ void es_vis_close(void) {
     dev = NULL;
     adapter = NULL;
     inst = NULL;
+    sent_out = 0;
     deep_w = deep_h = 0;
     deep_at = 0;
+    atomic_store(&closing, 2);
+    return 0;
+}
+
+uint32_t es_vis_gone(void) {
+    if (atomic_load(&closing) == 1) return 0;
+    if (atomic_load(&closing) == 2) {
+        if (close_threaded) thread_join(close_thread);
+        atomic_store(&opening, -1);
+        atomic_store(&loading, -1);
+        atomic_store(&lost, 0);
+        atomic_store(&closing, 0);
+    }
+    return 1;
+}
+
+void es_vis_close(void) {
+    if (!es_vis_gone() || atomic_load(&opening) < 0) return;
     is_open = 0;
-    atomic_store(&opening, -1);
-    atomic_store(&loading, -1);
-    atomic_store(&lost, 0);
+    atomic_store(&closing, 1);
+    close_threaded = thread_start(&close_thread, close_run);
+    if (!close_threaded) close_run(NULL);
+}
+
+void es_vis_leave(uint32_t code) {
+    fflush(NULL);
+    leave((int)code);
 }
 
 void es_vis_library(const uint8_t *path, size_t bytes) {
@@ -900,3 +964,5 @@ void es_vis_library(const uint8_t *path, size_t bytes) {
 }
 void es_vis_fake_none(uint32_t on) { none = on != 0; }
 void es_vis_fake_lost(void) { atomic_store(&lost, 1); }
+void es_vis_fake_stuck(uint32_t on) { atomic_store(&stuck, on != 0); }
+void es_vis_fake_reset(void) { if (is_open) wgpuDeviceDestroy(dev); }

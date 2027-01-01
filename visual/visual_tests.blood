@@ -66,7 +66,7 @@ test "mistakes name their line" {
         let text: Vec<u8> = Vec.filled(4096, 0)
         let n = Gpu.error(mut text)
         said = v.complaint(std.text.from_utf8_lossy(text[0..n]))
-        Gpu.close()
+        shut()
         assert said.starts_with("Line 7: ") && said.contains("colr")
     }
 }
@@ -126,7 +126,7 @@ test "every signal arrives" {
         if !painted(body) { return () }
         let g = Given.new()
         let p = seen(mut g, s, 5.0, 16 * names.len().to_u32(), 32, false)
-        Gpu.close()
+        shut()
         for i in 0..names.len() {
             let got = part(p, i * 16, 0, 16, 32)
             assert (got - want[i]).abs() < 1.0 / 255.0
@@ -153,7 +153,7 @@ test "the past moves by time, not by pictures" {
     provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
         if !painted("fn shade(uv: vec2f, px: vec2f) -> vec4f { return show(band_past(0.5, uv.x * 2.5)); }") { return () }
         let (a, b, c) = (age(60.0), age(144.0), age(23.0))
-        Gpu.close()
+        shut()
         assert (a - 1.0).abs() < 0.012 && (b - 1.0).abs() < 0.012 && (c - 1.0).abs() < 0.03
     }
 }
@@ -182,7 +182,7 @@ test "trails last equally long" {
             let x = left(rate, drop)
             assert (x - real).abs() < 0.004
         }
-        Gpu.close()
+        shut()
     }
 }
 
@@ -203,7 +203,7 @@ test "a visual keeps a number of its own, and knows how much time went by" {
             assert (part(p, 0, 0, 16, 32) - 0.8).abs() < 0.01
             assert part(p, 48, 0, 16, 32) > 0.5
         }
-        Gpu.close()
+        shut()
     }
 }
 
@@ -237,7 +237,7 @@ fn film(body: str, seconds: u64, calm: bool) -> (Vec<f64>, Vec<f64>) needs { Gpu
         a.push(l)
         b.push(r)
     }
-    Gpu.close()
+    shut()
     (a, b)
 }
 
@@ -298,7 +298,7 @@ fn film_part(body: str, seconds: u64, x: u64, y: u64) -> Vec<f64> needs { Gpu, s
         for j in y..y + 10 { for k in x..x + 10 { sum += of(p.rgba[(j * 40 + k) * 4 + 1]) } }
         out.push(sum / 100.0)
     }
-    Gpu.close()
+    shut()
     out
 }
 
@@ -334,7 +334,7 @@ test "a visual begins with nothing, whatever was there before" {
         assert part(seen(mut g, s, 0.3, 32, 32, false), 8, 8, 16, 16) > 0.5
         assert made(v.wgsl) == 1
         assert part(seen(mut g, s, 0.4, 48, 48, false), 8, 8, 16, 16) < 0.01
-        Gpu.close()
+        shut()
     }
 }
 
@@ -380,7 +380,7 @@ test "nonsense numbers stay off the screen" {
         let s = ears.Signals.new()
         let p = seen(mut g, s, 0.0, 64, 64, false)
         for i in 1..5 { p = seen(mut g, s, i.to_f64() / 60.0, 64, 64, false) }
-        Gpu.close()
+        shut()
         let right = part(p, 40, 8, 16, 48) * 0.7
         assert (right - 0.485).abs() < 0.01
     }
@@ -398,7 +398,7 @@ test "the visuals that come with Earshine" {
             assert !v.name.is_empty() && !v.about.is_empty()
             assert made(v.wgsl) == 1
         }
-        Gpu.close()
+        shut()
         assert find("no such folder", "").is_empty()
     }
 }
