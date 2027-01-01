@@ -1,0 +1,282 @@
+/// Plays an edit as if it were a file: it puts the pieces together, sets how loud they are, and hides the seams.
+namespace sound
+
+pub const SEAM_MS: f64 = 5.0
+
+/// Reading goes by stretches of a second, and the last ones are kept: tiny pieces that lie close together need no jump in the
+/// file, which can take Windows 16 ms.
+priv const KEPT: u64 = 8
+priv const OPEN: u64 = 2
+
+/// A file being read. `raw` are its own frames from `raw_at` on, when they still have to be converted to the edit's rate.
+priv struct Reading {
+    file: u64
+    src: u64
+    rate: u32
+    next: u64 = 0      // the frame the next read gives
+    bank: audio.PolyphaseResampler
+    raw: Vec<f32> = []
+    raw_at: u64 = 0
+    used: u64 = 0
+}
+
+/// Second `k` of a file, at the edit's rate. Shorter at the file's end.
+priv struct Stretch { file: u64, k: u64, stereo: Vec<f32>, used: u64 }
+
+pub struct Reel {
+    priv take: core.Take
+    priv starts: Vec<u64>    // where each piece begins
+    priv len: u64
+    priv at: u64 = 0
+    priv i: u64 = 0          // the piece at `at`
+    priv seam: u64           // how long one is
+    priv files: Vec<Reading> = []
+    priv kept: Vec<Stretch> = []
+    priv clock: u64 = 0      // counts uses, to know what was not needed for the longest time
+    priv why: str = ""
+}
+
+pub fn Reel.open(move take: core.Take) -> Reel {
+    let starts: Vec<u64> = []
+    let len: u64 = 0
+    for p in take.pieces {
+        starts.push(len)
+        len += p.len
+    }
+    let seam = std.f64.round(SEAM_MS * 0.001 * take.rate.to_f64()).to_u64()
+    Reel { take: move take, starts, len, seam }
+}
+
+pub fn Reel.len(r: Reel) -> u64 { r.len }
+pub fn Reel.rate(r: Reel) -> u32 { r.take.rate }
+/// Why it gives no more, or empty.
+pub fn Reel.why(r: Reel) -> str { r.why.clone() }
+
+pub fn Reel.seek(mut r: Reel, frame: u64) {
+    r.at = std.num.min<u64>(frame, r.len)
+    r.i = 0
+    while r.i + 1 < r.starts.len() && r.starts[r.i + 1] <= r.at { r.i += 1 }
+}
+
+pub fn Reel.close(mut r: Reel) needs { Source } {
+    for f in r.files { Source.close(f.src) }
+    r.files = []
+    r.kept = []
+}
+
+/// Frames read; 0 at the end, or when `why` says something.
+pub fn Reel.read(mut r: Reel, mut stereo: [f32]) -> u64 needs { Source } {
+    let want = stereo.len() / 2
+    let got: u64 = 0
+    while got < want && r.at < r.len && r.why == "" {
+        while r.at >= r.starts[r.i] + r.take.pieces[r.i].len { r.i += 1 }
+        let (i, last) = (r.i, r.take.pieces.len() - 1)
+        let off = r.at - r.starts[i]
+        let len = r.take.pieces[i].len
+        let (before, head) = if i == 0 { (0u64, if r.take.pieces[0].from > 0 { std.num.min<u64>(r.seam, len / 2) } else { 0u64 }) } else { r.halves(i - 1) }
+        let (tail, after) = if i == last {
+            let p = r.take.pieces[i]
+            (if p.from + p.len < r.take.files[p.file].frames { std.num.min<u64>(r.seam, len / 2) } else { 0u64 }, 0u64)
+        } else { r.halves(i) }
+        let n: u64 = want - got
+        if off < head {
+            n = std.num.min<u64>(n, head - off)
+            let now = r.run(i, off.to_i64(), n)
+            let old = if i > 0 { r.run(i - 1, (r.take.pieces[i - 1].len + off).to_i64(), n) } else { [] }
+            blend(mut stereo, got, old, now, before + off, before + head)
+        } else if off >= len - tail {
+            let k = off - (len - tail)
+            n = std.num.min<u64>(n, tail - k)
+            let old = r.run(i, off.to_i64(), n)
+            let now = if i < last { r.run(i + 1, off.to_i64() - len.to_i64(), n) } else { [] }
+            blend(mut stereo, got, old, now, k, tail + after)
+        } else {
+            n = std.num.min<u64>(n, len - tail - off)
+            let body = r.run(i, off.to_i64(), n)
+            for k in 0..body.len() { stereo[got * 2 + k] = body[k] }
+        }
+        if r.why != "" { break }
+        got += n
+        r.at += n
+    }
+    got
+}
+
+/// How long the seam between piece `i` and the next one is, before the cut and behind it. No piece gives more than half of itself.
+priv fn Reel.halves(r: Reel, i: u64) -> (u64, u64) {
+    if r.take.pieces[i].goes_on(r.take.pieces[i + 1]) { return (0, 0) }
+    (std.num.min<u64>(r.seam / 2, r.take.pieces[i].len / 2), std.num.min<u64>(r.seam - r.seam / 2, r.take.pieces[i + 1].len / 2))
+}
+
+/// From `old` to `now` in a straight line. Frame 0 of them is frame `k` of a seam of `all`. An empty one is silence.
+priv fn blend(mut stereo: [f32], to: u64, old: [f32], now: [f32], k: u64, all: u64) {
+    let n = std.num.max<u64>(old.len(), now.len()) / 2
+    for i in 0..n {
+        let g = ((k + i).to_f32() + 0.5) / all.to_f32()
+        for side in 0..2u64 {
+            let a = if old.len() > 0 { old[i * 2 + side] * (1.0 - g) } else { 0.0 }
+            let b = if now.len() > 0 { now[i * 2 + side] * g } else { 0.0 }
+            stereo[(to + i) * 2 + side] = a + b
+        }
+    }
+}
+
+/// `n` frames of piece `i` from its frame `off` on, as loud as they should be. Around the piece the file goes on, if there is more.
+priv fn Reel.run(mut r: Reel, i: u64, off: i64, n: u64) -> Vec<f32> needs { Source } {
+    let p = r.take.pieces[i].clone()
+    let out = r.fetch(p.file, p.from.to_i64() + off, n)
+    if p.gain == 1.0 && p.fades.len() == 0 { return out }
+    for k in 0..n {
+        let l = level_near(p, off + k.to_i64()).to_f32()
+        out[k * 2] *= l
+        out[k * 2 + 1] *= l
+    }
+    out
+}
+
+/// As `Piece.level`, and around the piece as if its fades began earlier and went on.
+priv fn level_near(p: core.Piece, i: i64) -> f64 {
+    let l = p.gain.to_f64()
+    for f in p.fades {
+        let at = f.at.to_i64() + i
+        let k: u64 = if at < 0 { 0 } else { std.num.min<u64>(at.to_u64(), f.all - 1) }
+        l *= core.Fade { at: 0, all: f.all, out: f.out }.level(k)
+    }
+    l
+}
+
+/// `n` frames of a file at the edit's rate. Silence where it has none.
+priv fn Reel.fetch(mut r: Reel, file: u64, at: i64, n: u64) -> Vec<f32> needs { Source } {
+    let out: Vec<f32> = Vec.with_capacity(n * 2)
+    let second = r.take.rate.to_u64()
+    let x = at
+    let end = at + n.to_i64()
+    while x < end {
+        if x < 0 {
+            out.push(0.0)
+            out.push(0.0)
+            x += 1
+            continue
+        }
+        let k = x.to_u64() / second
+        let .Some(s) = r.stretch(file, k) else { return out }
+        let from = x.to_u64() - k * second
+        let to = std.num.min<u64>(second, (end - x).to_u64() + from)
+        let there = std.num.min<u64>(to, r.kept[s].stereo.len() / 2)
+        for i in from * 2..there * 2 { out.push(r.kept[s].stereo[i]) }
+        for _ in std.num.max<u64>(from, there)..to {
+            out.push(0.0)
+            out.push(0.0)
+        }
+        x += (to - from).to_i64()
+    }
+    out
+}
+
+/// Where in `kept` second `k` of a file is. None when the file cannot be read.
+priv fn Reel.stretch(mut r: Reel, file: u64, k: u64) -> Option<u64> needs { Source } {
+    r.clock += 1
+    for i in 0..r.kept.len() {
+        if r.kept[i].file == file && r.kept[i].k == k {
+            r.kept[i].used = r.clock
+            return .Some(i)
+        }
+    }
+    let .Some(f) = r.reading(file) else { return .None }
+    let stereo = r.files[f].second(k, r.take.rate)
+    let fresh = Stretch { file, k, stereo, used: r.clock }
+    if r.kept.len() < KEPT {
+        r.kept.push(move fresh)
+        return .Some(r.kept.len() - 1)
+    }
+    let old: u64 = 0
+    for i in 0..r.kept.len() { if r.kept[i].used < r.kept[old].used { old = i } }
+    r.kept[old] = move fresh
+    .Some(old)
+}
+
+/// Where in `files` a file is, opened when it is not.
+priv fn Reel.reading(mut r: Reel, file: u64) -> Option<u64> needs { Source } {
+    for i in 0..r.files.len() {
+        if r.files[i].file == file {
+            r.files[i].used = r.clock
+            return .Some(i)
+        }
+    }
+    if r.files.len() == OPEN {
+        let old: u64 = if r.files[0].used < r.files[1].used { 0 } else { 1 }
+        Source.close(r.files[old].src)
+        let _ = r.files.remove(old) catch { _ => return .None }
+    }
+    let rate: u32 = 0
+    let frames: u64 = 0
+    let src = Source.open(std.bytes.of_str(r.take.files[file].path), mut rate, mut frames)
+    if src == 0 {
+        r.why = source_error()
+        return .None
+    }
+    r.files.push(Reading { file, src, rate, bank: audio.PolyphaseResampler.new(rate, r.take.rate), used: r.clock })
+    .Some(r.files.len() - 1)
+}
+
+/// Second `k` of the file at `rate`.
+priv fn Reading.second(mut f: Reading, k: u64, rate: u32) -> Vec<f32> needs { Source } {
+    let n = rate.to_u64()
+    if f.rate == rate {
+        if !f.go(k * n) { return [] }
+        return f.some(n)
+    }
+    // Every frame is made from the same ones of the file, whichever second is asked for first: `base` is a place that
+    // both rates have.
+    let r = f.rate.to_u64()
+    let both = common(r, n)
+    let (up, down) = (n / both, r / both)
+    let wide = 50 * std.num.max<u64>(1, r / n + 1)   // the filter looks this far to both sides
+    let first = k * n
+    let blocks = first / up
+    let back = wide / down + 1
+    blocks = if blocks > back { blocks - back } else { 0 }
+    let (base, src_base) = (blocks * up, blocks * down)
+    let src_end = (first + n) * r / n + wide
+    let have = f.raw.len() / 2
+    if src_base >= f.raw_at && src_base <= f.raw_at + have && f.next == f.raw_at + have {
+        f.raw = f.raw[(src_base - f.raw_at) * 2..f.raw.len()].to_vec()
+    } else {
+        f.raw = []
+        if !f.go(src_base) { return [] }
+    }
+    f.raw_at = src_base
+    let held = f.raw.len() / 2
+    if src_base + held < src_end { for v in f.some(src_end - src_base - held) { f.raw.push(v) } }
+    let frames = f.raw.len() / 2
+    let out: Vec<f32> = Vec.with_capacity(n * 2)
+    for i in first..first + n {
+        if (i - base) * r / n >= frames { break }
+        let (a, b) = f.bank.sample_stereo(f.raw, 0, frames, i - base)
+        out.push(a)
+        out.push(b)
+    }
+    out
+}
+
+priv fn common(a: u64, b: u64) -> u64 { if b == 0 { a } else { common(b, a % b) } }
+
+priv fn Reading.go(mut f: Reading, frame: u64) -> bool needs { Source } {
+    if f.next == frame { return true }
+    f.next = frame
+    Source.seek(f.src, frame) == 1
+}
+
+/// The next `n` frames, or fewer at the end.
+priv fn Reading.some(mut f: Reading, n: u64) -> Vec<f32> needs { Source } {
+    let out: Vec<f32> = Vec.filled(n * 2, 0.0)
+    let got: u64 = 0
+    while got < n {
+        let m = Source.read(f.src, mut out[got * 2..n * 2])
+        if m == 0 { break }
+        got += m
+    }
+    f.next += got
+    if got < n { out.truncate(got * 2) }
+    out
+}

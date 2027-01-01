@@ -131,6 +131,7 @@ pub fn Player.hear(mut p: Player, n: sound.News) -> Option<sound.Cmd> {
             if p.stops { p.end() } else { p.quiet = true }
             .None
         }
+        .Free => .None
     }
 }
 

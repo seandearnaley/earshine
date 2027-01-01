@@ -507,3 +507,174 @@ test "a long pause keeps the place" {
         }
     }
 }
+
+/// The left side of an edit at 48,000 Hz, made in one go.
+fn edit_in_one_go(take: core.Take) -> Vec<f32> needs { Source } {
+    let s = all_of(take)
+    let one: Vec<f32> = [s[i * 2] for i in 0..s.len() / 2]
+    let r = audio.MonoResampler.new(44100, 48000)
+    let out: Vec<f32> = Vec.filled(one.len() * 2, 0.0)
+    let n = r.process(one, mut out).written
+    out[0..n].to_vec()
+}
+
+/// `whole.wav` without its seconds 1.5 to 2.
+fn shortened() -> core.Take needs { Source, std.test.Asserts } {
+    let e = whole_of("whole.wav")
+    assert e.delete(66150, 88200)
+    e.take()
+}
+
+test "an edit plays from where it is asked" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        let take = shortened()
+        let truth = edit_in_one_go(take)
+        rig { cmds, news, line =>
+            tell(cmds, .Edit { id: 7, take: take.clone(), from: 55125, to: take.len() })
+            let tape: Vec<f32> = []
+            let from = first_sound(mut tape)
+            hear(mut tape, from + 60000)
+            // Not the first moments: the output fades in.
+            let off = off_by(tape, truth, from, 60000, 64200, 60000 + 59000)
+            std.test.assert_eq("off by ${off}", off < 0.0001, true)
+            assert Out.gaps() == 0
+            assert next_news(news) == .Some(.Started { id: 7, seconds: 5.5 })
+            let h = heard_now(line) ?? Heard { id: 0, seconds: 0.0 }
+            assert h.id == 7 && h.seconds > 2.4 && h.seconds < 3.7
+            // And anywhere else in it, also when all of it has been read.
+            tell(cmds, .Seek { seconds: 5.0 })
+            assert wait_for_place(line, 5.2, 5.5).id == 7
+            tell(cmds, .Seek { seconds: 0.5 })
+            assert wait_for_place(line, 0.5, 0.7).id == 7
+        }
+    }
+}
+
+test "it ends where the selection ends" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        rig { cmds, news, line =>
+            tell(cmds, .Edit { id: 7, take: shortened(), from: 44100, to: 66150 })
+            let tape: Vec<f32> = []
+            let from = first_sound(mut tape)
+            assert next_news(news) == .Some(.Started { id: 7, seconds: 1.5 })
+            assert next_news(news) == .Some(.Ended)
+            hear(mut tape, from + 30000)
+            let last = from
+            for i in from..tape.len() / 2 { if tape[i * 2] != 0.0 { last = i } }
+            std.test.assert_eq("${last - from} frames", last - from > 23900 && last - from < 24100, true)
+            assert loudest(tape[(last - 20) * 2..last * 2]) < 0.05
+            assert news.try_recv() is .Err(_)
+        }
+    }
+}
+
+test "a change while it plays is heard within 0.1 s" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        rig { cmds, news, line =>
+            let e = whole_of("whole.wav")
+            tell(cmds, .Edit { id: 1, take: e.take(), from: 0, to: e.len() })
+            let tape: Vec<f32> = []
+            let from = first_sound(mut tape)
+            hear(mut tape, from + 30000)
+            assert e.louder(0, e.len(), 0.25)
+            let h = heard_now(line) ?? Heard { id: 0, seconds: 0.0 }
+            let told = tape.len() / 2
+            tell(cmds, .Edit { id: 2, take: e.take(), from: std.f64.round(h.seconds * 44100.0).to_u64(), to: e.len() })
+            hear(mut tape, told + 20000)
+            let loud = told
+            for i in told..tape.len() / 2 { if tape[i * 2] > 0.11 { loud = i } }
+            std.test.assert_eq("quiet after ${loud - told} frames", loud - told < 4800, true)
+            assert loudest(tape[(told + 8000) * 2..tape.len()]) > 0.09
+            assert biggest_step(tape) < 0.06
+            assert Out.gaps() == 0
+            assert next_news(news) == .Some(.Started { id: 1, seconds: 6.0 })
+            assert next_news(news) == .Some(.Started { id: 2, seconds: 6.0 })
+        }
+    }
+}
+
+test "500 pieces of 10 ms play without a gap" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        rig { cmds, news, line =>
+            let frames = whole_of("whole.m4a").len()
+            let t = whole_of("whole.m4a").take()
+            t.pieces = [core.Piece { file: 0, from: (i * 7919) % 590 * 441, len: 441 } for i in 0..500u64]
+            tell(cmds, .Edit { id: 1, take: t, from: 0, to: 220500 })
+            assert next_news(news) is .Some(.Started { .. })
+            wait_for(line, 1, 2.0)
+            tell(cmds, .Seek { seconds: 3.5 })
+            wait_for(line, 1, 4.9)
+            assert next_news(news) == .Some(.Ended)
+            assert Out.gaps() == 0
+        }
+    }
+}
+
+fn moved(dir: str, to: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.rename("${dir}/a.wav", "${dir}/${to}")?; true } catch { _ => false }
+}
+
+fn lend(dir: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.write("${dir}/a.wav", std.sys.Fs.read(data("whole.wav"))?)? } catch { _ => () }
+    "${dir}/a.wav"
+}
+
+test "letting go frees the file" {
+    provide { Out, Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let path = lend(dir.path())
+        let away = false
+        rig { cmds, news, line =>
+            tell(cmds, .LetGo)
+            assert next_news(news) == .Some(.Free)  // also when there was nothing to let go
+            tell(cmds, .Edit { id: 1, take: core.Edit.of(path, 44100, 264600).take(), from: 0, to: 264600 })
+            assert next_news(news) is .Some(.Started { .. })
+            tell(cmds, .LetGo)
+            assert next_news(news) == .Some(.Free)
+            away = moved(dir.path(), "b.wav")
+            // What was read plays on.
+            let h = heard_now(line) ?? Heard { id: 0, seconds: 9.0 }
+            assert wait_for_place(line, h.seconds + 0.1, 5.0).id == 1
+            assert Out.gaps() == 0
+            // The same with a plain track, and nothing that was to follow begins.
+            tell(cmds, .Open { id: 2, path: "${dir.path()}/b.wav", at: 0.0 })
+            tell(cmds, .Then { after: 2, id: 3, path: data("a.wav") })
+            assert next_news(news) is .Some(.Started { id: 2, .. })
+            tell(cmds, .LetGo)
+            assert next_news(news) == .Some(.Free)
+            assert next_news(news) == .Some(.Ended)
+        }
+        std.r#test.TempDir.close(move dir)?
+        assert away
+    }
+}
+
+test "an edit whose file is gone says so" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        rig { cmds, news, line =>
+            let t = core.Edit.of(data("nowhere.wav"), 44100, 1000).take()
+            tell(cmds, .Edit { id: 4, take: t, from: 0, to: 1000 })
+            assert next_news(news) == .Some(.Failed { id: 4, why: GONE })
+            // Half way: the sound before it is heard, then the reason, then the end.
+            let e = whole_of("tiny.wav")
+            assert e.paste(882, 882, core.Edit.of(data("nowhere.wav"), 44100, 100000).part(0, 100000))
+            tell(cmds, .Edit { id: 5, take: e.take(), from: 0, to: e.len() })
+            let seen: Vec<News> = []
+            for _ in 0..3 { if next_news(news) is .Some(n) { seen.push(n) } }
+            assert seen.contains(.Failed { id: 5, why: GONE }) && seen.contains(.Ended)
+        }
+    }
+}
+
+test "a device change keeps the place in an edit" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        rig { cmds, news, line =>
+            tell(cmds, .Edit { id: 1, take: shortened(), from: 44100, to: 242550 })
+            wait_for(line, 1, 1.3)
+            Out.fake_change(44100)
+            wait_ms(400)
+            let h = heard_now(line) ?? Heard { id: 0, seconds: 0.0 }
+            assert h.id == 1 && h.seconds > 1.3 && h.seconds < 3.0
+        }
+    }
+}

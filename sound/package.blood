@@ -3,7 +3,7 @@ Package {
     name: "sound"
     caps: [.Scheduler]
     test_caps: [.Fs, .Env, .Clock, .Random]
-    deps: [Dep { name: "audio", source: .Blood }]
+    deps: [Dep { name: "core" }, Dep { name: "audio", source: .Blood }]
     ffi: Ffi {
         symbols: ["es_*"]
         macos: Link {
