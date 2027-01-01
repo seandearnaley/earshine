@@ -1,0 +1,89 @@
+/// How a file holds its sound.
+namespace tags
+
+/// `Lossless` is ALAC in an M4A. `Lossy` is all that cannot be written again without a loss, also within a WAV.
+@derive(Copy, Eq, Show)
+pub enum Form { Wav, Flac, Lossless, Lossy }
+
+@derive(Copy, Eq, Show)
+pub struct Kind { pub form: Form, pub bits: u8, pub float: bool, pub channels: u8 }
+
+pub fn kind(path: str) -> Kind needs { std.sys.Fs } fails { std.sys.IoError } {
+    let i = Input.open(path)?
+    let f = Found {}
+    let at = skip_id3(mut i, mut f)
+    let head = i.get(at, 12)
+    let k = if letters(head, 0) == "fLaC" { flac_kind(mut i, at + 8) }
+        else if letters(head, 0) == "RIFF" || letters(head, 0) == "RF64" { wav_kind(mut i, at + 12) }
+        else if letters(head, 4) == "ftyp" { mp4_kind(mut i) }
+        else { mp3_kind(mut i, at) }
+    i.close()?
+    k
+}
+
+priv fn lossy(channels: u64) -> Kind { Kind { form: .Lossy, bits: 16, float: false, channels: channels.to_u8() } }
+
+priv fn flac_kind(mut i: Input, from: u64) -> Kind needs { std.sys.Fs } {
+    let b = i.get(from, 14)
+    let bits = (at8(b, 12) & 1) * 16 + at8(b, 13) / 16 + 1
+    Kind { form: .Flac, bits: bits.to_u8(), float: false, channels: ((at8(b, 12) >> 1 & 7) + 1).to_u8() }
+}
+
+priv fn wav_kind(mut i: Input, start: u64) -> Kind needs { std.sys.Fs } {
+    let at = start
+    for _ in 0..MOST_PARTS {
+        let head = i.get(at, 8)
+        if head.len() < 8 { break }
+        let size = word_le(head, 4)
+        if letters(head, 0) == "fmt " {
+            let b = i.get(at + 8, 26)
+            let code = half_le(b, 0)
+            if code == 0xFFFE { code = half_le(b, 24) }  // the real one comes later
+            let (channels, bits) = (half_le(b, 2) & 255, half_le(b, 14) & 255)
+            if code != 1 && code != 3 { return lossy(channels) }
+            return Kind { form: .Wav, bits: bits.to_u8(), float: code == 3, channels: channels.to_u8() }
+        }
+        at += 8 + size + size % 2
+    }
+    lossy(0)
+}
+
+priv fn mp3_kind(mut i: Input, start: u64) -> Kind needs { std.sys.Fs } {
+    let near = i.get(start, 65536)
+    let .Some(at) = first_block(near, 0) else { return lossy(0) }
+    lossy(if word(near, at) >> 6 & 3 == 3 { 1 } else { 2 })
+}
+
+/// The first box of this name among those from `from` to `end`.
+priv fn box_named(mut i: Input, name: str, from: u64, end: u64) -> Option<Box> needs { std.sys.Fs } {
+    let at = from
+    for _ in 0..MOST_PARTS {
+        let .Some(b) = box_at(mut i, at, end) else { return .None }
+        if b.name == name { return .Some(b) }
+        at = b.end
+    }
+    .None
+}
+
+priv fn mp4_kind(mut i: Input) -> Kind needs { std.sys.Fs } {
+    let whole = i.len()
+    let .Some(moov) = box_named(mut i, "moov", 0, whole) else { return lossy(0) }
+    let at = moov.from
+    for _ in 0..MOST_PARTS {
+        let .Some(track) = box_named(mut i, "trak", at, moov.end) else { break }
+        at = track.end
+        let b = track
+        for name in ["mdia", "minf", "stbl", "stsd"] {
+            b = box_named(mut i, name, b.from, b.end) ?? Box { name: "", from: b.end, end: b.end }
+        }
+        let .Some(entry) = box_at(mut i, b.from + 8, b.end) else { continue }
+        let channels = half(i.get(entry.from + 16, 2), 0)
+        if entry.name == "mp4a" { return lossy(channels & 255) }
+        if entry.name == "alac" {
+            let .Some(own) = box_named(mut i, "alac", entry.from + 28, entry.end) else { return lossy(channels & 255) }
+            let c = i.get(own.from, 14)
+            return Kind { form: .Lossless, bits: at8(c, 9).to_u8(), float: false, channels: at8(c, 13).to_u8() }
+        }
+    }
+    lossy(0)
+}

@@ -353,9 +353,9 @@ static int next(Dec *d) {
 
 Dec *dec_open(const char *path, int all, DecInfo *info) {
     (void)all;
-    static int started;
-    if (!started) started = com_ready() && SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
-    if (!started) return NULL;
+    static _Atomic int started;  // starting it twice does no harm
+    if (!atomic_load(&started)) atomic_store(&started, com_ready() && SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE)));
+    if (!atomic_load(&started)) return NULL;
     Dec *d = calloc(1, sizeof *d);
     IMFMediaType *t = NULL;
     GUID sub = {0};

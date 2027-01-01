@@ -1,9 +1,9 @@
 /// Decoding, feeding, output, and the clock that says which sample is being heard.
 Package {
     name: "sound"
-    caps: [.Scheduler]
-    test_caps: [.Fs, .Env, .Clock, .Random]
-    deps: [Dep { name: "audio", source: .Blood }]
+    caps: [.Scheduler, .Fs]
+    test_caps: [.Env, .Clock, .Random]
+    deps: [Dep { name: "core" }, Dep { name: "tags", caps: [.Fs] }, Dep { name: "audio", source: .Blood }, Dep { name: "flac", source: .Blood }]
     ffi: Ffi {
         symbols: ["es_*"]
         macos: Link {

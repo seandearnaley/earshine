@@ -1,0 +1,336 @@
+/// The editor: which part of the song it shows, and what is selected.
+namespace earshine
+
+/// The frame at the left edge, and how many frames one point shows.
+@derive(Copy, Eq, Show)
+pub struct View { pub from: f64 = 0.0, pub per: f64 = 1.0 }
+
+/// So near an end of the selection the pointer takes hold of it, in points.
+pub const GRIP: f64 = 6.0
+/// At the closest a frame is so wide, in points.
+priv const WIDEST: f64 = 8.0
+/// When less than this is shown, in seconds, the picture stands still while the music runs through it.
+priv const TOO_CLOSE: f64 = 2.0
+
+/// The whole song.
+pub fn View.all(width: f64, frames: u64) -> View {
+    View { from: 0.0, per: std.num.max<f64>(frames.to_f64() / std.num.max<f64>(width, 1.0), 1.0 / WIDEST) }
+}
+
+/// `by` above 1 goes closer. What is at the point `around` stays there, as far as the song's ends allow.
+pub fn View.zoom(mut w: View, by: f64, around: f64, width: f64, frames: u64) {
+    if !(by > 0.0) { return }
+    let fixed = w.from + around * w.per
+    w.per = std.num.max<f64>(w.per / by, 1.0 / WIDEST)
+    w.from = fixed - around * w.per
+    w.hold(width, frames)
+}
+
+/// Moves by so many points.
+pub fn View.scroll(mut w: View, by: f64, width: f64, frames: u64) {
+    w.from += by * w.per
+    w.hold(width, frames)
+}
+
+/// Keeps it within the song.
+pub fn View.hold(mut w: View, width: f64, frames: u64) {
+    w.per = std.num.min<f64>(w.per, View.all(width, frames).per)
+    w.from = std.num.max<f64>(std.num.min<f64>(w.from, frames.to_f64() - width * w.per), 0.0)
+}
+
+/// The place between two frames that is nearest to a point.
+pub fn View.at(w: View, x: f64) -> u64 { std.num.max<f64>(std.f64.round(w.from + x * w.per), 0.0).to_u64() }
+
+/// Where a frame begins, in points from the left edge.
+pub fn View.x(w: View, frame: u64) -> f64 { (frame.to_f64() - w.from) / w.per }
+
+/// What can be done to the song. Most of it is done to the selection.
+@derive(Copy, Eq, Show)
+pub enum Act { Trim, Copy, Cut, Paste, Delete, Normalize, FadeIn, FadeOut, Undo, Redo, StartOver }
+
+/// What came of it.
+@derive(Eq, Show)
+pub enum Came {
+    /// `why` is for the person, or empty.
+    Nothing { why: str }
+    /// What was heard is at this place now.
+    Changed { at: u64 }
+    /// First the highest point of this part has to be found, for `measured`.
+    Measure { number: u64, take: core.Take, from: u64, to: u64 }
+}
+
+/// The highest point after normalizing: 1 dB below full level, as the way to MP3 and back can add a little.
+priv const LOUD: f32 = 0.891
+/// Nothing but the last bit of 16 is below this.
+priv const SILENT: f32 = 0.0001
+
+/// What goes on in the background. While it is saved, the edit stays as it is.
+@derive(Copy, Eq, Show)
+pub enum Work { Measures { number: u64 }, Saves { done: f64 } }
+
+/// A pointer that is held down in the waveform.
+@derive(Copy, Eq, Show)
+struct Pull {
+    /// The end that stays, and where the pointer is.
+    fixed: u64
+    x: f64
+    began: f64
+    moved: bool
+    before: Option<(u64, u64)>
+}
+
+pub struct Cutter {
+    pub open: bool = false
+    pub edit: core.Edit
+    pub view: View = View {}
+    /// What was copied last.
+    pub clip: Option<core.Take> = .None
+    pub busy: Option<Work> = .None
+    /// In points. 0 until the window told it.
+    pub width: f64 = 0.0
+    priv pull: Option<Pull> = .None
+    /// The person looks at another place than the one that is heard.
+    priv away: bool = false
+    /// The part that is being measured, and how many were before.
+    priv part: Option<(u64, u64)> = .None
+    priv asked: u64 = 0
+}
+
+pub fn Cutter.new(move edit: core.Edit) -> Cutter { Cutter { edit: move edit } }
+
+/// The panel has this width now. What was the whole song stays so.
+pub fn Cutter.fit(mut c: Cutter, width: f64) {
+    if width == c.width || width <= 0.0 { return }
+    let whole = c.width == 0.0 || c.view == View.all(c.width, c.edit.len())
+    c.width = width
+    if whole { c.view = View.all(width, c.edit.len()) } else { c.view.hold(width, c.edit.len()) }
+}
+
+/// Another song is shown, all of it.
+pub fn Cutter.show(mut c: Cutter, move edit: core.Edit) {
+    c.edit = move edit
+    c.view = View.all(c.width, c.edit.len())
+    c.pull = .None
+    c.away = false
+    c.busy = .None
+}
+
+/// The same song, whose length is known better now. What is selected stays, and so does the picture.
+pub fn Cutter.settle(mut c: Cutter, move edit: core.Edit) {
+    let whole = c.view == View.all(c.width, c.edit.len())
+    let picked = c.edit.picked
+    c.edit = move edit
+    if picked is .Some((a, b)) { c.pick(a, b) }
+    if whole { c.view = View.all(c.width, c.edit.len()) } else { c.view.hold(c.width, c.edit.len()) }
+}
+
+/// Whether the beginning is in view, and the end.
+pub fn Cutter.ends(c: Cutter) -> (bool, bool) { (c.view.from <= 0.0, c.view.from + c.width * c.view.per >= c.edit.len().to_f64() - 0.5) }
+
+/// A pointer is held down in the waveform.
+pub fn Cutter.held(c: Cutter) -> bool { c.pull != .None }
+
+/// `at` is the frame that is heard.
+pub fn Cutter.zoom(mut c: Cutter, by: f64, around: f64, at: u64) {
+    c.view.zoom(by, around, c.width, c.edit.len())
+    c.away = !c.sees(at)
+}
+
+/// Around the place that is heard, or around the middle when that is out of sight.
+pub fn Cutter.zoom_keys(mut c: Cutter, by: f64, at: u64) {
+    c.zoom(by, if c.sees(at) { c.view.x(at) } else { c.width / 2.0 }, at)
+}
+
+pub fn Cutter.scroll(mut c: Cutter, by: f64, at: u64) {
+    c.view.scroll(by, c.width, c.edit.len())
+    c.away = !c.sees(at)
+}
+
+priv fn Cutter.sees(c: Cutter, at: u64) -> bool { let x = c.view.x(at); x >= 0.0 && x <= c.width }
+
+/// The music is at `at` now. The picture goes along page by page.
+pub fn Cutter.follow(mut c: Cutter, at: u64) {
+    if c.sees(at) { c.away = false; return }
+    if c.away || c.pull != .None || c.width * c.view.per < c.edit.rate().to_f64() * TOO_CLOSE { return }
+    c.look(at)
+}
+
+/// The person chose this place: it is shown, wherever they looked before.
+pub fn Cutter.look(mut c: Cutter, at: u64) {
+    c.away = false
+    if c.sees(at) { return }
+    c.view.from = at.to_f64() - c.width * c.view.per * 0.05
+    c.view.hold(c.width, c.edit.len())
+}
+
+priv fn Cutter.pick(mut c: Cutter, a: u64, b: u64) {
+    let n = c.edit.len()
+    let (x, y) = (std.num.min<u64>(a, n), std.num.min<u64>(b, n))
+    c.edit.picked = if x == y { .None } else { .Some((std.num.min<u64>(x, y), std.num.max<u64>(x, y))) }
+}
+
+/// The pointer goes down. `at` is the place that is heard: without a selection, Shift selects from there.
+pub fn Cutter.press(mut c: Cutter, x: f64, shift: bool, at: u64) {
+    if c.busy is .Some(.Saves { .. }) { return }
+    let here = std.num.min<u64>(c.view.at(x), c.edit.len())
+    let before = c.edit.picked
+    let fixed = here
+    let moved = false
+    if before is .Some((a, b)) {
+        let (left, right) = (std.f64.abs(c.view.x(a) - x), std.f64.abs(c.view.x(b) - x))
+        if shift || std.num.min<f64>(left, right) <= GRIP {
+            fixed = if left < right { b } else { a }
+            moved = true
+        }
+    } else if shift {
+        fixed = at
+        moved = true
+    }
+    c.pull = .Some(Pull { fixed, x, began: x, moved, before })
+    if shift { c.pick(fixed, here) }
+}
+
+pub fn Cutter.turn(mut c: Cutter, x: f64) {
+    let .Some(p) = c.pull else { return }
+    let moved = p.moved || std.f64.abs(x - p.began) >= STILL
+    c.pull = .Some(Pull { x, moved, ..p })
+    if moved { c.pick(p.fixed, c.view.at(std.num.max<f64>(std.num.min<f64>(x, c.width), 0.0))) }
+}
+
+/// The pointer goes up. Gives the place that was clicked, if nothing was selected.
+pub fn Cutter.release(mut c: Cutter) -> Option<u64> {
+    let .Some(p) = c.pull else { return .None }
+    c.pull = .None
+    if p.moved { return .None }
+    c.edit.picked = .None
+    .Some(p.fixed)
+}
+
+/// The system took the pointer away: everything is as before.
+pub fn Cutter.cancel(mut c: Cutter) {
+    if c.pull is .Some(p) { c.edit.picked = p.before }
+    c.pull = .None
+}
+
+/// The pointer is held beyond an edge: the picture moves, faster the farther it is. True when something changed.
+pub fn Cutter.tick(mut c: Cutter, seconds: f64) -> bool {
+    let .Some(p) = c.pull else { return false }
+    let beyond = if p.x < 0.0 { p.x } else if p.x > c.width { p.x - c.width } else { 0.0 }
+    if !p.moved || beyond == 0.0 { return false }
+    let was = c.view.from
+    c.view.scroll(std.num.max<f64>(std.num.min<f64>(beyond * 10.0, c.width * 2.0), c.width * -2.0) * seconds, c.width, c.edit.len())
+    c.away = true
+    c.turn(p.x)
+    c.view.from != was
+}
+
+/// The selection begins where the music is.
+pub fn Cutter.begin_at(mut c: Cutter, at: u64) {
+    let end = match c.edit.picked { .Some((_, b)) => if b > at { b } else { c.edit.len() }, .None => c.edit.len() }
+    c.pick(at, end)
+}
+
+/// Or it ends there.
+pub fn Cutter.end_at(mut c: Cutter, at: u64) {
+    let begin = match c.edit.picked { .Some((a, _)) => if a < at { a } else { 0 }, .None => 0 }
+    c.pick(begin, at)
+}
+
+/// Moves the selection's end by so many points, at least a frame each. Without a selection one begins at `at`.
+pub fn Cutter.widen(mut c: Cutter, points: f64, at: u64) {
+    let (a, b) = c.edit.picked ?? (at, at)
+    let by = std.num.max<f64>(std.f64.round(std.f64.abs(points) * c.view.per), 1.0).to_u64()
+    c.pick(a, if points > 0.0 { b + by } else if b - a > by { b - by } else { a })
+}
+
+pub fn Cutter.pick_all(mut c: Cutter) { c.pick(0, c.edit.len()) }
+
+/// False when nothing was selected.
+pub fn Cutter.pick_none(mut c: Cutter) -> bool {
+    let was = c.edit.picked != .None
+    c.edit.picked = .None
+    was
+}
+
+/// Whether it would do something now. `at` is the place that is heard.
+pub fn Cutter.can(c: Cutter, act: Act, at: u64) -> bool {
+    let n = c.edit.len()
+    if act == .Copy { return c.edit.picked != .None }
+    if c.busy is .Some(.Saves { .. }) { return false }
+    match act {
+        .Trim | .Cut | .Delete => if c.edit.picked is .Some((a, b)) { b - a < n } else { false }
+        .Copy | .Normalize => true
+        .Paste => c.clip is .Some(_)
+        .FadeIn => c.edit.picked != .None || at > 0
+        .FadeOut => c.edit.picked != .None || at < n
+        .Undo => c.edit.can_undo()
+        .Redo => c.edit.can_redo()
+        .StartOver => c.edit.changed()
+    }
+}
+
+pub fn Cutter.act(mut c: Cutter, act: Act, at: u64) -> Came {
+    if !c.can(act, at) {
+        let all = c.edit.picked == .Some((0, c.edit.len())) && !(c.busy is .Some(.Saves { .. }))
+        return .Nothing { why: if all && (act == .Cut || act == .Delete) { "The whole song cannot be deleted." } else { "" } }
+    }
+    let n = c.edit.len()
+    let here = std.num.min<u64>(at, n)
+    let (a, b) = c.edit.picked ?? match act { .FadeIn => (0, here), .FadeOut => (here, n), .Normalize => (0, n), _ => (here, here) }
+    if act == .Copy || act == .Cut { c.clip = .Some(c.edit.part(a, b)) }
+    if act == .Copy { return .Nothing { why: "" } }
+    if act == .Normalize {
+        c.asked += 1
+        c.part = .Some((a, b))
+        c.busy = .Some(.Measures { number: c.asked })
+        return .Measure { number: c.asked, take: c.edit.take(), from: a, to: b }
+    }
+    let picked = c.edit.picked
+    let whole = c.view == View.all(c.width, n)
+    let done = match act {
+        .Trim => c.edit.trim(a, b)
+        .Cut | .Delete => c.edit.delete(a, b)
+        .Paste => if c.clip is .Some(t) { c.edit.paste(a, b, t) } else { false }
+        .FadeIn => c.edit.fade(a, b, false)
+        .FadeOut => c.edit.fade(a, b, true)
+        .Undo => c.edit.undo()
+        .Redo => c.edit.redo()
+        .StartOver => c.edit.start_over()
+        .Copy | .Normalize => false
+    }
+    if !done { return .Nothing { why: "That is too much for one song." } }
+    match act {
+        .Paste => c.edit.picked = .Some((a, b + c.edit.len() - n))
+        .FadeIn | .FadeOut => c.edit.picked = picked
+        _ => ()
+    }
+    c.changed(whole, here)
+}
+
+/// The answer to a `Measure`. It is worth nothing once something else was changed.
+pub fn Cutter.measured(mut c: Cutter, number: u64, peak: f32, at: u64) -> Came {
+    if c.busy != .Some(.Measures { number }) { return .Nothing { why: "" } }
+    c.busy = .None
+    if !(peak >= SILENT) { return .Nothing { why: "This part is silent." } }
+    let by = LOUD / peak
+    let (a, b) = c.part ?? (0, 0)
+    let picked = c.edit.picked
+    let whole = c.view == View.all(c.width, c.edit.len())
+    if std.f32.abs(by - 1.0) < 0.001 || !c.edit.louder(a, b, by) { return .Nothing { why: "This part is as loud as it can be." } }
+    c.edit.picked = picked
+    c.changed(whole, at)
+}
+
+priv fn Cutter.changed(mut c: Cutter, whole: bool, at: u64) -> Came {
+    c.pull = .None
+    c.busy = .None
+    if whole { c.view = View.all(c.width, c.edit.len()) } else { c.view.hold(c.width, c.edit.len()) }
+    // What came back may be somewhere else.
+    if c.edit.picked is .Some((a, b)) {
+        if c.view.x(b) < 0.0 || c.view.x(a) > c.width {
+            c.look(a)
+            c.away = true
+        }
+    }
+    .Changed { at: c.edit.follow(at) }
+}

@@ -1,0 +1,887 @@
+/// The editor in the window: what every key and click does, what is said, and what the tasks beside the window are told.
+namespace earshine
+
+priv const A: str = "/m/0.mp3"
+
+fn kind_of(form: tags.Form, channels: u8) -> Option<tags.Kind> { .Some(tags.Kind { form, bits: 16, float: false, channels }) }
+
+/// The finder tells of a song's files, and the looker reads the song to its end: 200 s, five thousand frames each.
+fn weigh_in(mut a: App, path: str, size: u64, kind: Option<tags.Kind>) {
+    on(mut a, .Found { found: .Weighed { path: path.clone(), files: [Weight { path: path.clone(), stamp: .Some(sound.Stamp { size, time: 1 }), kind }] } })
+}
+fn wave_of(mut a: App, path: str, frames: u64) {
+    let w = sound.Wave.new(path, 5000, frames)
+    w.frames = frames
+    on(mut a, .Looked { news: .Part { wave: w, done: 1.0 } })
+}
+
+/// The first of three songs plays, and the editor shows it. Nothing waits to be sent.
+fn open_as(ending: str, kind: Option<tags.Kind>) -> App {
+    let s = Session { tracks: [core.Track { id: 0, path: "/m/${i}.${ending}", state: .Ready, info: core.Info { title: "Song ${i}", artist: "Band", seconds: 200.0 } } for i in 0..3] }
+    let a = App.new(move s, 1)
+    on(mut a, .Play { id: 1 })
+    started(mut a, now(a), 200.0)
+    on(mut a, .Press { button: .Edit, by: .Pointer })
+    weigh_in(mut a, "/m/0.${ending}", 10, kind)
+    wave_of(mut a, "/m/0.${ending}", 1000000)
+    clear(mut a)
+    a
+}
+fn open_song() -> App { open_as("mp3", kind_of(.Lossy, 2)) }
+
+fn clear(mut a: App) { a.out.clear(); a.asks.clear(); a.ed.looks.clear() }
+
+/// From one second to another, with the pointer.
+fn pick(mut a: App, from: f64, to: f64) {
+    // So many points are a second.
+    let p = 5000.0 / a.ed.cut.view.per
+    for stroke in [Stroke.Down { x: from * p, shift: false }, .Move { x: to * p }, .Up] { on(mut a, .Edit { stroke }) }
+}
+
+/// Within a point of that second.
+fn near_to(frame: u64, second: f64) -> bool { std.f64.abs(frame.to_f64() / 5000.0 - second) < 0.25 }
+
+fn frames_of(a: App) -> u64 { a.ed.cut.edit.len() }
+
+fn act(mut a: App, what: Act) { on(mut a, .Press { button: .Act { act: what }, by: .Pointer }) }
+
+/// The last thing the feeder is told, when that is an edit: its length, and from where to where.
+fn told_edit(a: App) -> Option<(u64, u64, u64)> {
+    if a.out.len() == 0 { return .None }
+    if a.out[a.out.len() - 1] is .Edit { take, from, to, .. } { .Some((take.len(), from.clone(), to.clone())) } else { .None }
+}
+
+// ------------------------------------------------------------------ opening, closing, playing
+
+test "E opens and closes the editor" {
+    for (w, h) in SIZES {
+        let a = full(3)
+        let s = shown(mut a, w, h)
+        letter(mut a, mut s, 'e')
+        assert a.ed.cut.open && s.rect_of(at_way("list")) == .None && s.rect_of(at_way("editor")) != .None
+        letter(mut a, mut s, 'n')
+        letter(mut a, mut s, 'E')
+        assert !a.ed.cut.open && s.rect_of(at_way("list")) != .None
+        letter(mut a, mut s, 'e')
+        // That is a third time the same key, but not at once.
+        hold(mut a, 5)
+        strike(mut a, mut s, .Escape, NONE)
+        assert !a.ed.cut.open
+    }
+}
+
+test "opening and closing is not heard" {
+    let a = full(3)
+    on(mut a, .Heard { id: now(a), seconds: 65.0 })
+    on(mut a, .Press { button: .Edit, by: .Pointer })
+    weigh_in(mut a, A, 10, kind_of(.Lossy, 2))
+    wave_of(mut a, A, 1000000)
+    on(mut a, .Press { button: .Edit, by: .Pointer })
+    // At most it is said what follows.
+    for c in a.out { assert c is .Then { .. } || c is .ThenStop { .. } }
+    assert a.playing && a.at == 65.0
+}
+
+test "with the editor open the window stops at the end of the song" {
+    let a = open_song()
+    on(mut a, .News { news: .Wants { after: now(a) } })
+    assert a.out.len() == 1 && a.out[0] is .ThenStop { .. }
+    on(mut a, .News { news: .Ended })
+    assert !a.playing && a.name() == "Song 0"
+}
+
+test "Enter plays the selection once" {
+    let a = open_song()
+    let s = shown(mut a, 880.0, 600.0)
+    pick(mut a, 50.0, 100.0)
+    clear(mut a)
+    on(mut a, .Toggle)
+    strike(mut a, mut s, .Enter, NONE)
+    let .Some((n, from, to)) = told_edit(a) else { std.test.fail_msg("not told"); return }
+    assert a.playing && n == 1000000 && near_to(from, 50.0) && near_to(to, 100.0)
+    started(mut a, now(a), 200.0)
+    // At its end the line stays there, and Space goes on.
+    on(mut a, .Heard { id: now(a), seconds: 99.0 })
+    on(mut a, .News { news: .Ended })
+    assert !a.playing && a.at == to.to_f64() / 5000.0
+    strike(mut a, mut s, .Space, NONE)
+    assert a.playing && a.at == to.to_f64() / 5000.0 && a.out[a.out.len() - 1] is .Open { .. }
+}
+
+test "a click outside the selection that plays goes there" {
+    let a = open_song()
+    pick(mut a, 50.0, 60.0)
+    on(mut a, .Press { button: .Hear, by: .Pointer })
+    started(mut a, now(a), 200.0)
+    clear(mut a)
+    on(mut a, .Edit { stroke: .Down { x: 600.0, shift: false } })
+    on(mut a, .Edit { stroke: .Up })
+    assert a.out.len() == 1 && a.out[0] is .Open { .. } && std.f64.abs(a.at - 144.23) < 0.01
+}
+
+test "the editor goes along to the next song" {
+    let a = open_song()
+    on(mut a, .Next)
+    assert a.ed.path == "/m/1.mp3" && !a.ed.known && a.asks.any(|x| x == Ask.Weigh { path: "/m/1.mp3", files: ["/m/1.mp3"] })
+    assert a.ed.looks == [sound.Look.All { path: "/m/1.mp3" }]
+    // What still comes of the song before is not taken for this one.
+    wave_of(mut a, A, 1000000)
+    weigh_in(mut a, A, 10, .None)
+    assert !a.ed.known
+}
+
+test "the settings of a visual and the editor take each other's place" {
+    let a = seeing_song("a")
+    on(mut a, .Press { button: .Edit, by: .Pointer })
+    on(mut a, .Press { button: .Settings, by: .Pointer })
+    assert a.panel.open && !a.ed.cut.open
+    on(mut a, .Press { button: .Edit, by: .Pointer })
+    assert !a.panel.open && a.ed.cut.open
+}
+
+test "without a song there is nothing to edit" {
+    let a = App.new(Session {}, 1)
+    on(mut a, .Press { button: .Edit, by: .Pointer })
+    assert !a.ed.cut.open && a.message == "There is no song to edit. Add one first."
+}
+
+test "the editor closes when its song goes with the list" {
+    let a = open_song()
+    on(mut a, .Toggle)
+    on(mut a, .Remove { ids: a.player.list.ids() })
+    assert !a.ed.cut.open && a.player.list.len() == 0
+}
+
+// ------------------------------------------------------------------ keys and the pointer
+
+test "the editor's keys: selecting" {
+    let a = open_song()
+    let s = shown(mut a, 880.0, 600.0)
+    on(mut a, .Heard { id: now(a), seconds: 50.0 })
+    strike(mut a, mut s, .Char { ch: '[' }, NONE)
+    assert a.ed.cut.edit.picked == .Some((250000, 1000000)) && a.aloud == "Selection from 0:50.000 to 3:20.000"
+    on(mut a, .Heard { id: now(a), seconds: 80.0 })
+    strike(mut a, mut s, .Char { ch: ']' }, NONE)
+    assert a.ed.cut.edit.picked == .Some((250000, 400000))
+    strike(mut a, mut s, .Right, SHIFT)
+    let .Some((x, y)) = a.ed.cut.edit.picked else { std.test.fail_msg("nothing selected"); return }
+    assert x == 250000 && y > 400000 && y < 402500
+    strike(mut a, mut s, .Left, SHIFT)
+    assert a.ed.cut.edit.picked == .Some((250000, 400000))
+    strike(mut a, mut s, .Char { ch: 'a' }, CMD)
+    assert a.ed.cut.edit.picked == .Some((0, 1000000)) && chosen(a).is_empty()
+    // Escape takes away one thing after the other.
+    strike(mut a, mut s, .Escape, NONE)
+    assert a.ed.cut.edit.picked == .None && a.ed.cut.open && a.aloud == "Nothing selected"
+    hold(mut a, 5)
+    strike(mut a, mut s, .Escape, NONE)
+    assert !a.ed.cut.open
+}
+
+test "the editor's keys: looking closer, and along" {
+    let a = open_song()
+    let s = shown(mut a, 880.0, 600.0)
+    let all = a.ed.cut.view
+    strike(mut a, mut s, .Up, NONE)
+    assert a.ed.cut.view.per < all.per
+    strike(mut a, mut s, .End, NONE)
+    assert a.ed.cut.ends() == (false, true)
+    strike(mut a, mut s, .PageUp, NONE)
+    assert a.ed.cut.ends().1 == false
+    strike(mut a, mut s, .Home, NONE)
+    assert a.ed.cut.ends() == (true, false)
+    strike(mut a, mut s, .PageDown, NONE)
+    assert a.ed.cut.view.from > 0.0
+    for _ in 0..3 { strike(mut a, mut s, .Down, NONE) }
+    assert a.ed.cut.view == all
+    // The plain arrows still move within the song, and all of the list's keys rest.
+    strike(mut a, mut s, .Right, NONE)
+    assert a.at == 5.0 && chosen(a).is_empty() && a.player.list.len() == 3
+}
+
+test "the editor's keys: every change" {
+    let a = open_song()
+    let s = shown(mut a, 880.0, 600.0)
+    pick(mut a, 50.0, 100.0)
+    let .Some((x, y)) = a.ed.cut.edit.picked else { std.test.fail_msg("nothing selected"); return }
+    let n = y - x
+    strike(mut a, mut s, .Char { ch: 'c' }, CMD)
+    assert a.ed.cut.clip != .None && frames_of(a) == 1000000
+    strike(mut a, mut s, .Char { ch: 'x' }, CMD)
+    assert frames_of(a) == 1000000 - n
+    strike(mut a, mut s, .Char { ch: 'v' }, CMD)
+    assert frames_of(a) == 1000000 && a.ed.cut.edit.picked != .None
+    strike(mut a, mut s, .Delete, NONE)
+    assert frames_of(a) == 1000000 - n
+    strike(mut a, mut s, .Char { ch: 'z' }, CMD)
+    assert frames_of(a) == 1000000
+    strike(mut a, mut s, .Char { ch: 'z' }, ui.Mods { cmd: true, shift: true })
+    assert frames_of(a) == 1000000 - n
+    hold(mut a, 5)
+    strike(mut a, mut s, .Char { ch: 'Z' }, CMD)
+    hold(mut a, 5)
+    strike(mut a, mut s, .Char { ch: 'y' }, CMD)
+    assert frames_of(a) == 1000000 - n
+    pick(mut a, 10.0, 20.0)
+    strike(mut a, mut s, .Backspace, NONE)
+    let now = frames_of(a)
+    assert now < 1000000 - n
+    pick(mut a, 10.0, 20.0)
+    for (key, what) in [(ui.KeyIn.Left, "in"), (.Right, "out")] {
+        strike(mut a, mut s, key, CMD)
+        if !a.ed.cut.edit.take().pieces.any(|p| p.fades.len() > 0) { std.test.fail_msg("no fade ${what}") }
+        act(mut a, .Undo)
+    }
+    strike(mut a, mut s, .Char { ch: 't' }, CMD)
+    assert frames_of(a) < 55000 && frames_of(a) > 45000
+    clear(mut a)
+    strike(mut a, mut s, .Char { ch: 'n' }, CMD)
+    assert a.ed.looks.len() == 1 && a.ed.looks[0] is .Peak { .. }
+    on(mut a, .Looked { news: .Peak { number: 1, peak: 0.5 } })
+    assert std.f32.abs(a.ed.cut.edit.take().pieces[0].gain - 1.782) < 0.001
+    assert a.player.list.len() == 3 && a.dialog == .None
+    strike(mut a, mut s, .Char { ch: 's' }, CMD)
+    assert a.ed.asks == .How && a.dialog == .None
+}
+
+test "every change is heard at once, and the position goes along" {
+    let a = open_song()
+    on(mut a, .Heard { id: now(a), seconds: 150.0 })
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Delete)
+    let .Some((n, from, to)) = told_edit(a) else { std.test.fail_msg("not told"); return }
+    // After what was deleted it is earlier by as much.
+    assert from == 750000 - (1000000 - n) && to == n && a.playing && a.player.seconds == n.to_f64() / 5000.0
+    assert std.f64.abs(a.at - from.to_f64() / 5000.0) < 0.001
+    // The list still says how long the file is.
+    assert a.player.list.track(0).info.seconds == 200.0
+    clear(mut a)
+    on(mut a, .Press { button: .Edit, by: .Pointer })
+    // Closing it goes on with the file at the same sound.
+    assert a.out.len() == 1 && a.out[0] is .Open { .. } && std.f64.abs(a.at - 150.0) < 0.01
+    assert a.told(0) == "Song 0, Band, 3:20, edited, playing"
+    a.out.clear()
+    on(mut a, .Press { button: .Edit, by: .Pointer })
+    weigh_in(mut a, A, 10, kind_of(.Lossy, 2))
+    assert told_edit(a) == .Some((n, from, n))
+}
+
+test "what is clicked is done, and what is off is not" {
+    for (w, h) in SIZES {
+        let a = open_song()
+        let s = shown(mut a, w, h)
+        let keys = if w > 700.0 { "words" } else { "icons" }
+        same_text("trim", says(s, "${keys} trim"), "Trim, button, dimmed")
+        press_at(mut a, mut s, at_way("${keys} trim"), 0.5)
+        press_at(mut a, mut s, at_way("${keys} undo"), 0.5)
+        // Not even a click that would be refused comes from them, and Tab passes them by.
+        assert a.key_left == 0 && tab_to(mut a, mut s, "${keys} normalize") && !tab_to(mut a, mut s, "${keys} trim") && !tab_to(mut a, mut s, "${keys} redo")
+        assert a.ed.cut.edit.len() == 1000000 && !a.ed.cut.edit.changed()
+        pick(mut a, 50.0, 100.0)
+        send_input(mut a, mut s, .Key { key: .Char { ch: '-' }, mods: NONE })  // any key: the window is drawn again
+        press_at(mut a, mut s, at_way("${keys} trim"), 0.5)
+        assert a.ed.cut.edit.len() < 255000
+        press_at(mut a, mut s, at_way("${keys} undo"), 0.5)
+        assert a.ed.cut.edit.len() == 1000000 && a.ed.cut.edit.picked != .None
+        press_at(mut a, mut s, at_way("${keys} done"), 0.5)
+        assert !a.ed.cut.open
+    }
+}
+
+test "a drag in the window selects, and a click moves the music" {
+    let a = open_song()
+    let s = shown(mut a, 880.0, 600.0)
+    let r = s.rect_of(at_way("editor")) ?? ui.Rect.zero()
+    let y = r.y + 80.0
+    for i in [ui.Input.Down { x: r.x + 208.0, y }, .Move { x: r.x + 300.0, y }, .Move { x: r.x + 416.0, y }, .Up { x: r.x + 416.0, y }] { send_input(mut a, mut s, i) }
+    let .Some((x, z)) = a.ed.cut.edit.picked else { std.test.fail_msg("nothing selected"); return }
+    assert near_to(x, 50.0) && near_to(z, 100.0) && a.at == 0.0
+    same_text("selection", says(s, "editor"), "Waveform of Song 0, group, Selection from 0:50.000 to 1:40.000")
+    for i in [ui.Input.Down { x: r.x + 624.0, y }, .Up { x: r.x + 624.0, y }] { send_input(mut a, mut s, i) }
+    assert std.f64.abs(a.at - 150.0) < 0.25
+    // Not in the strip with the keys.
+    let was = a.at
+    for i in [ui.Input.Down { x: r.x + 100.0, y: r.y + r.h - 20.0 }, .Up { x: r.x + 100.0, y: r.y + r.h - 20.0 }] { send_input(mut a, mut s, i) }
+    assert a.at == was
+}
+
+test "the handle under the waveform moves it" {
+    let a = open_song()
+    on(mut a, .Edit { stroke: .Zoom { by: 4.0, around: .Some(0.0) } })
+    let (x, long) = a.along()
+    assert x == 4.0 && long == 206.0
+    on(mut a, .Edit { stroke: .Grip { x: 54.0 } })
+    on(mut a, .Edit { stroke: .Move { x: 54.0 + 309.0 } })
+    assert std.f64.abs(a.ed.cut.view.from - 375000.0) < 1.0
+    on(mut a, .Edit { stroke: .Move { x: 5000.0 } })
+    assert a.ed.cut.ends() == (false, true)
+    on(mut a, .Edit { stroke: .Up })
+    on(mut a, .Edit { stroke: .Move { x: 54.0 } })
+    assert a.ed.cut.ends() == (false, true) && a.ed.cut.edit.picked == .None
+}
+
+test "Tab goes through every control of the editor once" {
+    for (w, h) in SIZES {
+        let a = open_song()
+        pick(mut a, 50.0, 100.0)
+        act(mut a, .Copy)
+        act(mut a, .Normalize)
+        on(mut a, .Looked { news: .Peak { number: 1, peak: 0.5 } })
+        act(mut a, .FadeIn)
+        act(mut a, .Undo)
+        let s = shown(mut a, w, h)
+        let wide = w > 700.0
+        let want: Vec<str> = ["place", "keys previous", "keys play", "keys stop", "keys next", "keys shuffle", "keys repeat", "keys loudness volume", "editor"]
+        if wide { for x in ["hear", "closer", "further"] { want.push("editor foot it keys ${x}") } }
+        for x in ["trim", "copy", "paste", "delete", "normalize", "in", "out", "undo", "redo", "save", "done"] { want.push("${if wide { "words" } else { "icons" }} ${x}") }
+        for x in want {
+            strike(mut a, mut s, .Tab, NONE)
+            same_text(x, s.a11y.speak(s.focused()), says(s, x))
+            assert s.focused() == at_way(x) && ringed(s)
+        }
+        strike(mut a, mut s, .Tab, NONE)
+        assert s.focused() == at_way("place")
+    }
+}
+
+test "the editor is inside the window at both sizes" {
+    for (w, h) in SIZES {
+        let a = open_song()
+        pick(mut a, 50.0, 100.0)
+        on(mut a, .Edit { stroke: .Zoom { by: 2.0, around: .Some(300.0) } })
+        let s = shown(mut a, w, h)
+        for n in s.a11y.update.nodes.clone() {
+            if n.bounds.x < -0.5 || n.bounds.y < -0.5 || n.bounds.x + n.bounds.w > w + 0.5 || n.bounds.y + n.bounds.h > h + 0.5 { std.test.fail_msg("outside at ${w}: ${s.a11y.speak(n.id)} ${n.bounds.x},${n.bounds.y} ${n.bounds.w}x${n.bounds.h}") }
+            if n.role == .Group && n.label_len == 0 && !s.a11y.update.nodes.any(|m| m.parent == n.id) { std.test.fail_msg("a drawing that a screen reader meets at ${n.bounds.x},${n.bounds.y}") }
+        }
+    }
+}
+
+test "the strip says what is selected, and what there is" {
+    let a = open_song()
+    assert a.words().strong == ["3:20.000"] && a.words().quiet == "Drag over the part you want"
+    pick(mut a, 50.0, 100.0)
+    assert a.words().strong.len() == 2 && a.words().strong[0].starts_with("0:") && a.words().quiet.ends_with(" s")
+    act(mut a, .Delete)
+    assert a.words().strong == ["2:30.000"] && a.words().quiet == "Edited, not saved" && a.words().keys[0].words == "Start over"
+    act(mut a, .StartOver)
+    assert !a.ed.cut.edit.changed()
+    act(mut a, .Undo)
+    assert a.ed.cut.edit.len() == 750000
+    on(mut a, .Next)
+    assert a.words().text == "Reading the song"
+}
+
+test "times on the ruler are as exact as they need to be" {
+    assert ruler_time(90.0, 30.0) == "1:30" && ruler_time(0.3, 0.1) == "0:00.3" && ruler_time(61.07, 0.01) == "1:01.07"
+    assert exact(2143, 1000) == "0:02.143" && exact(3970350, 44100) == "1:30.031"
+    assert long_exact(45719, 1000) == "45.719 s" && long_exact(185200, 1000) == "3:05.200"
+}
+
+test "a track that cannot be read cannot be edited, and it says why" {
+    let a = full(3)
+    on(mut a, .Press { button: .Edit, by: .Pointer })
+    on(mut a, .Looked { news: .Failed { path: A, why: "The file is damaged." } })
+    weigh_in(mut a, A, 10, .None)
+    for (w, h) in SIZES {
+        let s = shown(mut a, w, h)
+        let keys = if w > 700.0 { "words" } else { "icons" }
+        same_text("panel", says(s, "editor"), "This track cannot be edited, group, The file is damaged.")
+        for x in ["trim", "copy", "paste", "delete", "normalize", "in", "out", "undo", "redo", "save"] {
+            if !says(s, "${keys} ${x}").ends_with(", dimmed") { std.test.fail_msg("${x} is on") }
+        }
+        strike(mut a, mut s, .Char { ch: 'n' }, CMD)
+        strike(mut a, mut s, .Char { ch: 's' }, CMD)
+        assert a.ed.looks.len() == 1 && a.ed.asks == .Nothing
+    }
+}
+
+test "what is pressed while the song is read is done afterwards" {
+    let a = full(3)
+    on(mut a, .Press { button: .Edit, by: .Pointer })
+    weigh_in(mut a, A, 10, kind_of(.Lossy, 2))
+    clear(mut a)
+    act(mut a, .Normalize)
+    assert a.ed.looks.is_empty()
+    wave_of(mut a, A, 1000000)
+    assert a.ed.looks.len() == 1 && a.ed.looks[0] is .Peak { .. }
+}
+
+test "close up the sound itself is asked for, and again only when it is needed" {
+    let a = open_song()
+    on(mut a, .Edit { stroke: .Zoom { by: 100.0, around: .Some(400.0) } })
+    assert a.ed.looks.len() == 1 && a.ed.looks[0] is .Near { .. }
+    let .Near { number, from, frames, .. } = a.ed.looks[0].clone() else { return }
+    assert from < a.ed.cut.view.at(0.0) && from + frames > a.ed.cut.view.at(832.0)
+    on(mut a, .Looked { news: .Near { number, from, stereo: [if i % 4 < 2 { 0.5f32 } else { -0.25 } for i in 0..frames * 2] } })
+    clear(mut a)
+    on(mut a, .Edit { stroke: .Along { points: 20.0 } })
+    assert a.ed.looks.is_empty()
+    for (low, high) in a.columns(1.0) { if !(low >= -0.25 && high <= 0.5 && low <= high) { std.test.fail_msg("${low} to ${high}") } }
+    on(mut a, .Edit { stroke: .Along { points: 800.0 } })
+    assert a.ed.looks.len() == 1
+    // After a change it sounds otherwise.
+    clear(mut a)
+    act(mut a, .FadeOut)
+    assert a.ed.looks.any(|l| l is .Near { .. })
+}
+
+// ------------------------------------------------------------------ edits that stay
+
+test "an edit is kept, and comes back with the song" {
+    let a = open_song()
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Delete)
+    let n = a.ed.cut.edit.len()
+    assert !a.ed.due
+    hold(mut a, SAVE_TICKS)
+    assert a.ed.due && a.ed.kept.has(A)
+    // Earshine was closed and is opened again.
+    let b = full(3)
+    b.ed.kept = a.ed.kept.clone()
+    assert b.told(0) == "Song 0, Band, 3:20, edited, playing"
+    on(mut b, .Heard { id: now(b), seconds: 150.0 })
+    on(mut b, .Press { button: .Edit, by: .Pointer })
+    weigh_in(mut b, A, 10, .None)
+    assert b.ed.known && b.ed.cut.edit.len() == n && told_edit(b) == .Some((n, 750000 - (1000000 - n), n))
+    // A file that was changed does not get it.
+    let c = full(3)
+    c.ed.kept = a.ed.kept.clone()
+    on(mut c, .Press { button: .Edit, by: .Pointer })
+    weigh_in(mut c, A, 11, .None)
+    wave_of(mut c, A, 1000000)
+    assert c.ed.known && !c.ed.cut.edit.changed() && c.message != "" && !c.ed.kept.has(A)
+}
+
+test "the next start finds the place in the file, not in the edit" {
+    let a = open_song()
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Delete)
+    let cut = 1000000 - a.ed.cut.edit.len()
+    on(mut a, .Heard { id: now(a), seconds: 120.0 })
+    assert std.f64.abs(a.session().at - (120.0 + cut.to_f64() / 5000.0)) < 0.001
+}
+
+test "a part of one song goes into another" {
+    let a = open_song()
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Copy)
+    on(mut a, .Next)
+    started(mut a, now(a), 200.0)
+    on(mut a, .Found { found: .Weighed { path: "/m/1.mp3", files: [Weight { path: "/m/1.mp3", stamp: .Some(sound.Stamp { size: 20, time: 1 }), kind: kind_of(.Lossy, 2) }] } })
+    wave_of(mut a, "/m/1.mp3", 1000000)
+    clear(mut a)
+    act(mut a, .Paste)
+    assert a.ed.cut.edit.len() > 1245000 && a.ed.cut.edit.take().files.len() == 2 && a.ed.kept.has("/m/1.mp3") && !a.ed.kept.has(A)
+    // Its waveform was read already.
+    assert !a.ed.looks.any(|l| l is .All { .. })
+}
+
+// ------------------------------------------------------------------ saving
+
+test "saving asks how, and an MP3 cannot be replaced" {
+    let a = open_song()
+    let s = shown(mut a, 880.0, 600.0)
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Delete)
+    strike(mut a, mut s, .Char { ch: 's' }, CMD)
+    assert a.words().text == "An MP3 can only be saved as a copy." && [k.name.clone() for k in a.words().keys] == ["copy", "cancel"]
+    assert s.focused() == at_way("editor foot it keys copy")
+    strike(mut a, mut s, .Enter, NONE)
+    assert a.dialog == .Some(.Song) && a.ed.asks == .Nothing && a.song_name() == "/m${native("/0 (edited).flac")}"
+    a.dialog = .None
+    on(mut a, .Desk { event: .Picked { paths: ["/m/0 (edited).flac"] } })
+    let o = a.ed.orders[0].clone()
+    assert o.job.path == "/m/0 (edited).flac" && o.job.flac && o.job.bits == 16 && !o.job.mono && !o.job.hold && !o.fresh && o.job.source == A
+    assert a.ed.kept.drafts.len() == 1 && a.words().text == "Saving 0 (edited).flac"
+    // Nothing can be changed meanwhile, and the music plays on.
+    clear(mut a)
+    let n = a.ed.cut.edit.len()
+    act(mut a, .Undo)
+    assert a.ed.cut.edit.len() == n && a.out.is_empty() && a.playing
+    on(mut a, .Saving { news: .Part { done: 0.37 } })
+    assert a.words().done == .Some(0.37)
+    on(mut a, .Saving { news: .Done { path: "/m/0 (edited).flac" } })
+    assert a.message == "Saved as 0 (edited).flac." && a.ed.kept.drafts.is_empty() && a.words().quiet != "Edited, not saved"
+    // It comes below its song, and the edit stays.
+    assert a.player.list.len() == 4 && a.player.list.track(1).path == "/m/0 (edited).flac" && a.ed.cut.edit.len() == n && a.out.is_empty()
+}
+
+test "a song that was not changed has nothing to replace" {
+    let a = open_as("wav", kind_of(.Wav, 1))
+    on(mut a, .Press { button: .SaveEdit, by: .Pointer })
+    assert a.words().text == "Nothing was changed. Save a copy?" && a.song_name() == "/m${native("/0 (edited).wav")}"
+}
+
+test "saving can be stopped, and can fail" {
+    let a = open_song()
+    a.start_saving("/m/new.wav", false)
+    on(mut a, .Press { button: .StopSaving, by: .Pointer })
+    assert a.ed.stop && !a.ed.orders[0].job.flac
+    on(mut a, .Saving { news: .Stopped })
+    assert a.message == "Nothing was saved." && a.ed.saving == .None && a.ed.kept.drafts.is_empty() && !a.ed.stop
+    a.start_saving("/m/new", false)
+    assert a.ed.orders[1].fresh && a.ed.orders[1].job.path == "/m/new.flac" && a.ed.orders[1].job.flac
+    on(mut a, .Saving { news: .Failed { why: "The disk is full." } })
+    assert a.message == "new.flac could not be saved. The disk is full." && a.ed.cut.busy == .None && a.player.list.len() == 3
+}
+
+/// A FLAC with a part deleted, about to be replaced.
+fn replacing() -> App {
+    let a = open_as("flac", kind_of(.Flac, 2))
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Delete)
+    for b in [Button.SaveEdit, .Replace] { on(mut a, .Press { button: b, by: .Pointer }) }
+    a
+}
+
+test "replacing asks once, and Enter does no harm" {
+    for (w, h) in SIZES {
+        let a = open_as("flac", kind_of(.Flac, 2))
+        let s = shown(mut a, w, h)
+        let keys = if w > 700.0 { "editor foot it keys" } else { "asks keys" }
+        pick(mut a, 50.0, 100.0)
+        strike(mut a, mut s, .Delete, NONE)
+        strike(mut a, mut s, .Char { ch: 's' }, CMD)
+        press_at(mut a, mut s, at_way("${keys} replace"), 0.5)
+        assert a.ed.asks == .Sure && a.words().text == "Replace “0”? The old file goes to the ${BIN_NAME}." && s.focused() == at_way("${keys} cancel")
+        strike(mut a, mut s, .Enter, NONE)
+        assert a.ed.asks == .Nothing && a.ed.orders.is_empty() && a.ed.cut.open
+    }
+}
+
+test "the old file is let go by everybody before it is replaced" {
+    let a = replacing()
+    let n = a.ed.cut.edit.len()
+    on(mut a, .Press { button: .Sure, by: .Pointer })
+    assert a.ed.orders.len() == 1 && a.ed.orders[0].job.hold && a.ed.orders[0].job.path == "/m/0.flac" && a.ed.orders[0].job.flac
+    on(mut a, .Heard { id: now(a), seconds: 20.0 })
+    clear(mut a)
+    on(mut a, .Saving { news: .Done { path: "/m/0.flac.earshine-part" } })
+    assert a.out == [sound.Cmd.LetGo] && a.ed.looks == [sound.Look.LetGo] && a.ed.keeps.is_empty()
+    // Whatever is done now, nobody opens it.
+    on(mut a, .Skip { by: 5.0 })
+    on(mut a, .Edit { stroke: .Zoom { by: 100.0, around: .None } })
+    on(mut a, .News { news: .Ended })
+    assert a.out == [sound.Cmd.LetGo] && a.ed.looks == [sound.Look.LetGo] && a.playing && a.at == 25.0
+    on(mut a, .News { news: .Free })
+    assert a.ed.keeps.is_empty()
+    on(mut a, .Looked { news: .Free })
+    assert a.ed.keeps.len() == 1 && a.ed.keeps[0] is .Replace { .. }
+    clear(mut a)
+    on(mut a, .Found { found: .Replaced { path: "/m/0.flac", why: "", noted: false } })
+    // It goes on at the same place, in a song that has no edit any more, and everything about it is read anew.
+    assert a.playing && a.at == 25.0 && a.out.len() == 1 && a.out[0] is .Open { .. }
+    assert !a.ed.kept.has("/m/0.flac") && !a.ed.cut.edit.changed() && a.ed.saving == .None && !a.ed.known
+    assert a.ed.looks == [sound.Look.All { path: "/m/0.flac" }] && a.player.list.track(0).state == .Unread
+    weigh_in(mut a, "/m/0.flac", 12, kind_of(.Flac, 2))
+    wave_of(mut a, "/m/0.flac", n)
+    assert a.ed.known && a.ed.cut.edit.len() == n && !a.ed.cut.edit.can_undo()
+}
+
+test "without a wastebasket nothing is replaced, and the edit stays" {
+    let a = replacing()
+    let n = a.ed.cut.edit.len()
+    on(mut a, .Press { button: .Sure, by: .Pointer })
+    on(mut a, .Saving { news: .Done { path: "" } })
+    for m in [Msg.News { news: .Free }, .Looked { news: .Free }] { on(mut a, m) }
+    clear(mut a)
+    on(mut a, .Found { found: .Replaced { path: "/m/0.flac", why: "No.", noted: false } })
+    assert a.message == "No." && a.ed.cut.edit.len() == n && a.ed.kept.has("/m/0.flac") && told_edit(a) is .Some(_) && a.ed.saving == .None
+}
+
+test "what was copied from a file that was replaced is forgotten" {
+    let a = open_as("flac", kind_of(.Flac, 2))
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Copy)
+    act(mut a, .Delete)
+    for b in [Button.SaveEdit, .Replace, .Sure] { on(mut a, .Press { button: b, by: .Pointer }) }
+    on(mut a, .Saving { news: .Done { path: "" } })
+    for m in [Msg.News { news: .Free }, .Looked { news: .Free }] { on(mut a, m) }
+    on(mut a, .Found { found: .Replaced { path: "/m/0.flac", why: "", noted: false } })
+    assert a.ed.cut.clip == .None
+}
+
+test "saving over a song in the list reads it anew" {
+    let a = open_song()
+    a.start_saving("/m/2.flac", false)
+    let _ = a.player.list.add(["/m/2.flac"], 3)
+    let id = a.player.list.track(3).id
+    a.player.list.set(id, core.Info { title: "Old" }, .Ready, "")
+    on(mut a, .Saving { news: .Done { path: "/m/2.flac" } })
+    assert a.player.list.len() == 4 && a.player.list.get(id).state == .Unread && a.player.list.get(id).info.title == ""
+}
+
+test "the dialog cannot be used to overwrite what is edited" {
+    let a = open_song()
+    a.save_song(A)
+    assert a.ed.orders.is_empty() && a.message == "Nothing was changed. Save a copy? Choose another name."
+    let b = replacing()
+    b.save_song("/m/0.flac")
+    assert b.ed.orders.is_empty() && b.ed.asks == .Sure
+}
+
+test "another song can be looked at while one is saved" {
+    let a = open_song()
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Delete)
+    a.start_saving("/m/new.flac", false)
+    on(mut a, .Next)
+    assert a.ed.path == "/m/1.mp3" && a.ed.cut.busy != .None
+    on(mut a, .Saving { news: .Done { path: "/m/new.flac" } })
+    assert a.ed.kept.cuts[0].saved && a.player.list.track(1).path == "/m/new.flac" && a.ed.cut.busy == .None
+}
+
+test "a second Earshine keeps no edits and replaces nothing" {
+    let a = open_as("flac", kind_of(.Flac, 2))
+    a.ed.kept.locked = true
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Delete)
+    on(mut a, .Press { button: .SaveEdit, by: .Pointer })
+    assert [k.name.clone() for k in a.words().keys] == ["copy", "cancel"]
+}
+
+test "while a song is saved, Save asks nothing that waits behind it" {
+    let a = open_song()
+    a.start_saving("/m/new.flac", false)
+    on(mut a, .Press { button: .SaveEdit, by: .Pointer })
+    assert a.ed.asks == .Nothing && a.message == "A song is still being saved."
+    on(mut a, .Saving { news: .Done { path: "/m/new.flac" } })
+    assert a.ed.asks == .Nothing
+}
+
+test "a song of unknown length has no times on its ruler" {
+    let a = full(3)
+    a.player.seconds = 0.0
+    on(mut a, .Press { button: .Edit, by: .Pointer })
+    let s = shown(mut a, 880.0, 600.0)
+    assert !s.a11y.update.nodes.is_empty() && a.ed.cut.edit.len() == 0 && ruler_times(a.ed.cut, true, 832.0).is_empty()
+    weigh_in(mut a, A, 10, kind_of(.Lossy, 2))
+    wave_of(mut a, A, 1000000)
+    assert ruler_times(a.ed.cut, true, 832.0).len() > 4
+}
+
+test "the waveform of a song before is not taken for the one shown" {
+    let a = open_song()
+    on(mut a, .Next)
+    wave_of(mut a, "/m/0.mp3", 700000)
+    assert !a.ed.waves.any(|w| w.path == "/m/0.mp3") && a.ed.reading == "/m/1.mp3"
+}
+
+test "a file that the edit takes sound from is not written over" {
+    let a = open_song()
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Copy)
+    on(mut a, .Next)
+    started(mut a, now(a), 200.0)
+    weigh_in(mut a, "/m/1.mp3", 20, kind_of(.Lossy, 2))
+    wave_of(mut a, "/m/1.mp3", 1000000)
+    act(mut a, .Paste)
+    a.save_song(A)
+    assert a.ed.orders.is_empty() && a.message == "This edit uses that file. Choose another name."
+}
+
+test "a file changed by somebody else while the editor was closed is read anew" {
+    let a = open_song()
+    for _ in 0..2 { on(mut a, .Press { button: .Edit, by: .Pointer }) }
+    clear(mut a)
+    weigh_in(mut a, A, 10, kind_of(.Lossy, 2))
+    assert a.ed.known && a.ed.looks.is_empty()
+    weigh_in(mut a, A, 11, kind_of(.Lossy, 2))
+    assert !a.ed.known && a.ed.looks == [sound.Look.All { path: A }]
+}
+
+test "when the song ends just while its file is replaced, it is not over" {
+    let a = replacing()
+    on(mut a, .News { news: .Started { id: now(a), seconds: 150.0 } })
+    on(mut a, .Press { button: .Sure, by: .Pointer })
+    on(mut a, .Heard { id: now(a), seconds: a.ed.cut.edit.len().to_f64() / 5000.0 })
+    on(mut a, .Saving { news: .Done { path: "" } })
+    on(mut a, .News { news: .Ended })
+    assert a.playing && !a.player.ended
+}
+
+test "a song with one channel is saved with one" {
+    let a = open_as("wav", kind_of(.Wav, 1))
+    a.start_saving("/m/new.wav", false)
+    assert a.ed.orders[0].job.mono
+}
+
+/// The second song is looked at, and the first one again.
+fn away_and_back(mut a: App) {
+    on(mut a, .Next)
+    weigh_in(mut a, "/m/1.flac", 20, kind_of(.Flac, 2))
+    wave_of(mut a, "/m/1.flac", 1000000)
+    on(mut a, .Play { id: a.player.list.track(0).id })
+}
+
+test "a song that was changed while another was shown can be edited again" {
+    for copies in [false, true] {
+        let a = open_as("flac", kind_of(.Flac, 2))
+        pick(mut a, 50.0, 100.0)
+        if copies { act(mut a, .Copy) }
+        away_and_back(mut a)
+        a.ed.looks.clear()
+        weigh_in(mut a, "/m/0.flac", 11, kind_of(.Flac, 2))
+        assert a.ed.looks == [sound.Look.All { path: "/m/0.flac" }]
+        wave_of(mut a, "/m/0.flac", 1000000)
+        assert a.ed.known && a.ed.cut.clip == .None
+    }
+}
+
+test "a song that was being read while another could not be replaced is read on" {
+    let a = replacing()
+    on(mut a, .Press { button: .Sure, by: .Pointer })
+    on(mut a, .Next)
+    weigh_in(mut a, "/m/1.flac", 20, kind_of(.Flac, 2))
+    on(mut a, .Saving { news: .Done { path: "" } })
+    for m in [Msg.News { news: .Free }, .Looked { news: .Free }] { on(mut a, m) }
+    a.ed.looks.clear()
+    on(mut a, .Found { found: .Replaced { path: "/m/0.flac", why: "No.", noted: false } })
+    assert a.ed.path == "/m/1.flac" && a.ed.looks == [sound.Look.All { path: "/m/1.flac" }]
+}
+
+test "an edit that no longer fits is not heard either" {
+    let a = open_as("flac", kind_of(.Flac, 2))
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Delete)
+    started(mut a, now(a), 150.0)
+    on(mut a, .Heard { id: now(a), seconds: 120.0 })
+    for _ in 0..2 { on(mut a, .Press { button: .Edit, by: .Pointer }) }
+    started(mut a, now(a), 150.0)
+    clear(mut a)
+    weigh_in(mut a, "/m/0.flac", 11, kind_of(.Flac, 2))
+    // At the same sound in the song's own file, 50 s further on.
+    assert !a.ed.hears && a.out.len() == 1 && a.out[0] is .Open { .. } && std.f64.abs(a.at - 170.0) < 0.3
+}
+
+test "what the dialog saves is the song it was opened for" {
+    for read in [false, true] {
+        let a = open_as("flac", kind_of(.Flac, 2))
+        pick(mut a, 50.0, 100.0)
+        act(mut a, .Delete)
+        let take = a.ed.cut.edit.take()
+        on(mut a, .Press { button: .SaveCopy, by: .Pointer })
+        on(mut a, .Next)
+        if read {
+            weigh_in(mut a, "/m/1.flac", 20, kind_of(.Flac, 2))
+            wave_of(mut a, "/m/1.flac", 1000000)
+        }
+        on(mut a, .Desk { event: .Picked { paths: ["/m/0 (edited).flac"] } })
+        assert a.ed.orders.len() == 1 && a.ed.orders[0].job.source == "/m/0.flac" && a.ed.orders[0].job.take == take
+        assert a.ed.saving is .Some(s) && s.song == "/m/0.flac"
+    }
+}
+
+test "the song's own name, chosen after another song came, replaces nothing" {
+    let a = open_as("flac", kind_of(.Flac, 2))
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Delete)
+    on(mut a, .Press { button: .SaveCopy, by: .Pointer })
+    on(mut a, .Next)
+    weigh_in(mut a, "/m/1.flac", 20, kind_of(.Flac, 2))
+    wave_of(mut a, "/m/1.flac", 1000000)
+    on(mut a, .Desk { event: .Picked { paths: ["/m/0.flac"] } })
+    assert a.ed.orders.is_empty() && a.ed.asks == .Nothing && a.message != ""
+}
+
+test "the song's own name in other letters leads to the question" {
+    let a = replacing()
+    a.ed.asks = .Nothing
+    a.save_song("/m/0.FLAC")
+    on(mut a, .Saving { news: .Own { path: "/m/0.flac" } })
+    assert a.ed.asks == .Sure && a.ed.saving == .None && a.ed.kept.drafts.is_empty()
+    a.ed.asks = .Nothing
+    a.save_song("/m/other.flac")
+    on(mut a, .Saving { news: .Own { path: "/m/b.flac" } })
+    assert a.ed.asks != .Sure && a.message == "This edit uses that file. Choose another name."
+}
+
+test "what is saved has to be what was edited" {
+    let a = replacing()
+    a.asks.clear()
+    on(mut a, .Press { button: .Sure, by: .Pointer })
+    assert a.ed.orders[0].job.stamps == [sound.Stamp { size: 10, time: 1 }]
+    on(mut a, .Saving { news: .Changed { path: "/m/0.flac" } })
+    // It is looked at again, and then the edit waits for its old file.
+    assert a.ed.saving == .None && a.message == "0 was changed by another program, so nothing was saved." && a.asks.any(|x| x is .Weigh { .. })
+    for _ in 0..2 { weigh_in(mut a, "/m/0.flac", 11, kind_of(.Flac, 2)) }
+    wave_of(mut a, "/m/0.flac", 1000000)
+    assert a.ed.known && !a.ed.cut.edit.changed() && !a.ed.kept.has("/m/0.flac")
+}
+
+test "a paste from a file that was changed is taken back" {
+    let a = open_as("flac", kind_of(.Flac, 2))
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Copy)
+    on(mut a, .Next)
+    weigh_in(mut a, "/m/1.flac", 20, kind_of(.Flac, 2))
+    wave_of(mut a, "/m/1.flac", 1000000)
+    pick(mut a, 0.0, 10.0)
+    act(mut a, .Delete)
+    let before = a.ed.cut.edit.take()
+    a.asks.clear()
+    act(mut a, .Paste)
+    assert a.ed.cut.edit.take() != before && a.asks == [Ask.Weigh { path: "/m/1.flac", files: ["/m/0.flac"] }]
+    on(mut a, .Found { found: .Weighed { path: "/m/1.flac", files: [Weight { path: "/m/0.flac", stamp: .Some(sound.Stamp { size: 11, time: 1 }), kind: .None }] } })
+    assert a.ed.cut.edit.take().used() == before.used() && !a.ed.cut.edit.can_redo() && a.ed.cut.clip == .None
+    assert a.message == "0 was changed by another program. Copy from it again." && a.ed.kept.cuts.len() == 1
+}
+
+test "a copy that is done just when its song is shown again leaves its edit" {
+    let a = open_as("flac", kind_of(.Flac, 2))
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Delete)
+    a.start_saving("/m/new.flac", false)
+    away_and_back(mut a)
+    on(mut a, .Saving { news: .Done { path: "/m/new.flac" } })
+    assert a.ed.kept.has("/m/0.flac") && a.ed.kept.cuts[0].saved
+}
+
+test "a finished file that waits for its name is not written again" {
+    let a = replacing()
+    on(mut a, .Press { button: .Sure, by: .Pointer })
+    on(mut a, .Saving { news: .Done { path: "" } })
+    for m in [Msg.News { news: .Free }, .Looked { news: .Free }] { on(mut a, m) }
+    a.ed.orders.clear()
+    a.ed.keeps.clear()
+    on(mut a, .Found { found: .Replaced { path: "/m/0.flac", why: "Not yet.", noted: true } })
+    for b in [Button.SaveEdit, .Replace, .Sure] { on(mut a, .Press { button: b, by: .Pointer }) }
+    assert a.ed.orders.is_empty() && a.ed.kept.drafts.len() == 1 && a.ed.kept.drafts[0].whole && a.ed.swaps()
+    for m in [Msg.News { news: .Free }, .Looked { news: .Free }] { on(mut a, m) }
+    assert a.ed.keeps.len() == 1 && a.ed.keeps[0] is .Replace { .. }
+}
+
+test "a song that ends too early is edited as far as it goes, and it is said" {
+    for (form, says) in [(tags.Form.Flac, true), (.Lossy, false)] {
+        let a = full(3)
+        on(mut a, .Press { button: .Edit, by: .Pointer })
+        let path = a.ed.path.clone()
+        weigh_in(mut a, path, 10, kind_of(form, 2))
+        let w = sound.Wave.new(path, 5000, 1000000)
+        w.frames = 500000
+        w.short = true
+        a.message = ""
+        on(mut a, .Looked { news: .Part { wave: w, done: 1.0 } })
+        assert a.ed.known && (a.message != "") == says
+    }
+}
+
+test "what was changed after a file was finished is not lost to it" {
+    let a = replacing()
+    on(mut a, .Press { button: .Sure, by: .Pointer })
+    on(mut a, .Saving { news: .Done { path: "" } })
+    for m in [Msg.News { news: .Free }, .Looked { news: .Free }] { on(mut a, m) }
+    on(mut a, .Found { found: .Replaced { path: "/m/0.flac", why: "Not yet.", noted: true } })
+    a.ed.keeps.clear()
+    a.ed.orders.clear()
+    pick(mut a, 10.0, 20.0)
+    act(mut a, .Delete)
+    let take = a.ed.cut.edit.take()
+    a.start_saving("/m/0.flac", true)
+    assert a.ed.saving == .None && a.ed.orders.is_empty() && a.ed.cut.edit.take() == take && a.ed.kept.drafts[0].whole
+    assert a.message == "The new file still waits for its name. Undo what you changed since, and replace again."
+    act(mut a, .Undo)
+    a.start_saving("/m/0.flac", true)
+    assert a.ed.swaps() && a.ed.orders.is_empty()
+}

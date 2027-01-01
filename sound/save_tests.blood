@@ -1,0 +1,352 @@
+/// Saved files, read again by the same readers that play them.
+namespace sound
+
+fn job(take: core.Take, path: str, bits: u8) -> Job {
+    Job { take: take.clone(), path: path.clone(), flac: path.ends_with(".flac"), bits, float: bits == 32, mono: false, source: data("whole.wav") }
+}
+
+/// How it ended, in words.
+fn saved(j: Job) -> str needs { Source, std.sys.Fs, std.tasks.Tasks } {
+    let stop: std.sync.Channel<bool> = std.sync.Channel.new(1)
+    let news: std.sync.Channel<Saved> = std.sync.Channel.new(200)
+    save(j, stop, news)
+    let end = last_word(news)
+    std.sync.Channel.release(move stop)
+    std.sync.Channel.release(move news)
+    end
+}
+
+fn last_word(news: std.sync.Channel<Saved>) -> str needs { std.tasks.Tasks } {
+    let before: f64 = 0.0
+    loop {
+        match news.recv() catch { _ => .Failed { why: "no news" } } {
+            .Part { done } => {
+                if done < before || done > 1.0 { return "it goes back" }
+                before = done
+            }
+            .Done { .. } => return "done"
+            .Stopped => return "stopped"
+            .Failed { why } => return why
+            .Own { .. } => return "its own"
+            .Changed { .. } => return "changed"
+        }
+    }
+}
+
+/// The names of all files in a folder.
+fn files_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir) ?? [] { out.push(e.name.clone()) }
+    out
+}
+
+/// The biggest difference between a saved file and what is heard, in steps of `bits`. What is too loud is held.
+fn steps_off(take: core.Take, path: str, bits: u8) -> f64 needs { Source } {
+    let full: f64 = if bits == 16 { 32768.0 } else { 8388608.0 }
+    let want = all_of(take)
+    let got = decode(path)
+    if got.rate != take.rate || got.samples.len() != want.len() || want.len() == 0 { return 1000000.0 }
+    let most: f64 = 0.0
+    for i in 0..want.len() {
+        let w = std.num.max<f64>(std.num.min<f64>(want[i].to_f64(), 1.0 - 1.0 / full), -1.0)
+        most = std.num.max<f64>(most, std.f64.abs(got.samples[i].to_f64() - w) * full)
+    }
+    most
+}
+
+test "what is saved is what is heard" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let out = ""
+        for (name, kind, bits) in [("whole.wav", "wav", 16u8), ("whole.flac", "flac", 16), ("whole.mp3", "flac", 16), ("whole.m4a", "wav", 24), ("whole.flac", "flac", 24), ("whole.wav", "wav", 32)] {
+            let e = mixture(name)
+            let _ = e.fade(0, 20000, false)
+            let path = "${dir.path()}/out.${kind}"
+            let end = saved(job(e.take(), path, bits))
+            let off = steps_off(e.take(), path, bits)
+            // One step of noise and half a step of rounding. Floating point has no steps.
+            if end != "done" || off > (if bits == 32 { 0.0 } else { 1.51 }) { out = "${out} ${name} as ${kind} ${bits}: ${end}, ${off};" }
+        }
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq(out, out, "")
+    }
+}
+
+test "unchanged sound is bit for bit the same" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let out = ""
+        for (name, kind, bits) in [("whole.wav", "wav", 16u8), ("whole.wav", "flac", 16), ("hires.flac", "flac", 24), ("hires.flac", "wav", 24), ("hires.flac", "wav", 32), ("alac.m4a", "flac", 24), ("whole.mp3", "wav", 32)] {
+            let path = "${dir.path()}/out.${kind}"
+            let end = saved(job(whole_of(name).take(), path, bits))
+            let (a, b) = (decode(data(name)), decode(path))
+            let same = a.rate == b.rate && a.samples.len() == b.samples.len() && biggest_difference(a.samples, b.samples) == 0.0
+            if end != "done" || !same { out = "${out} ${name} as ${kind} ${bits}: ${end}, same ${same};" }
+        }
+        // And a cut changes only what is next to it.
+        let e = whole_of("whole.wav")
+        let _ = e.delete(100000, 150000)
+        let path = "${dir.path()}/cut.flac"
+        let end = saved(job(e.take(), path, 16))
+        let (a, b) = (decode(data("whole.wav")).samples, decode(path).samples)
+        let near = biggest_difference(a[0..199700], b[0..199700]) == 0.0 && biggest_difference(a[300300..529200], b[200300..429200]) == 0.0
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq(out, out, "")
+        assert end == "done" && near
+    }
+}
+
+test "mono stays mono" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let out = ""
+        for kind in ["wav", "flac"] {
+            let path = "${dir.path()}/out.${kind}"
+            let end = saved(Job { mono: true, ..job(whole_of("mono.wav").take(), path, 16) })
+            let k = tags.kind(path) ?? tags.Kind { form: .Lossy, bits: 0, float: false, channels: 0 }
+            if end != "done" || k.channels != 1 || steps_off(whole_of("mono.wav").take(), path, 16) != 0.0 { out = "${out} ${kind}: ${end}, ${k.channels};" }
+        }
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq(out, out, "")
+    }
+}
+
+test "too loud is held, not wrapped" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let e = whole_of("whole.wav")
+        let (low, high) = extent(all_of(e.take()), 0, e.len())
+        let _ = e.louder(0, e.len(), 1.3 / std.num.max<f32>(high, 0.0 - low))
+        let out = ""
+        for (kind, bits) in [("wav", 16u8), ("flac", 24)] {
+            let path = "${dir.path()}/out.${kind}"
+            let end = saved(job(e.take(), path, bits))
+            let off = steps_off(e.take(), path, bits)
+            let (l, h) = extent(decode(path).samples, 0, e.len())
+            if end != "done" || off > 1.51 || std.num.max<f32>(h, 0.0 - l) < 0.999 { out = "${out} ${kind} ${bits}: ${end}, ${off}, ${l} to ${h};" }
+        }
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq(out, out, "")
+    }
+}
+
+test "names and a cover are in the saved file" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let out = ""
+        for name in ["tagged.flac", "tagged.mp3", "tagged.m4a", "tagged.wav"] {
+            let from = "tags/testdata/${name}"
+            let want = tags.read(from) ?? core.Info {}
+            let picture = tags.cover(from) ?? .None
+            for kind in ["wav", "flac"] {
+                let path = "${dir.path()}/out.${kind}"
+                let end = saved(Job { source: from.clone(), ..job(whole_of("a.wav").take(), path, 16) })
+                let got = tags.read(path) ?? core.Info {}
+                let same = got.title == want.title && got.artist == want.artist && got.album == want.album && got.number == want.number
+                let cover = (tags.cover(path) ?? .None) == picture
+                let long = std.f64.abs(got.seconds - 3.0) < 0.001
+                if end != "done" || want.title == "" || !same || !cover || !long || steps_off(whole_of("a.wav").take(), path, 16) != 0.0 {
+                    out = "${out} ${name} as ${kind}: ${end}, names ${same}, cover ${cover}, ${got.seconds} s;"
+                }
+            }
+        }
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq(out, out, "")
+    }
+}
+
+/// A disk with room for 1 MB in each file.
+priv layer SmallDisk: std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        if std.sys.Fs.size(fd)? + bytes.len() > 1000000 { fail std.sys.io_of(std.os.ENOSPC, "") }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    ..
+}
+
+test "a full disk leaves nothing behind" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let path = "${dir.path()}/out.wav"
+        std.sys.Fs.write(path, [1, 2, 3]) ?? ()
+        let end = provide { SmallDisk } { saved(job(whole_of("whole.wav").take(), path, 16)) }
+        let left = files_in(dir.path())
+        let old = std.sys.Fs.read(path) ?? []
+        let nowhere = saved(job(whole_of("whole.wav").take(), "${dir.path()}/no such/out.wav", 16))
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq("end", end, "The disk is full.")
+        assert left == ["out.wav"] && old == [1, 2, 3]
+        std.test.assert_eq("nowhere", nowhere, "The folder is not there any more.")
+    }
+}
+
+test "stopping leaves nothing behind" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let e = whole_of("whole.wav")
+        for _ in 0..6 { let _ = e.paste(0, 0, e.part(0, e.len())) }
+        let stop: std.sync.Channel<bool> = std.sync.Channel.new(1)
+        let news: std.sync.Channel<Saved> = std.sync.Channel.new(200)
+        let j = job(e.take(), "${dir.path()}/out.flac", 16)
+        let (begun, end) = (false, "")
+        scope {
+            let t = fork { save(j, stop, news) }
+            begun = (news.recv() catch { _ => .Stopped }) is .Part { .. }
+            let _ = stop.send(true)
+            end = last_word(news)
+            let _ = t.join_ok()
+        }
+        std.sync.Channel.release(move stop)
+        std.sync.Channel.release(move news)
+        let left = files_in(dir.path())
+        std.r#test.TempDir.close(move dir)?
+        assert begun && end == "stopped" && left.is_empty()
+    }
+}
+
+test "a song that goes missing leaves nothing behind" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let end = saved(job(core.Edit.of(data("nowhere.wav"), 44100, 100000).take(), "${dir.path()}/out.flac", 16))
+        let left = files_in(dir.path())
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq("end", end, GONE)
+        assert left.is_empty()
+    }
+}
+
+test "one frame can be saved" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let out = ""
+        for (kind, frames) in [("wav", 1u64), ("flac", 1), ("flac", 4096), ("flac", 4097), ("wav", 4097)] {
+            let e = whole_of("whole.wav")
+            let _ = e.trim(50000, 50000 + frames)
+            let path = "${dir.path()}/out.${kind}"
+            let end = saved(job(e.take(), path, 24))
+            let n = decode(path).samples.len() / 2
+            if end != "done" || n != frames { out = "${out} ${frames} as ${kind}: ${end}, ${n};" }
+        }
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq(out, out, "")
+    }
+}
+
+test "the same edit gives the same file" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let e = mixture("whole.mp3")
+        let (a, b) = ("${dir.path()}/a.flac", "${dir.path()}/b.flac")
+        // What an earlier try left is no hindrance.
+        std.sys.Fs.write(part_of(b), Vec.filled(3000000, 7)) ?? ()
+        let ends = [saved(job(e.take(), a, 16)), saved(Job { hold: true, ..job(e.take(), b, 16) })]
+        let same = (std.sys.Fs.read(a) ?? []) == (std.sys.Fs.read(part_of(b)) ?? [1])
+        let left = files_in(dir.path())
+        std.r#test.TempDir.close(move dir)?
+        assert ends == ["done", "done"] && same && left == ["a.flac", "b.flac.earshine-part"]
+    }
+}
+
+test "a WAV has room for 4 GB" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let end = saved(job(core.Edit.of(data("whole.wav"), 48000, 48000 * 86400).take(), "sound/testdata/never.wav", 16))
+        std.test.assert_eq("end", end, "A WAV file can hold 4 GB. Save it as FLAC.")
+        assert !(std.sys.Fs.exists("sound/testdata/never.wav.earshine-part") ?? true)
+    }
+}
+
+fn kind_of(form: tags.Form, bits: u8, float: bool) -> tags.Kind { tags.Kind { form, bits, float, channels: 2 } }
+
+test "the bits fit the song" {
+    assert fitting(kind_of(.Wav, 16, false), false) == (16, false) && fitting(kind_of(.Flac, 16, false), true) == (16, false) && fitting(kind_of(.Wav, 8, false), true) == (16, false)
+    assert fitting(kind_of(.Wav, 24, false), false) == (24, false) && fitting(kind_of(.Lossless, 24, false), true) == (24, false) && fitting(kind_of(.Flac, 20, false), false) == (24, false)
+    assert fitting(kind_of(.Wav, 32, true), false) == (32, true) && fitting(kind_of(.Wav, 32, false), false) == (32, true) && fitting(kind_of(.Wav, 32, true), true) == (24, false)
+    assert fitting(kind_of(.Lossy, 16, false), false) == (16, false) && fitting(kind_of(.Lossy, 16, false), true) == (16, false)
+}
+
+/// The first part of a file, in percent, under the same name in another folder.
+fn piece_of(name: str, dir: str, percent: u64) -> str needs { std.sys.Fs } {
+    let all = std.sys.Fs.read(data(name)) ?? []
+    let path = "${dir}/${name}"
+    std.sys.Fs.write(path, all[0..all.len() * percent / 100].to_vec()) ?? ()
+    path
+}
+
+test "a song that breaks off is not saved as silence" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let out = ""
+        for name in ["whole.wav", "whole.flac", "whole.mp3", "whole.m4a"] {
+            let t = whole_of(name).take()
+            t.files[0].path = piece_of(name, dir.path(), 50)
+            let end = saved(job(t, "${dir.path()}/out.wav", 16))
+            if end == "done" || files_in(dir.path()).any(|f| f.starts_with("out")) { out = "${out} ${name}: ${end};" }
+        }
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq(out, out, "")
+    }
+}
+
+test "a copy is never written over a file it is made from" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let song = piece_of("whole.flac", dir.path(), 100)
+        let was = std.sys.Fs.read(song) ?? []
+        let e = whole_of("whole.flac")
+        let _ = e.delete(0, 20000)
+        let t = e.take()
+        t.files[0].path = song.clone()
+        // Other letters where that is the same file, and another way to the folder.
+        let ways = ["${dir.path()}/WHOLE.flac", "${dir.path()}/way/whole.flac"]
+        std.sys.Fs.symlink(dir.path(), "${dir.path()}/way") ?? ()
+        let out = ""
+        let tried: u64 = 0
+        for way in ways {
+            if !(std.sys.Fs.exists(way) ?? false) { continue }
+            tried += 1
+            let end = saved(job(t, way, 16))
+            if end != "its own" || (std.sys.Fs.read(song) ?? []) != was { out = "${out} ${way}: ${end};" }
+        }
+        let left = files_in(dir.path()).len()
+        std.sys.Fs.remove("${dir.path()}/way") ?? ()
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq(out, out, "")
+        assert tried > 0 && left <= 2
+    }
+}
+
+test "a song that was changed since is not saved" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let song = piece_of("whole.wav", dir.path(), 100)
+        let t = whole_of("whole.wav").take()
+        t.files[0].path = song.clone()
+        let to = "${dir.path()}/out.wav"
+        let stamp = stamp_of(song) ?? Stamp { size: 0, time: 0 }
+        let same = saved(Job { stamps: [stamp], ..job(t, to, 16) })
+        std.sys.Fs.remove(to) ?? ()
+        let other = saved(Job { stamps: [Stamp { size: stamp.size, time: stamp.time - 1 }], ..job(t, to, 16) })
+        // One that changes while it is saved: the part itself stands for it here.
+        let part = part_of(to)
+        std.sys.Fs.write(part, [1, 2, 3]) ?? ()
+        t.files.push(core.File { path: part.clone(), frames: 1 })
+        let during = saved(Job { stamps: [stamp, stamp_of(part) ?? stamp], ..job(t, to, 16) })
+        let left = files_in(dir.path()).len()
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq("${same}, ${other}, ${during}, ${left} left", "${same}, ${other}, ${during}, ${left} left", "done, changed, changed, 1 left")
+    }
+}
+
+test "floating point keeps what is above full level" {
+    provide { Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let e = whole_of("whole.wav")
+        let (low, high) = extent(all_of(e.take()), 0, e.len())
+        let _ = e.louder(0, e.len(), 1.3 / std.num.max<f32>(high, 0.0 - low))
+        let path = "${dir.path()}/out.wav"
+        let end = saved(job(e.take(), path, 32))
+        let same = decode(path).samples == all_of(e.take())
+        std.r#test.TempDir.close(move dir)?
+        assert end == "done" && same
+    }
+}

@@ -123,6 +123,8 @@ A visual is a folder: a shader, an optional script, and a name. Drop it in and i
 
 ### Stage 5: The editor
 
+Detailed in [stage-5-editor.md](plans/stage-5-editor.md), approved by the owner on 2027-01-01 with all six of its suggestions, and built that day. What was decided on the way is in [stage-5-decisions.md](plans/stage-5-decisions.md).
+
 Edits are kept as a list of instructions ("use this stretch, fade it"), so the original file is never touched and undo is instant.
 
 1. Waveform view: zoom, select, play the selection.
@@ -169,4 +171,4 @@ be measured. The last column is from the first test; [measurements.md](measureme
 | License | The code is made public | MIT, as in PRODUCT.md |
 | Where the code lives, and when it becomes public | Automatic checks on GitHub, which need it | A private repository now, public at stage 3 when there is something to see |
 | Which look | Stage 2 | Chosen on 2026-12-31: Hi-fi, see [look.md](look.md) |
-| Saving edits as WAV and FLAC only | Stage 5 | Yes. MP3 and AAC would need encoders and lose quality on every save |
+| Saving edits as WAV and FLAC only | Stage 5 | Agreed on 2027-01-01 |

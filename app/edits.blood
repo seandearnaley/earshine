@@ -1,0 +1,270 @@
+/// Edits that were not saved as files yet, and how they come back. Files that are being written are noted here too.
+namespace earshine
+
+@derive(Eq, Show)
+pub struct Edited {
+    /// The song that was edited.
+    pub path: str
+    pub take: core.Take
+    /// For every file of the take, the song's own first.
+    pub stamps: Vec<sound.Stamp>
+    /// It is in a file of its own as it is.
+    pub saved: bool = false
+    /// It does not fit its files at the moment, and the person was told.
+    pub aside: bool = false
+}
+
+/// A file that is being written. `whole`: it is done, and about to take the place of `path`.
+@derive(Eq, Show)
+pub struct Draft { pub part: str, pub path: str, pub whole: bool }
+
+@derive(Eq, Show)
+pub struct Edits {
+    pub cuts: Vec<Edited> = []
+    pub drafts: Vec<Draft> = []
+    /// Why the kept edits did not come back, or empty.
+    pub note: str = ""
+    /// The file on disk must stay as it is.
+    pub locked: bool = false
+}
+
+/// How a song's kept edit stands.
+@derive(Eq, Show)
+pub enum Fit {
+    Nothing
+    Fits { take: core.Take, saved: bool }
+    /// `why` is empty when the person knows it already.
+    Aside { why: str }
+}
+
+/// What people know the wastebasket as.
+pub const BIN_NAME: str = if std.os.target() == .Windows { "Recycle Bin" } else { "Trash" }
+
+priv const EDITS_FORMAT: u32 = 1
+priv const EDITS_FILE: str = "edits.json"
+priv const EDITS_BROKEN: str = "edits.broken.json"
+
+@derive(std.Json)
+struct EditMark { format: u32 }
+
+/// The file. A new field needs a default, and a changed one a new EDITS_FORMAT.
+@derive(std.Json)
+struct KeptEdits { format: u32, edits: Vec<KeptEdit> = [], drafts: Vec<KeptDraft> = [] }
+
+@derive(std.Json)
+struct KeptDraft { part: str, path: str, whole: bool = false }
+
+@derive(std.Json)
+struct KeptEdit { path: str, rate: u32, saved: bool = false, aside: bool = false, files: Vec<KeptFile>, pieces: Vec<KeptPiece> }
+
+@derive(std.Json)
+struct KeptFile { path: str, frames: u64, size: u64, time: i64 }
+
+/// The names are short, for there can be thousands.
+@derive(std.Json)
+struct KeptPiece { f: u64 = 0, at: u64, n: u64, gain: f64 = 1.0, @std.Json(omit_empty: true) fades: Vec<KeptFade> = [] }
+
+@derive(std.Json)
+struct KeptFade { at: u64, all: u64, out: bool }
+
+/// What was kept. It never fails: `note` says what went wrong. Not `ours`: another Earshine has the folder.
+pub fn Edits.load(folder: str, ours: bool) -> Edits needs { std.sys.Fs } {
+    let own = std.path.host_flavor()
+    let path = std.path.join_in(own, folder, EDITS_FILE)
+    let bytes = std.sys.Fs.read(path) catch { e => {
+        if e.kind == .NotFound || e.kind == .NotDir { return Edits { locked: !ours } }
+        return Edits { note: "Your unsaved edits could not be opened, so new ones will not be kept.", locked: true }
+    } }
+    let text = std.text.from_utf8_slice(bytes) ?? ""
+    let mark = std.json.decode<EditMark>(text) catch { _ => EditMark { format: 0 } }
+    if mark.format > EDITS_FORMAT {
+        return Edits { note: "Your unsaved edits are from a newer Earshine. They were left as they are, and new ones will not be kept.", locked: true }
+    }
+    let k = std.json.decode<KeptEdits>(text) catch { _ => {
+        if !ours { return Edits { locked: true } }
+        std.sys.Fs.rename(path, std.path.join_in(own, folder, EDITS_BROKEN)) catch { _ => {
+            return Edits { note: "Your unsaved edits could not be read, so new ones will not be kept.", locked: true }
+        } }
+        return Edits { note: "Your unsaved edits could not be read. They were kept as ${EDITS_BROKEN}." }
+    } }
+    let out = Edits { locked: !ours }
+    for e in k.edits {
+        let take = core.Take { rate: e.rate, files: [], pieces: [] }
+        let stamps: Vec<sound.Stamp> = []
+        for f in e.files {
+            take.files.push(core.File { path: f.path.clone(), frames: f.frames })
+            stamps.push(sound.Stamp { size: f.size, time: f.time })
+        }
+        for p in e.pieces {
+            take.pieces.push(core.Piece {
+                file: p.f, from: p.at, len: p.n, gain: p.gain.to_f32()
+                fades: [core.Fade { at: x.at, all: x.all, out: x.out } for x in p.fades]
+            })
+        }
+        // One that makes no sense is left out.
+        if core.Edit.from(take.clone()) == .None || e.files[0].path != e.path { continue }
+        out.cuts.push(Edited { path: e.path.clone(), take, stamps, saved: e.saved, aside: e.aside })
+    }
+    for d in k.drafts { out.drafts.push(Draft { part: d.part.clone(), path: d.path.clone(), whole: d.whole }) }
+    out
+}
+
+pub fn Edits.save(e: Edits, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if e.locked || folder == "" { return }
+    let edits: Vec<KeptEdit> = []
+    for c in e.cuts {
+        let files: Vec<KeptFile> = []
+        for i in 0..c.take.files.len() {
+            files.push(KeptFile { path: c.take.files[i].path.clone(), frames: c.take.files[i].frames, size: c.stamps[i].size, time: c.stamps[i].time })
+        }
+        let pieces: Vec<KeptPiece> = []
+        for p in c.take.pieces {
+            pieces.push(KeptPiece { f: p.file, at: p.from, n: p.len, gain: p.gain.to_f64(), fades: [KeptFade { at: x.at, all: x.all, out: x.out } for x in p.fades] })
+        }
+        edits.push(KeptEdit { path: c.path.clone(), rate: c.take.rate, saved: c.saved, aside: c.aside, files, pieces })
+    }
+    let drafts = [KeptDraft { part: d.part.clone(), path: d.path.clone(), whole: d.whole } for d in e.drafts]
+    let text = std.json.encode(KeptEdits { format: EDITS_FORMAT, edits, drafts })
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.Fs.write_durable(std.path.join_in(std.path.host_flavor(), folder, EDITS_FILE), std.bytes.of_str(text), .Stable)?
+}
+
+/// This song's row says that there is an edit.
+pub fn Edits.has(e: Edits, path: str) -> bool { e.cuts.any(|c| c.path == path && !c.aside) }
+
+/// All files that have to be looked at before this song's edit can come back.
+pub fn Edits.files_of(e: Edits, path: str) -> Vec<str> {
+    let out: Vec<str> = [path.clone()]
+    for c in e.cuts {
+        if c.path != path { continue }
+        for f in c.take.files { if !out.any(|x| x == f.path) { out.push(f.path.clone()) } }
+    }
+    out
+}
+
+/// The edit of this song, when its files are still those it was made from. `now` is what `files_of` are like.
+pub fn Edits.find(mut e: Edits, path: str, now: [(str, Option<sound.Stamp>)]) -> Fit {
+    let why: Option<str> = .None
+    let best: Option<u64> = .None
+    for k in 0..e.cuts.len() {
+        let c = e.cuts[k].clone()
+        if c.path != path { continue }
+        let odd = ""
+        for i in 0..c.take.files.len() {
+            let f = c.take.files[i].path.clone()
+            let there = stamp_in(now, f)
+            if there == .Some(c.stamps[i]) { continue }
+            let name = track_name(f)
+            odd = if there == .None { "${name} is not there, so the edit of ${track_name(path)} cannot be shown." }
+                else if i == 0 { "${name} was changed by another program, so its edit no longer fits." }
+                else { "${name} was changed by another program, so the edit of ${track_name(path)} no longer fits." }
+            break
+        }
+        if odd == "" {
+            // What was worked on last. One that waited is older than one that did not.
+            let older = if best is .Some(b) { c.aside && !e.cuts[b].aside } else { false }
+            if !older { best = .Some(k) }
+        } else if why == .None || !c.aside { why = .Some(if c.aside { "" } else { odd }) }
+    }
+    for k in 0..e.cuts.len() { if e.cuts[k].path == path { e.cuts[k].aside = best != .Some(k) } }
+    // The others are of no interest then.
+    if best is .Some(b) { return .Fits { take: e.cuts[b].take.clone(), saved: e.cuts[b].saved } }
+    match why { .Some(w) => .Aside { why: w }, .None => .Nothing }
+}
+
+priv fn stamp_in(now: [(str, Option<sound.Stamp>)], path: str) -> Option<sound.Stamp> {
+    for (p, s) in now { if p == path { return s } }
+    .None
+}
+
+/// Keeps this edit, in place of the one that was shown. Those that wait for a file stay. A plain song needs none. Without the
+/// stamps of all its files it is not kept.
+pub fn Edits.put(mut e: Edits, path: str, edit: core.Edit, saved: bool, now: [(str, Option<sound.Stamp>)]) -> bool {
+    e.cuts.retain(|c| c.path != path || c.aside)
+    if !edit.changed() { return true }
+    let take = edit.take().used()
+    let stamps: Vec<sound.Stamp> = []
+    for f in take.files {
+        let .Some(s) = stamp_in(now, f.path) else { return false }
+        stamps.push(s)
+    }
+    e.cuts.push(Edited { path: path.clone(), take, stamps, saved })
+    true
+}
+
+/// The song was replaced by its edit.
+pub fn Edits.forget(mut e: Edits, path: str) { e.cuts.retain(|c| c.path != path || c.aside) }
+
+pub fn Edits.note_draft(mut e: Edits, path: str, whole: bool) {
+    let part = sound.part_of(path)
+    e.drafts.retain(|d| d.part != part)
+    e.drafts.push(Draft { part, path: path.clone(), whole })
+}
+
+pub fn Edits.end_draft(mut e: Edits, path: str) { e.drafts.retain(|d| d.path != path) }
+
+/// The song at `path` is replaced by the finished part beside it, which nobody reads or writes now, and the old file goes to the
+/// wastebasket. Wherever this is ended, `tidy` leaves one whole file in its place. Gives why it did not work, or "".
+/// Nobody else may write the file with the edits meanwhile.
+pub fn Edits.swap(mut e: Edits, folder: str, path: str) -> str needs { desk.Waste, std.sys.Fs, std.tasks.Tasks } {
+    let part = sound.part_of(path)
+    if !(std.sys.Fs.exists(part) ?? false) {
+        e.end_draft(path)
+        return "The new file is not there any more, so nothing was replaced. Save again."
+    }
+    // Somebody may have written it since. What they made is not ours to throw away.
+    let other = false
+    if sound.stamp_of(path) is .Some(now) { for c in e.cuts { if c.path == path && !c.aside && c.stamps[0] != now { other = true } } }
+    if other {
+        std.sys.Fs.remove(part) ?? ()
+        e.end_draft(path)
+        e.save(folder) ?? ()
+        return "${track_name(path)} was changed by another program, so nothing was replaced."
+    }
+    let noted = !e.locked && folder != ""
+    e.note_draft(path, true)
+    e.save(folder) catch { _ => { noted = false } }
+    // It may say no and do it a little later.
+    if !noted || !desk.Waste.throw_away(path) && (std.sys.Fs.exists(path) ?? true) {
+        std.sys.Fs.remove(part) ?? ()
+        e.end_draft(path)
+        e.save(folder) ?? ()
+        return if noted { "The old file cannot be put in the ${BIN_NAME}, so nothing was replaced. Save a copy instead." }
+            else { "Earshine cannot write its notes at the moment, so nothing was replaced. Save a copy instead." }
+    }
+    // On Windows a virus scanner may have a look at a new file just now.
+    let named = false
+    for i in 0..20 {
+        named = true
+        std.sys.Fs.rename(part, path) catch { _ => { named = false } }
+        if named { break }
+        std.tasks.sleep(std.time.millis(100)) ?? ()
+    }
+    // Then the note stays, and the next start tries again.
+    if !named { return "The new file could not get its name yet. It is beside the old place, and the old file is in the ${BIN_NAME}." }
+    e.forget(path)
+    e.end_draft(path)
+    e.save(folder) ?? ()
+    ""
+}
+
+/// After a start: what an Earshine that was ended in the middle left behind. A whole file whose place is free gets its name, for
+/// it may be the only copy there. Any other is removed. What is on a drive that is not there stays noted.
+pub fn Edits.tidy(mut e: Edits) needs { std.sys.Fs } {
+    if e.locked { return }
+    let own = std.path.host_flavor()
+    let left: Vec<Draft> = []
+    for d in e.drafts {
+        if d.part != sound.part_of(d.path) { continue }  // nothing that Earshine wrote
+        let folder = std.path.parent_in(own, d.path) ?? ""
+        if !(std.sys.Fs.exists(folder) ?? false) { left.push(d.clone()); continue }
+        if !(std.sys.Fs.exists(d.part) ?? true) { continue }
+        let done = false
+        try {
+            if d.whole && !std.sys.Fs.exists(d.path)? { std.sys.Fs.rename(d.part, d.path)? } else { std.sys.Fs.remove(d.part)? }
+            done = true
+        } catch { _ => () }
+        if !done { left.push(d.clone()) }
+    }
+    e.drafts = left
+}

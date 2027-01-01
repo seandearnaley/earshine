@@ -8,7 +8,7 @@
 // Called by Blood.
 uint32_t es_desk_attach(double scale);               // on the window's thread. 1 when files can be dropped on it
 uint64_t es_desk_next(uint8_t *event, size_t cap);   // the next event's size, 0 for none; one that does not fit stays
-uint32_t es_desk_pick(uint32_t kind, const uint8_t *name, size_t len);  // 0 files, 1 a folder, 2 where to save. 0: one is open
+uint32_t es_desk_pick(uint32_t kind, const uint8_t *name, size_t len);  // 0 files, 1 a folder, 2 where to save a list, 3 a song (`name` with its folder and ending). 0: one is open
 void es_desk_show_folder(const uint8_t *path, size_t len);  // in the system's file manager. An event says when it cannot
 void es_desk_push(const uint8_t *event, size_t len);
 // What the system shows of the music, from now on. Only then do media keys come here.
@@ -28,6 +28,9 @@ uint32_t es_desk_still(void);         // 1 when the system wants little motion
 // Holds a file for this program alone, until it lets go or ends, however it ends. 0: another has it. -1: nobody can say.
 int64_t es_desk_hold(const uint8_t *path, size_t len);
 void es_desk_let_go(int64_t hold);
+// Puts a file where the person can bring it back, and waits for it. Never deletes one: -1, and nothing has changed, when it
+// cannot be brought back. Else the size of its new place, 0 when the system does not say.
+int64_t es_desk_throw_away(const uint8_t *path, size_t len, uint8_t *place, size_t cap);
 void es_desk_fake_drop(const uint8_t *paths, size_t len);  // tests: through the system's own drag data
 void es_desk_fake_no_bus(void);                            // tests: as without a desktop. Nothing is shown to the system
 void es_desk_fake_bus(const uint8_t *address, size_t len); // tests: Linux, this bus instead of the person's

@@ -3,6 +3,7 @@
 #include "engine.h"
 #include "flac.h"
 #include <errno.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +15,7 @@ wchar_t *wide_path(const char *path);  // win.c
 #include <sys/stat.h>
 #endif
 
-#define SLOTS 8
+#define SLOTS 32
 #define CHUNK 1024
 
 typedef struct {
@@ -23,8 +24,10 @@ typedef struct {
     uint64_t start, len, at;  // the song within what the decoder gives
 } Slot;
 
+// Several threads may read, each its own files. A slot belongs to the thread that took it, until it gives it back.
 static Slot slots[SLOTS];
-static const char *why = "";
+static _Atomic int taken[SLOTS];
+static _Thread_local const char *why = "";  // of this thread's last open
 
 static Slot *slot(uint64_t src) { return src >= 1 && src <= SLOTS && slots[src - 1].dec ? &slots[src - 1] : NULL; }
 
@@ -207,10 +210,10 @@ static uint64_t flac_frames(const char *path, uint32_t rate) {
 }
 
 uint64_t es_src_open(const uint8_t *path, size_t len, uint32_t *rate, uint64_t *frames) {
-    uint64_t id = 0;
-    while (id < SLOTS && slots[id].dec) id++;
     char *p = malloc(len + 1);
-    if (!p || id == SLOTS) {
+    uint64_t id = p ? 0 : SLOTS;
+    while (id < SLOTS && atomic_exchange(&taken[id], 1)) id++;
+    if (id == SLOTS) {
         free(p);
         why = "Too many files are open.";
         return 0;
@@ -239,7 +242,10 @@ uint64_t es_src_open(const uint8_t *path, size_t len, uint32_t *rate, uint64_t *
         } else if (!info.frames) info.frames = flac_frames(p, info.rate);
     }
     free(p);
-    if (!dec) return 0;
+    if (!dec) {
+        atomic_store(&taken[id], 0);
+        return 0;
+    }
     why = "";
     Slot *s = &slots[id];
     *s = (Slot){.dec = dec, .channels = info.channels, .len = UINT64_MAX};
@@ -275,6 +281,7 @@ void es_src_close(uint64_t src) {
     if (!s) return;
     dec_close(s->dec);
     s->dec = NULL;
+    atomic_store(&taken[src - 1], 0);
 }
 
 // ------------------------------------------------------------------ reading
@@ -297,7 +304,7 @@ static void fold(const float *in, uint32_t ch, float *out, size_t frames) {
 }
 
 uint64_t es_src_read(uint64_t src, float *stereo, size_t floats) {
-    static float in[CHUNK * 8];
+    static _Thread_local float in[CHUNK * 8];
     Slot *s = slot(src);
     uint64_t want = floats / 2, got = 0;
     if (!s) return 0;

@@ -1,0 +1,232 @@
+/// What the waveform shows, against the sound itself.
+namespace sound
+
+fn wave_of(name: str) -> Wave needs { Source } {
+    let s = decode(data(name))
+    let w = Wave.new(data(name), s.rate, s.frames)
+    w.add(s.samples)
+    w.finish()
+    w
+}
+
+/// The lowest and the highest point of frames `a` to `b`.
+fn extent(s: [f32], a: u64, b: u64) -> (f32, f32) {
+    let (low, high) = (0.0f32, 0.0f32)
+    for v in s[a * 2..std.num.min<u64>(b * 2, s.len())] {
+        if v < low { low = v }
+        if v > high { high = v }
+    }
+    (low, high)
+}
+
+fn near_to(a: (f32, f32), b: (f32, f32), limit: f32) -> bool {
+    let (x, y) = (a.0 - b.0, a.1 - b.1)
+    x < limit && x > 0.0 - limit && y < limit && y > 0.0 - limit
+}
+
+test "the highest points are those of the file" {
+    provide { Source } {
+        for name in ["whole.wav", "whole.mp3", "hires.flac", "mono.wav"] {
+            let s = decode(data(name))
+            let w = wave_of(name)
+            assert w.frames == s.samples.len() / 2 && w.steps() == (w.frames + 255) / 256
+            let t = core.Edit.of(data(name), s.rate, w.frames).take()
+            let n = w.frames / 512
+            let got = columns(t, [w], 0.0, 512.0, n)
+            for i in 0..got.len() {
+                if !near_to(got[i], extent(s.samples, i * 512, i * 512 + 512), 0.0001) { std.test.assert_eq("${name}, column ${i}", 0u64, 1u64) }
+            }
+        }
+    }
+}
+
+test "both sides of a song count" {
+    let w = Wave.new("x", 44100, 1000)
+    let s: Vec<f32> = Vec.filled(2000, 0.0)
+    s[1201] = 0.5    // right, frame 600
+    s[1400] = -0.75  // left, frame 700
+    s[4] = 2.0
+    w.add(s[0..1111 - 1])
+    w.add(s[1110..2000])
+    w.finish()
+    let got = columns(core.Edit.of("x", 44100, 1000).take(), [w], 0.0, 256.0, 5)
+    assert got[0] == (0.0, 1.0) && got[1] == (0.0, 0.0)
+    assert near_to(got[2], (-0.75, 0.5), 0.0001) && got[3] == (0.0, 0.0)
+    assert got[4].0 > got[4].1
+}
+
+test "a cut, a fade and more loudness show at once" {
+    provide { Source } {
+        let e = mixture("whole.wav")
+        assert e.louder(130000, 150000, 1.9)
+        assert e.paste(140000, 140000, whole_of("single48.wav").part(20000, 60000))
+        let t = e.take()
+        let s = all_of(t)
+        let got = columns(t, [wave_of("single48.wav"), wave_of("whole.wav")], 0.0, 1024.0, t.len() / 1024)
+        let seams: Vec<u64> = []
+        let at: u64 = 0
+        for p in t.pieces { seams.push(at); at += p.len }
+        let seen: u64 = 0
+        for i in 0..got.len() {
+            let clear = true
+            for x in seams { if x + 700 > i * 1024 && x < i * 1024 + 1024 + 700 { clear = false } }
+            if !clear { continue }
+            seen += 1
+            let truth = extent(s, i * 1024, i * 1024 + 1024)
+            if !near_to(got[i], truth, 0.016) { std.test.assert_eq("column ${i}: ${got[i].0} ${got[i].1}, heard ${truth.0} ${truth.1}", 0u64, 1u64) }
+        }
+        assert seen > 100
+    }
+}
+
+test "what is not known yet is not drawn as silence" {
+    let w = Wave.new("x", 44100, 100000)
+    let s: Vec<f32> = Vec.filled(51200, 0.25)
+    w.add(s)
+    let t = core.Edit.of("x", 44100, 100000).take()
+    let got = columns(t, [w], -1000.0, 1000.0, 200)
+    assert got[0].0 > got[0].1 && got[1].1 > 0.24 && got[25].1 > 0.24 && got[28].0 > got[28].1 && got[150].0 > got[150].1
+    assert columns(t, [], 0.0, 1000.0, 3)[1].0 > 0.0
+}
+
+test "ten hours stay small" {
+    let w = Wave.new("x", 44100, 1600000000)
+    assert w.step == 2048
+    // And when the file did not say how long it is:
+    let u = Wave { path: "x", rate: 44100, step: 4, most: 1000 }
+    let s: Vec<f32> = Vec.filled(200, 0.1)
+    for i in 0..1000 { s[7] = if i == 555 { 0.9 } else { 0.1 }; u.add(s) }
+    u.finish()
+    assert u.frames == 100000 && u.steps() <= 1000 && u.steps() * u.step >= 100000 && u.step == 128
+    let got = columns(core.Edit.of("x", 44100, 100000).take(), [u], 0.0, 1000.0, 100)
+    for i in 0..100u64 { assert if i == 55 { got[i].1 > 0.89 } else { got[i].1 < 0.11 } }
+}
+
+test "columns are quick" {
+    provide { Source, std.sys.Host } {
+        let w = Wave.new("x", 44100, 26000000)
+        let s: Vec<f32> = Vec.filled(2000000, 0.1)
+        w.add(s)
+        let waves = [w]
+        let e = core.Edit.of("x", 44100, 1000000)
+        for i in 0..1000 { assert e.delete(i * 900 + 100, i * 900 + 110) }
+        let begun = std.sys.Clock.now()
+        for _ in 0..10 { assert columns(e.take(), waves, 0.0, 495.0, 2000).len() == 2000 }
+        let took = (std.sys.Clock.now() - begun) / 10000
+        std.test.assert_eq("${took} us each", took < 50000, true)  // 2 ms when optimised
+    }
+}
+
+fn seen(news: std.sync.Channel<Seen>) -> Seen needs { std.tasks.Tasks } { news.recv() catch { _ => .Free } }
+
+/// Runs `body` with `look` at work.
+@inline
+fn watch(body: |std.sync.Channel<Look>, std.sync.Channel<Seen>| -> () from { body }) needs { Out, Source, std.tasks.Tasks } {
+    let asks: std.sync.Channel<Look> = std.sync.Channel.new(16)
+    let news: std.sync.Channel<Seen> = std.sync.Channel.new(16)
+    scope {
+        let t = fork { look(asks, news) ?? () }
+        body(asks, news)
+        let _ = asks.send(.Stop)
+        let _ = t.join_ok()
+    }
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move news)
+}
+
+test "a file is looked through, and a missing one says why" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        watch { asks, news =>
+            let _ = asks.send(.All { path: data("whole.mp3") })
+            loop {
+                match seen(news) {
+                    .Part { wave, done } => {
+                        assert wave.path == data("whole.mp3")
+                        if done == 1.0 { assert wave.frames == 264600; break }
+                    }
+                    _ => { assert false }
+                }
+            }
+            let _ = asks.send(.All { path: data("nowhere.wav") })
+            match seen(news) { .Failed { path, why } => { assert path == data("nowhere.wav") && why == GONE }, _ => { assert false } }
+        }
+    }
+}
+
+test "a new question ends the old one" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        watch { asks, news =>
+            let t = whole_of("whole.wav").take()
+            for i in 1..9u64 { let _ = asks.send(.Peak { number: i, take: t.clone(), from: 0, to: 264600 }) }
+            for i in 1..5u64 { let _ = asks.send(.Near { number: i, take: t.clone(), from: i * 1000, frames: 500 }) }
+            let truth = decode(data("whole.wav")).samples
+            let (near, peak) = (0u64, 0u64)
+            while near < 4 || peak < 8 {
+                match seen(news) {
+                    .Near { number, from, stereo } => {
+                        assert number > near && from == number * 1000
+                        assert biggest_difference(stereo, truth[from * 2..(from + 500) * 2]) == 0.0
+                        near = number
+                    }
+                    .Peak { number, .. } => { assert number > peak; peak = number }
+                    _ => { assert false }
+                }
+            }
+        }
+    }
+}
+
+test "peak of an edit is exact" {
+    provide { Out, Source, std.tasks.PoolTasks } {
+        watch { asks, news =>
+            let t = mixture("whole.flac").take()
+            let s = all_of(t)
+            for (a, b) in [(0u64, t.len()), (30000, 30001), (55000, 130000)] {
+                let (low, high) = extent(s, a, b)
+                let _ = asks.send(.Peak { number: a, take: t.clone(), from: a, to: b })
+                match seen(news) { .Peak { number, peak } => { assert number == a && peak == std.num.max<f32>(high, 0.0 - low) }, _ => { assert false } }
+            }
+        }
+    }
+}
+
+test "looking lets go of the file" {
+    provide { Out, Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let path = lend(dir.path())
+        let away = false
+        watch { asks, news =>
+            let _ = asks.send(.All { path: path.clone() })
+            let _ = asks.send(.Peak { number: 1, take: core.Edit.of(path, 44100, 264600).take(), from: 0, to: 264600 })
+            let _ = asks.send(.LetGo)
+            loop { if seen(news) is .Free { break } }
+            away = moved(dir.path(), "b.wav")
+        }
+        std.r#test.TempDir.close(move dir)?
+        assert away
+    }
+}
+
+test "a song that ends too early says so" {
+    provide { Out, Source, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        let out = ""
+        for (name, percent) in [("whole.wav", 100u64), ("whole.flac", 100), ("whole.mp3", 100), ("whole.m4a", 100), ("whole.flac", 50)] {
+            let path = piece_of(name, dir.path(), percent)
+            watch { asks, news =>
+                let _ = asks.send(.All { path: path.clone() })
+                loop {
+                    match seen(news) {
+                        .Part { wave, done } => if done == 1.0 {
+                            if wave.short != (percent < 100) { out = "${out} ${name} ${percent}%: ${wave.short};" }
+                            break
+                        }
+                        _ => { out = "${out} ${name}: no news;"; break }
+                    }
+                }
+            }
+        }
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq(out, out, "")
+    }
+}

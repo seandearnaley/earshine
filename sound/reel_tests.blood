@@ -1,0 +1,253 @@
+/// Edits as they are heard.
+namespace sound
+
+/// An edit of a test song with nothing changed.
+fn whole_of(name: str) -> core.Edit needs { Source } {
+    let rate: u32 = 0
+    let frames: u64 = 0
+    Source.close(Source.open(std.bytes.of_str(data(name)), mut rate, mut frames))
+    core.Edit.of(data(name), rate, frames)
+}
+
+/// Everything from frame `at` on, at most `most` frames, in portions of `by`.
+fn listen(take: core.Take, at: u64, most: u64, by: u64) -> Vec<f32> needs { Source } {
+    let r = Reel.open(take.clone())
+    r.seek(at)
+    let out: Vec<f32> = []
+    let buf: Vec<f32> = Vec.filled(by * 2, 0.0)
+    while out.len() < most * 2 {
+        let n = r.read(mut buf)
+        if n == 0 { break }
+        for i in 0..n * 2 { if out.len() < most * 2 { out.push(buf[i]) } }
+    }
+    r.close()
+    out
+}
+
+fn all_of(take: core.Take) -> Vec<f32> needs { Source } { listen(take, 0, 100000000, 2048) }
+
+test "an edit without changes is the file, bit for bit" {
+    provide { Source } {
+        for name in ["whole.wav", "whole.flac", "whole.mp3", "whole.m4a", "single.mp3"] {
+            let e = whole_of(name)
+            let truth = decode(data(name)).samples
+            for by in [1000u64, 2048, 7] {
+                let got = listen(e.take(), 0, 100000000, by)
+                std.test.assert_eq("${name} by ${by}", got.len() == truth.len() && biggest_difference(got, truth) == 0.0, true)
+            }
+        }
+    }
+}
+
+test "away from the seams nothing changes" {
+    provide { Source } {
+        let s = decode(data("whole.wav")).samples
+        for seed in 1..21u64 {
+            let rng = std.rand.seeded(seed)
+            let e = whole_of("whole.wav")
+            for _ in 0..8 {
+                let a = rng.next() % e.len()
+                let b = a + 1 + rng.next() % (e.len() - a)
+                if rng.next() % 3 == 0 { let _ = e.paste(a, a, e.part(a, b)) } else if b - a < e.len() / 2 { let _ = e.delete(a, b) }
+            }
+            let t = e.take()
+            let got = all_of(t)
+            std.test.assert_eq("seed ${seed}: length", got.len(), e.len() * 2)
+            let start: u64 = 0
+            for k in 0..t.pieces.len() {
+                let p = t.pieces[k]
+                let head: u64 = if k > 0 { 111 } else if p.from > 0 { 221 } else { 0 }
+                let tail: u64 = if k + 1 < t.pieces.len() { 111 } else if p.from + p.len < 264600 { 221 } else { 0 }
+                for i in head..if p.len > tail { p.len - tail } else { 0 } {
+                    if got[(start + i) * 2] != s[(p.from + i) * 2] { std.test.assert_eq("seed ${seed}, piece ${k}, frame ${i}", 0u64, 1u64) }
+                }
+                start += p.len
+            }
+        }
+    }
+}
+
+/// How far the sound around frame `i` is from a smooth line.
+fn rough(s: [f32], i: u64) -> f32 {
+    let d = s[(i + 3) * 2] - 3.0 * s[(i + 2) * 2] + 3.0 * s[(i + 1) * 2] - s[i * 2]
+    if d < 0.0 { 0.0 - d } else { d }
+}
+
+/// Whether something sticks out around `at` against the 0.1 s on both sides.
+fn clicks(s: [f32], at: u64) -> bool {
+    let (here, around) = (0.0f32, 0.0f32)
+    for i in at - 4400..at + 4400 {
+        let r = rough(s, i)
+        if i + 240 > at && i < at + 240 { if r > here { here = r } } else if r > around { around = r }
+    }
+    here > around * 1.5
+}
+
+/// A bass, a chord, some hiss and a drum twice a second: about as rough as real music.
+fn band(seconds: u64) -> Vec<f32> {
+    let rng = std.rand.seeded(3)
+    let out: Vec<f32> = []
+    for i in 0..seconds * 44100 {
+        let t = i.to_f64() / 44100.0
+        let v = 0.25 * std.f64.sin(t * 345.6) + 0.1 * std.f64.sin(t * 2764.6) + 0.1 * std.f64.sin(t * 3481.0)
+        let hit = std.f64.exp(0.0 - (i % 22050).to_f64() / 1500.0)
+        let hiss = (rng.next() % 2000).to_f64() / 1000.0 - 1.0
+        v += hiss * (0.008 + 0.15 * hit)
+        out.push(v.to_f32())
+        out.push((v * 0.8).to_f32())
+    }
+    out
+}
+
+/// Over 100 cuts in a song with drums: how many stick out when cut hard, with our seams, and with no cut at all.
+fn count_clicks(dir: str) -> (u64, u64, u64) needs { Source, std.sys.Fs } fails { std.sys.IoError, audio.Error } {
+    let s = band(40)
+    let path = "${dir}/song.wav"
+    std.sys.Fs.write(path, audio.encode_wav_i24(audio.Buffer { sample_rate: 44100, samples: s.clone() })?)?
+    s = decode(path).samples
+    let (hard, ours, none) = (0u64, 0u64, 0u64)
+    let rng = std.rand.seeded(5)
+    let whole = core.Edit.of(path, 44100, s.len() / 2)
+    for _ in 0..100 {
+        let a = 5000 + rng.next() % 800000
+        let b = a + 5000 + rng.next() % 900000
+        let e = whole.clone()
+        let _ = e.delete(a, b)
+        if clicks(listen(e.take(), a - 5000, 10000, 2048), 5000) { ours += 1 }
+        if clicks(s, a) { none += 1 }
+        let cut: Vec<f32> = s[(a - 5000) * 2..a * 2].to_vec()
+        for i in b * 2..(b + 5000) * 2 { cut.push(s[i]) }
+        if clicks(cut, 5000) { hard += 1 }
+    }
+    (hard, ours, none)
+}
+
+test "a cut does not click" {
+    provide { Source, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let (hard, ours, none) = count_clicks(dir.path()) catch { _ => (0u64, 99u64, 0u64) }
+        std.r#test.TempDir.close(move dir)?
+        std.test.assert_eq("hard ${hard}, ours ${ours}, no cut ${none}", hard >= 20 && ours <= none + 2, true)
+    }
+}
+
+/// An edit with a bit of everything.
+fn mixture(name: str) -> core.Edit needs { Source } {
+    let e = whole_of(name)
+    assert e.delete(20000, 30000)
+    assert e.paste(50000, 50000, e.part(90000, 91000))
+    assert e.fade(0, 40000, false) && e.louder(60000, 70000, 0.3) && e.fade(65000, 120000, true)
+    for i in 0..20 { assert e.delete(80000 + i * 100, 80000 + i * 100 + 50) }
+    e
+}
+
+test "reading on and jumping give the same" {
+    provide { Source } {
+        for (name, limit) in [("whole.wav", 0.0f32), ("whole.flac", 0.0), ("whole.mp3", 0.001), ("whole.m4a", 0.001)] {
+            let t = mixture(name).take()
+            let straight = all_of(t)
+            let rng = std.rand.seeded(9)
+            for _ in 0..50 {
+                let at = rng.next() % (t.len() - 500)
+                let got = listen(t, at, 500, 300)
+                let off = biggest_difference(got, straight[at * 2..(at + 500) * 2])
+                if got.len() != 1000 || off > limit { std.test.assert_eq("${name} at ${at}: ${off}", 0u64, 1u64) }
+            }
+        }
+    }
+}
+
+test "a fade and another loudness are heard" {
+    provide { Source } {
+        let e = whole_of("whole.wav")
+        let s = decode(data("whole.wav")).samples
+        assert e.louder(50000, 100000, 0.5) && e.fade(100000, 200000, true)
+        let got = all_of(e.take())
+        assert got[80001] == s[80001] && got[150001] == s[150001] * 0.5
+        let p = e.take().pieces[2]
+        for i in 200u64..99000 {
+            let off = got[(100000 + i) * 2] - s[(100000 + i) * 2] * p.level(i).to_f32()
+            assert off < 0.000001 && off > -0.000001
+        }
+        assert got[2 * 199999] < 0.001 && got[2 * 200200] == s[2 * 200200]
+    }
+}
+
+test "a new beginning and a new end are soft" {
+    provide { Source } {
+        let e = whole_of("whole.wav")
+        // In the middle of the waves, where they are high.
+        assert e.trim(10024, 30025)
+        let got = all_of(e.take())
+        let top = loudest(got)
+        assert got.len() == 40002 && top > 0.39
+        for i in 0..20u64 {
+            let most = top * (i + 1).to_f32() / 221.0
+            assert loudest(got[i * 2..i * 2 + 2]) <= most && loudest(got[40000 - i * 2..40002 - i * 2]) <= most
+        }
+    }
+}
+
+test "a piece at another rate keeps its pitch and its place" {
+    provide { Source } {
+        for (other, at) in [("single48.wav", 48000u64), ("hires.flac", 0)] {
+            let e = whole_of("whole.wav")
+            let o = whole_of(other)
+            assert e.paste(0, 0, o.part(0, o.len()))
+            let len = e.take().pieces[0].len
+            let got = listen(e.take(), 0, len, 2048)
+            // The first second is 440 Hz; then comes 550.
+            let note = hz(got, 44100, 3000, 40000)
+            assert note > 439.0 && note < 441.0
+            assert loudest(got) > 0.39 && loudest(got) < 0.41
+            if at > 0 {
+                let s = Song { rate: 44100, frames: len, samples: got.clone() }
+                std.test.assert_eq(other, lateness(s, decode(data("whole.wav"))), 0)
+            }
+            // And the same wherever reading starts.
+            for from in [100u64, 30000, 44099, 70000] { if from + 500 < len {
+                assert biggest_difference(listen(e.take(), from, 400, 400), got[from * 2..(from + 400) * 2]) == 0.0
+            } }
+        }
+    }
+}
+
+test "the smallest pieces still play" {
+    provide { Source } {
+        let e = whole_of("whole.wav")
+        assert e.trim(1000, 1001)
+        for _ in 0..5 { assert e.paste(0, 0, whole_of("whole.flac").part(5000, 5001)) }
+        assert all_of(e.take()).len() == 12
+    }
+}
+
+test "a missing file ends with its reason" {
+    provide { Source } {
+        let e = whole_of("whole.wav")
+        assert e.paste(50000, 50000, core.Edit.of(data("nowhere.wav"), 44100, 100000).part(0, 100000))
+        let r = Reel.open(e.take())
+        let buf: Vec<f32> = Vec.filled(4096, 0.0)
+        let n: u64 = 0
+        loop {
+            let m = r.read(mut buf)
+            n += m
+            if m == 0 { break }
+        }
+        r.close()
+        assert r.why() == GONE && n > 49000 && n <= 50000
+    }
+}
+
+test "many files in one edit leave none open" {
+    provide { Source } {
+        let e = whole_of("a.wav")
+        for name in ["a.flac", "b.wav", "b.flac", "a.mp3", "a.m4a", "b.mp3"] {
+            for at in [1000u64, 90000] { assert e.paste(at, at, whole_of(name).part(3000, 9000)) }
+        }
+        for _ in 0..8 { assert all_of(e.take()).len() == e.len() * 2 }
+        let all: Vec<u64> = []
+        for _ in 0..32 { all.push(open(data("tiny.wav"))) }
+        for src in all { assert src != 0 }
+        for src in all { Source.close(src) }
+    }
+}

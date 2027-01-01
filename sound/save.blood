@@ -1,0 +1,232 @@
+/// Writes an edit as a new file, as it is heard. It gets its name only when it is whole.
+namespace sound
+
+@derive(Eq, Show)
+pub struct Job {
+    pub take: core.Take
+    pub path: str
+    pub flac: bool
+    pub bits: u8          // 16 or 24, or 32 with `float`
+    pub float: bool
+    pub mono: bool
+    /// The file whose names and cover go along.
+    pub source: str
+    /// It stays under the name `part_of(path)`, for the caller has something to do before it takes its place.
+    pub hold: bool = false
+    /// Size and time of each file of the take when the edit was made, or nothing to trust them.
+    pub stamps: Vec<Stamp> = []
+}
+
+/// A file with another size or time is not the one it was.
+@derive(Copy, Eq, Show)
+pub struct Stamp { pub size: u64, pub time: i64 }
+
+/// Size and time of a file, or nothing when it is not there.
+pub fn stamp_of(path: str) -> Option<Stamp> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return .None }
+    .Some(Stamp { size: st.len, time: st.modified.ns })
+}
+
+@derive(Eq, Show)
+pub enum Saved {
+    Part { done: f64 }
+    Done { path: str }
+    Stopped
+    Failed { why: str }
+    /// Nothing was written: that name, however it is spelled, is this file, and the edit is made from it.
+    Own { path: str }
+    /// Nothing was written: this file is not what it was when the edit was made.
+    Changed { path: str }
+}
+
+/// What a file is called until it is whole.
+pub fn part_of(path: str) -> str { "${path}.earshine-part" }
+
+/// Bits, and whether as floating point: what a song is saved as when its file is like this.
+pub fn fitting(k: tags.Kind, flac: bool) -> (u8, bool) {
+    if k.form == .Lossy || k.bits <= 16 && !k.float { return (16, false) }
+    if k.bits <= 24 && !k.float || flac { return (24, false) }
+    (32, true)
+}
+
+/// Saves until it is done or something comes through `stop`. The last news is never a `Part`.
+pub fn save(job: Job, stop: std.sync.Channel<bool>, news: std.sync.Channel<Saved>) needs { Source, std.sys.Fs, std.tasks.Tasks } {
+    let end = write(job, stop, news)
+    let _ = news.send(move end)
+}
+
+priv const BLOCK: u64 = 4096
+
+priv fn write(job: Job, stop: std.sync.Channel<bool>, news: std.sync.Channel<Saved>) -> Saved needs { Source, std.sys.Fs } {
+    // A song whose names cannot be read is still worth saving.
+    let notes: Vec<u8> = if job.flac { tags.flac_notes(job.source) ?? [] } else { tags.wav_notes(job.source) ?? [] }
+    if job.in_the_way() is .Some(end) { return end }
+    let size = job.take.len() * job.stride()
+    if !job.flac && size + size % 2 + notes.len() + 100 > 4294967295 {
+        return .Failed { why: "A WAV file can hold 4 GB. Save it as FLAC." }
+    }
+    let part = part_of(job.path)
+    let fd = std.sys.Fs.open(part, .Truncate) catch { e => return .Failed { why: because(e) } }
+    let end = fill(fd, job, notes, size, stop, news)
+    std.sys.Fs.close(move fd) catch { e => if end is .Done { .. } { end = .Failed { why: because(e) } } }
+    // Much can happen in the time it takes.
+    if end is .Done { .. } { if job.in_the_way() is .Some(e) { end = e.clone() } }
+    if end is .Done { .. } {
+        if job.hold { return .Done { path: part } }
+        std.sys.Fs.rename(part, job.path) catch { e => end = .Failed { why: because(e) } }
+    }
+    if !(end is .Done { .. }) { std.sys.Fs.remove(part) ?? () }
+    end
+}
+
+/// Why it must not be written, or nothing. Names are compared by what they lead to: other letters, a link or another way to the
+/// folder can be the same file.
+priv fn Job.in_the_way(j: Job) -> Option<Saved> needs { std.sys.Fs } {
+    for i in 0..j.stamps.len() {
+        let path = j.take.files[i].path.clone()
+        if stamp_of(path) is .Some(s) { if s != j.stamps[i] { return .Some(.Changed { path }) } }
+    }
+    if j.hold || !(std.sys.Fs.exists(j.path) ?? true) { return .None }
+    let to = place_of(j.path)
+    for f in j.take.files { if place_of(f.path) == to { return .Some(.Own { path: f.path.clone() }) } }
+    .None
+}
+
+/// The same for every way that leads to a file or folder.
+pub fn place_of(path: str) -> str needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return path.clone() }
+    if st.inode != 0 { "${st.dev} ${st.inode} ${st.inode_hi}" } else { std.sys.Fs.resolve(path) ?? path.clone() }
+}
+
+priv fn Job.stride(j: Job) -> u64 { j.bits.to_u64() / 8 * if j.mono { 1 } else { 2 } }
+
+priv fn because(e: std.sys.IoError) -> str {
+    match e.kind {
+        .Denied | .NotPermitted => "Earshine may not write in this folder."
+        .NotFound | .NotDir => "The folder is not there any more."
+        .Other { code } => if code == std.os.ENOSPC { "The disk is full." } else if code == std.os.EROFS { "Earshine may not write in this folder." } else { "The disk reports an error." }
+        _ => "The disk reports an error."
+    }
+}
+
+priv fn fill(fd: std.os.Fd, job: Job, notes: [u8], size: u64, stop: std.sync.Channel<bool>, news: std.sync.Channel<Saved>) -> Saved
+    needs { Source, std.sys.Fs }
+{
+    let r = Reel.open(job.take.clone())
+    defer { r.close() }
+    let all = std.num.max<u64>(r.len(), 1)
+    let format = flac.Format { sample_rate: job.take.rate, channels: if job.mono { 1 } else { 2 }, bits_per_sample: if job.flac { job.bits } else { 16 } }
+    let coder = flac.Encoder.new(format) catch { _ => return .Failed { why: "A FLAC file cannot have this sample rate. Save it as WAV." } }
+    try {
+        if job.flac { std.sys.Fs.write_all(fd, flac_head(coder, notes))? } else { std.sys.Fs.write_all(fd, wav_head(job, size, notes.len()))? }
+        let buf: Vec<f32> = Vec.filled(BLOCK * 2, 0.0)
+        let noise = std.rand.seeded(1)
+        let bytes: Vec<u8> = Vec.with_capacity(BLOCK * 8)
+        let packet: Vec<u8> = []
+        let (done, told) = (0u64, 0u64)
+        loop {
+            if stop.try_recv() is .Ok(_) { return .Stopped }
+            let n: u64 = 0
+            while n < BLOCK {
+                let got = r.read(mut buf[n * 2..BLOCK * 2])
+                if got == 0 { break }
+                n += got
+            }
+            if r.why() != "" { return .Failed { why: r.why() } }
+            if n == 0 { break }
+            bytes.clear()
+            put_sound(mut bytes, buf[0..n * 2], job, mut noise)
+            if job.flac {
+                coder.encode_frame_into(bytes, mut packet) catch { _ => return .Failed { why: "It could not be written as FLAC." } }
+                std.sys.Fs.write_all(fd, packet)?
+            } else { std.sys.Fs.write_all(fd, bytes)? }
+            done += n
+            if done * 100 / all > told {
+                told = done * 100 / all
+                let _ = news.try_send(.Part { done: done.to_f64() / all.to_f64() })
+            }
+        }
+        if job.flac {
+            // Now it is known how long it is, and what its checksum is.
+            let head = flac_head(coder, notes)
+            let at: u64 = 0
+            while at < head.len() { at += std.sys.Fs.write_at(fd, at, head[at..head.len()])? }
+        } else {
+            if size % 2 == 1 { std.sys.Fs.write_all(fd, [0])? }
+            std.sys.Fs.write_all(fd, notes)?
+        }
+        std.sys.Fs.sync(fd, .Stable)?
+        .Done { path: job.path.clone() }
+    } catch { std.sys.IoError { kind, path } => .Failed { why: because(std.sys.IoError { kind, path }) } }
+}
+
+priv fn flac_head(coder: flac.Encoder, notes: [u8]) -> Vec<u8> {
+    let out = std.slice.to_vec(coder.stream_header())
+    if notes.len() == 0 { return out }
+    out[4] = 0
+    let start = out.len()
+    out.push_bytes(notes)
+    // The last block has to say that it is.
+    let (at, last) = (start, start)
+    while at + 4 <= out.len() {
+        last = at
+        at += 4 + out[at + 1].to_u64() * 65536 + out[at + 2].to_u64() * 256 + out[at + 3].to_u64()
+    }
+    out[last] |= 128
+    out
+}
+
+priv fn wav_head(job: Job, size: u64, notes: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let channels: u64 = if job.mono { 1 } else { 2 }
+    let rate = job.take.rate.to_u64()
+    // Floating point has a longer head, which also says how many frames there are.
+    let extra: u64 = if job.float { 14 } else { 0 }
+    out.push_bytes(b"RIFF")
+    put_le(mut out, 36 + extra + size + size % 2 + notes, 4)
+    out.push_bytes(b"WAVEfmt ")
+    put_le(mut out, if job.float { 18 } else { 16 }, 4)
+    put_le(mut out, if job.float { 3 } else { 1 }, 2)
+    put_le(mut out, channels, 2)
+    put_le(mut out, rate, 4)
+    put_le(mut out, rate * job.stride(), 4)
+    put_le(mut out, job.stride(), 2)
+    put_le(mut out, job.bits.to_u64(), 2)
+    if job.float {
+        put_le(mut out, 0, 2)
+        out.push_bytes(b"fact")
+        put_le(mut out, 4, 4)
+        put_le(mut out, job.take.len(), 4)
+    }
+    out.push_bytes(b"data")
+    put_le(mut out, size, 4)
+    out
+}
+
+priv fn put_le(mut b: Vec<u8>, v: u64, bytes: u64) { for k in 0..bytes { b.push((v >> (k * 8) & 255).to_u8()) } }
+
+/// A frame that was not changed is a whole number of steps and is written as it is. All else gets a little noise against
+/// rounding, which would sound rough in quiet places. Above full level it is held there, as the output does it. Only floating
+/// point has room above, and keeps it.
+priv fn put_sound(mut out: Vec<u8>, stereo: [f32], job: Job, mut noise: std.rand.Rng) {
+    let full: f64 = if job.bits == 24 { 8388608.0 } else { 32768.0 }
+    let by: u64 = if job.mono { 2 } else { 1 }
+    let i: u64 = 0
+    while i < stereo.len() {
+        if job.float {
+            put_le(mut out, std.f32.to_bits(stereo[i]).to_u64(), 4)
+        } else {
+            let x = stereo[i].to_f64() * full
+            let whole = std.f64.round(x)
+            if x != whole {
+                let n = noise.next()
+                whole = std.f64.round(x + ((n >> 32).to_f64() - (n & 0xFFFFFFFF).to_f64()) / 4294967296.0)
+            }
+            let v = std.num.max<f64>(std.num.min<f64>(whole, full - 1.0), 0.0 - full).to_i32()
+            out.push((v & 255).to_u8())
+            out.push((v >> 8 & 255).to_u8())
+            if job.bits == 24 { out.push((v >> 16 & 255).to_u8()) }
+        }
+        i += by
+    }
+}

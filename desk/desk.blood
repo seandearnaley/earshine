@@ -24,10 +24,11 @@ pub extern service Desk {
     fn fake_seek(seconds: f64) = "es_desk_fake_seek"
 }
 
-/// These two work on any thread.
+/// These work on any thread.
 pub shareable extern service Files {
     fn hold(path: [u8]) -> i64 = "es_desk_hold"
     fn let_go(hold: i64) = "es_desk_let_go"
+    fn throw_away(path: [u8], mut place: [u8]) -> i64 = "es_desk_throw_away"
 }
 
 /// Places are in window points from the top left.
@@ -63,6 +64,9 @@ pub fn pick_files() needs { Desk } { let _ = Desk.pick(0, []) }
 pub fn pick_folder() needs { Desk } { let _ = Desk.pick(1, []) }
 pub fn pick_save(name: str) needs { Desk } { let _ = Desk.pick(2, std.bytes.of_str(name)) }
 
+/// Asks where to save a song. `path` is what is suggested, with its folder. The answer ends in .flac or .wav, as the person chose.
+pub fn pick_song(path: str) needs { Desk } { let _ = Desk.pick(3, std.bytes.of_str(path)) }
+
 /// Shows a folder in Finder, Explorer, or what Linux has for folders. When that fails, an event says so.
 pub fn show_folder(path: str) needs { Desk } { Desk.show_folder(std.bytes.of_str(path)) }
 
@@ -93,6 +97,22 @@ pub fn hold(path: str) -> Hold needs { Files } {
     if number > 0 { .Ours { number } } else if number == 0 { .Taken } else { .Unknown }
 }
 pub fn let_go(hold: Hold) needs { Files } { if hold is .Ours { number } { Files.let_go(number) } }
+
+/// Puts a file where the person can bring it back. False, with the file as it was, when this place has no such thing, as on
+/// many network drives. It can take a while.
+pub fn throw_away(path: str) -> bool needs { Files } { thrown(path) != .None }
+
+/// Also where it is now, or empty when the system does not say.
+fn thrown(path: str) -> Option<str> needs { Files } {
+    let place: Vec<u8> = Vec.filled(4096, 0)
+    let n = Files.throw_away(std.bytes.of_str(path), mut place)
+    if n < 0 { .None } else { .Some(std.text.from_utf8_lossy(place[0..n.to_u64()])) }
+}
+
+/// The wastebasket, for whoever needs another one in a test.
+pub shareable service Waste { fn throw_away(path: str) -> bool; }
+
+pub layer SystemWaste: Waste needs { Files } { fn throw_away(path: str) -> bool { throw_away(path) } }
 
 /// What the system knows of a window.
 @derive(Copy, Eq, Show)

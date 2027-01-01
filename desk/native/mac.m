@@ -96,7 +96,18 @@ uint32_t es_desk_pick(uint32_t kind, const uint8_t *name, size_t len) {
         return 1;
     }
     NSSavePanel *panel;
-    if (kind == 2) {
+    if (kind == 3) {
+        NSString *path = [[NSString alloc] initWithBytes:name length:len encoding:NSUTF8StringEncoding] ?: @"";
+        panel = [NSSavePanel savePanel];
+        panel.directoryURL = [NSURL fileURLWithPath:path.stringByDeletingLastPathComponent];
+        panel.nameFieldStringValue = path.lastPathComponent;
+        // The first one is what a name without an ending gets.
+        BOOL wav = [path.pathExtension caseInsensitiveCompare:@"wav"] == NSOrderedSame;
+        panel.allowedContentTypes = types(wav ? @[@"wav", @"flac"] : @[@"flac", @"wav"]);
+        panel.canSelectHiddenExtension = NO;
+        panel.extensionHidden = NO;
+        if (@available(macOS 15.0, *)) panel.showsContentTypes = YES;
+    } else if (kind == 2) {
         panel = [NSSavePanel savePanel];
         panel.nameFieldStringValue = [[NSString alloc] initWithBytes:name length:len encoding:NSUTF8StringEncoding] ?: @"";
         panel.allowedContentTypes = types(@[@"m3u8"]);
@@ -110,7 +121,7 @@ uint32_t es_desk_pick(uint32_t kind, const uint8_t *name, size_t len) {
         panel = open;
     }
     [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse r) {
-        NSData *paths = r != NSModalResponseOK ? nil : paths_of(kind == 2 ? @[panel.URL] : ((NSOpenPanel *)panel).URLs);
+        NSData *paths = r != NSModalResponseOK ? nil : paths_of(kind >= 2 ? @[panel.URL] : ((NSOpenPanel *)panel).URLs);
         if (paths.length) desk_picked('P', paths.bytes, paths.length);
         else desk_picked('N', "", 1);
     }];
@@ -123,6 +134,21 @@ void es_desk_show_folder(const uint8_t *path, size_t len) {
     // Not `open`, which would start a folder whose name ends in .app.
     if (!p.length || ![NSFileManager.defaultManager fileExistsAtPath:p isDirectory:&folder] || !folder || desk_alone() ||
         ![NSWorkspace.sharedWorkspace selectFile:nil inFileViewerRootedAtPath:p]) desk_no_folder();
+}
+
+int64_t es_desk_throw_away(const uint8_t *path, size_t len, uint8_t *place, size_t cap) {
+    @autoreleasepool {
+        NSString *p = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
+        NSURL *now = nil;
+        // Only files. A link is not followed.
+        NSString *kind = p.length ? [NSFileManager.defaultManager attributesOfItemAtPath:p error:NULL].fileType : nil;
+        if (![kind isEqual:NSFileTypeRegular] || ![NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:p] resultingItemURL:&now error:NULL]) return -1;
+        const char *s = now.path.UTF8String;
+        size_t n = s ? strlen(s) : 0;
+        if (n > cap) n = 0;
+        if (n) memcpy(place, s, n);
+        return (int64_t)n;
+    }
 }
 
 // ------------------------------------------------------------------ the windows and the display

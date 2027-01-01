@@ -37,9 +37,9 @@ uint64_t es_use_memory(void);  // bytes that are ours alone
 uint64_t es_use_cpu(void);     // nanoseconds, all threads
 uint64_t es_use_age(void);     // nanoseconds since the system started the program
 
-// Files, decoded to stereo at their own rate. One thread at a time.
+// Files, decoded to stereo at their own rate. Any thread may open some, and then only that one uses them. 32 at a time.
 uint64_t es_src_open(const uint8_t *path, size_t len, uint32_t *rate, uint64_t *frames);  // 0 on failure; no `frames`: not known
-uint64_t es_src_error(uint8_t *text, size_t cap);  // why the last open failed, as a sentence
+uint64_t es_src_error(uint8_t *text, size_t cap);  // why this thread's last open failed, as a sentence
 uint64_t es_src_read(uint64_t src, float *stereo, size_t floats);  // frames; 0 at the end
 uint32_t es_src_seek(uint64_t src, uint64_t frame);  // exact; 1 on success
 void es_src_close(uint64_t src);

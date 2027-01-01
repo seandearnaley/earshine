@@ -1,0 +1,1170 @@
+/// The editor: while it is open it takes the place of the list, and shows and changes the song that plays.
+namespace earshine
+
+/// What the person is asked before something is saved.
+@derive(Copy, Eq, Show)
+pub enum Question {
+    Nothing
+    /// As a copy, or in place of the original?
+    How
+    /// Really replace it?
+    Sure
+}
+
+/// What is known of a file without reading its sound.
+@derive(Eq, Show)
+pub struct Weight { pub path: str, pub stamp: Option<sound.Stamp>, pub kind: Option<tags.Kind> }
+
+/// A song that is being saved. Only one is at a time, and until it is done no edit can be changed.
+@derive(Eq, Show)
+pub struct Saving {
+    /// The song whose edit it is, and where it goes.
+    pub song: str
+    pub to: str
+    pub take: core.Take
+    /// It takes the song's own place.
+    pub replaces: bool
+    pub done: f64 = 0.0
+    /// The new file is whole. Now nobody may have the old one open: so many still have to let go.
+    pub swaps: bool = false
+    priv open: u64 = 2
+}
+
+/// For the task that saves. `fresh`: only when there is no file of that name.
+@derive(Eq, Show)
+pub struct Order { pub job: sound.Job, pub fresh: bool }
+
+/// An edit that is to be saved, with what is known of its files. The first one is the song itself.
+@derive(Eq, Show)
+struct Origin { song: str, take: core.Take, kinds: Vec<Option<tags.Kind>>, stamps: Vec<sound.Stamp> }
+
+/// What is heard from frame `from` on, for a look closer than the waveform's steps. `rev`: of which state of the edit.
+struct Close { number: u64, rev: u64, from: u64, frames: u64, stereo: Vec<f32> = [] }
+
+pub struct Editor {
+    pub cut: Cutter
+    /// Edits that were not saved as files, of this song and all others.
+    pub kept: Edits = Edits {}
+    /// The song it shows, or empty.
+    pub path: str = ""
+    /// Its length is known exactly, and whether it has an edit. Before that nothing is changed.
+    pub known: bool = false
+    /// Why it cannot be edited, or empty.
+    pub why: str = ""
+    pub asks: Question = .Nothing
+    pub saving: Option<Saving> = .None
+    /// The feeder plays the edit, and not the song's file.
+    pub hears: bool = false
+    /// Questions for the looker, oldest first, and work for the keeper and for the saver.
+    pub looks: Vec<sound.Look> = []
+    pub keeps: Vec<Keep> = []
+    pub orders: Vec<Order> = []
+    /// The saving is to be given up.
+    pub stop: bool = false
+    /// Edits are to be written to the disk now.
+    pub due: bool = false
+    priv weighed: bool = false
+    priv done: f64 = 0.0              // how much of the song's own file was read
+    priv files: Vec<Weight> = []
+    priv waves: Vec<sound.Wave> = []
+    priv whole: Vec<str> = []         // the files whose waves are complete
+    priv reading: str = ""            // the file that is being read, or empty
+    priv lost: Vec<str> = []          // those that cannot be read
+    priv later: Option<Button> = .None  // pressed while the song was still being read
+    priv until: Option<u64> = .None   // only this far is played
+    priv saved: Option<core.Take> = .None  // as it was saved last
+    priv rev: u64 = 0                 // grows with every change of the edit
+    priv drawn: u64 = 0               // and this with everything else that the waveform shows
+    priv asked: Option<Close> = .None
+    priv close: Option<Close> = .None
+    priv count: u64 = 0
+    priv grip: Option<f64> = .None    // where the handle under the waveform is held
+    priv keep_left: u64 = 0
+    priv wants: Option<Origin> = .None  // what the dialog was opened for
+    priv waits: Option<Saving> = .None  // finished, but the file could not get its name yet
+}
+
+pub fn Editor.new(move kept: Edits) -> Editor { Editor { cut: Cutter.new(core.Edit.of("", 44100, 0)), kept: move kept } }
+
+/// What is done in the waveform, and with keys that go on while they are held.
+@derive(Copy, Eq, Show)
+pub enum Stroke {
+    Down { x: f64, shift: bool }
+    Move { x: f64 }
+    Up
+    Cancel
+    /// The handle under the waveform is taken.
+    Grip { x: f64 }
+    Along { points: f64 }
+    /// `around` is a point, or none for the place that is heard.
+    Zoom { by: f64, around: Option<f64> }
+    /// To the song's beginning or end, or by nearly what is shown.
+    Edge { end: bool }
+    Page { on: bool }
+    All
+    Begins
+    Ends
+    Widen { points: f64 }
+    /// Escape: one thing less. First a question, then the selection, then the editor.
+    Less
+    Pass { seconds: f64 }
+}
+
+/// The waveform's own steps are too coarse when one point shows less than this, in frames.
+priv const CLOSE: f64 = 256.0
+/// Up and Down.
+priv const NEARER: f64 = 1.5
+
+// ------------------------------------------------------------------ which song
+
+/// Opens it, or closes it. From full screen the picture goes back to where it was.
+fn App.show_editor(mut a: App) {
+    let full = a.picture() == .Some(.Full)
+    if a.ed.cut.open && !full { return a.hide_editor() }
+    a.eyes.leave()
+    if a.ed.cut.open { return }
+    if a.player.now() == .None { return a.say("There is no song to edit. Add one first.") }
+    if a.panel.open { a.hide_settings() }
+    let _ = a.list.on(.Cancel, a.player.list.ids())
+    a.ed.cut.open = true
+    a.ed.cut.fit(list_place(a.w(), a.h()).w.to_f64())
+    a.player.alone = true
+    if a.player.replan() is .Some(c) { a.tell(move c) }
+    a.follow_song(true)
+    if a.ed.cut.open { a.aloud = "Editing ${a.name()}" }
+}
+
+fn App.hide_editor(mut a: App) {
+    if !a.ed.cut.open { return }
+    a.ed.cut.open = false
+    a.ed.cut.cancel()
+    a.ed.asks = .Nothing
+    a.ed.later = .None
+    a.ed.grip = .None
+    a.player.alone = false
+    a.aloud = "Editor closed"
+    if a.ed.hears {
+        // The list plays the song's own file, from the same place in it.
+        let rate = a.ed.cut.edit.rate().to_f64()
+        let at = a.ed.cut.edit.to_file(a.here()).to_f64() / rate
+        a.open(if !a.playing && a.player.ended { 0.0 } else { at })
+    } else if a.player.replan() is .Some(c) { a.tell(move c) }
+}
+
+/// The editor shows the track that plays, whichever that is now.
+fn App.follow_song(mut a: App, opened: bool) {
+    if !a.ed.cut.open || a.ed.swaps() { return }
+    let .Some(t) = a.player.now() else { return a.hide_editor() }
+    if a.ed.path == t.path && !(opened && a.ed.why != "") {
+        // Somebody may have changed the file while the editor was closed.
+        if opened {
+            if a.plays_edit() {
+                // From the same sound on. What had ended begins again.
+                let at = if a.player.ended { 0.0 } else { a.at }
+                let rate = a.ed.cut.edit.rate().to_f64()
+                a.open(a.ed.cut.edit.from_file((at * rate).to_u64()).to_f64() / rate)
+            }
+            a.weigh()
+        }
+        return
+    }
+    a.begin_song(t.path)
+}
+
+priv fn App.weigh(mut a: App) {
+    let path = a.ed.path.clone()
+    let files = a.ed.kept.files_of(path)
+    a.asks.push(.Weigh { path, files })
+}
+
+/// Shows this song from the start. All there is to know of it is asked for.
+priv fn App.begin_song(mut a: App, path: str) {
+    // Its edit may be playing, and is not what is shown from now on.
+    let again = a.ed.hears && a.ed.path == path
+    let at = if a.player.ended { 0.0 } else { a.ed.cut.edit.to_file(a.here()).to_f64() / a.ed.cut.edit.rate().to_f64() }
+    let clip: Vec<str> = if a.ed.cut.clip is .Some(t) { [f.path.clone() for f in t.files] } else { [] }
+    a.ed.waves.retain(|w| clip.any(|p| p == w.path))
+    a.ed.whole.retain(|w| clip.any(|p| p == w))
+    a.ed.path = path.clone()
+    a.ed.known = false
+    a.ed.weighed = false
+    a.ed.why = ""
+    a.ed.done = 0.0
+    a.ed.lost = []
+    a.ed.reading = ""
+    a.ed.asks = .Nothing
+    a.ed.later = .None
+    a.ed.saved = .None
+    a.ed.asked = .None
+    a.ed.close = .None
+    a.ed.rev += 1
+    a.ed.cut.show(core.Edit.of(path, 44100, (a.player.seconds * 44100.0).to_u64()))
+    a.ed.works()
+    if a.ed.whole.any(|w| w == path) { a.ed.done = 1.0 }
+    a.weigh()
+    a.ed.read_on()
+    if again { a.open(at) }
+}
+
+/// What goes on in the background says so in the cutter too, after another song was shown.
+priv fn Editor.works(mut e: Editor) { e.cut.busy = if e.saving is .Some(s) { .Some(.Saves { done: s.done }) } else { .None } }
+
+/// Asks for the next file whose waveform is needed. The looker reads one at a time.
+priv fn Editor.read_on(mut e: Editor) {
+    if e.reading != "" || e.path == "" || e.swaps() { return }
+    let want: Vec<str> = [e.path.clone()]
+    for f in e.cut.edit.take().files { want.push(f.path.clone()) }
+    for p in want {
+        if e.whole.any(|w| w == p) || e.lost.any(|w| w == p) { continue }
+        e.reading = p.clone()
+        e.looks.push(.All { path: p.clone() })
+        return
+    }
+}
+
+/// Forgets what was known of a file, for it is another one now.
+priv fn Editor.forget_file(mut e: Editor, path: str) {
+    e.waves.retain(|w| w.path != path)
+    e.whole.retain(|w| w != path)
+    e.files.retain(|w| w.path != path)
+    if e.reading == path { e.reading = "" }
+    if e.cut.clip is .Some(t) { if t.files.any(|f| f.path == path) { e.cut.clip = .None } }
+}
+
+priv fn Editor.weight(e: Editor, path: str) -> Option<Weight> {
+    for w in e.files { if w.path == path { return .Some(w.clone()) } }
+    .None
+}
+
+priv fn Editor.stamps(e: Editor) -> Vec<(str, Option<sound.Stamp>)> { [(w.path.clone(), w.stamp) for w in e.files] }
+
+/// What the files are like that this song's edit is made from.
+fn App.take_weights(mut a: App, path: str, files: [Weight]) {
+    let spoiled = ""
+    for w in files {
+        if a.ed.weight(w.path) is .Some(old) {
+            if old.stamp == w.stamp { continue }
+            a.ed.forget_file(w.path)
+            // The file was changed while this song was shown: everything starts again.
+            if w.path == a.ed.path && a.ed.known { a.ed.files.push(w.clone()); return a.begin_song(path) }
+            if a.ed.known && a.ed.uses(w.path) { spoiled = w.path.clone() }
+        }
+        a.ed.files.push(w.clone())
+    }
+    if spoiled != "" { a.take_back(spoiled) }
+    // What was being read may be forgotten now.
+    a.ed.read_on()
+    if path != a.ed.path || a.ed.known { return }
+    a.ed.weighed = true
+    match a.ed.kept.find(path, a.ed.stamps()) {
+        .Fits { take, saved } => if core.Edit.from(take.clone()) is .Some(e) {
+            let at = a.at
+            a.ed.saved = if saved { .Some(take.clone()) } else { .None }
+            a.ed.cut.show(e.clone())
+            a.ed.works()
+            a.ed.known = true
+            a.ed.rev += 1
+            a.ed.read_on()
+            if a.ed.cut.open {
+                let rate = e.rate().to_f64()
+                // An end stays an end.
+                if !a.player.ended { a.open(e.from_file((at * rate).to_u64()).to_f64() / rate) } else { a.open(0.0) }
+            }
+            a.do_later()
+        }
+        .Aside { why } => {
+            if why != "" { a.say(why) }
+            a.ed.keep_soon()
+        }
+        .Nothing => ()
+    }
+    a.learn()
+}
+
+/// Something of this file is in the edit.
+priv fn Editor.uses(e: Editor, path: str) -> bool { e.cut.edit.take().used().files.any(|f| f.path == path) }
+
+/// What was pasted from a file that is another one now. The places in it mean nothing any more.
+priv fn App.take_back(mut a: App, path: str) {
+    while a.ed.uses(path) { if !a.ed.cut.edit.undo() { break } }
+    // It came with an edit from before: that waits for its file then, and it is said.
+    if a.ed.uses(path) { let song = a.ed.path.clone(); return a.begin_song(song) }
+    // Without its steps, for one of them would bring it back.
+    if core.Edit.from(a.ed.cut.edit.take()) is .Some(e) { a.ed.cut.edit = e.clone() }
+    let at = a.here()
+    a.came(.Changed { at })
+    a.say("${track_name(path)} was changed by another program. Copy from it again.")
+}
+
+/// Once the file was read to its end and weighed, the song can be edited.
+priv fn App.learn(mut a: App) {
+    if a.ed.known || !a.ed.weighed || a.ed.why != "" { return }
+    let path = a.ed.path.clone()
+    if !a.ed.whole.any(|w| w == path) { return }
+    for w in a.ed.waves {
+        if w.path != path { continue }
+        if w.frames == 0 { a.ed.why = "There is no sound in it."; return }
+        a.ed.cut.settle(core.Edit.of(path, w.rate, w.frames))
+        // Other kinds of files only guess how long they are.
+        let sure = if a.ed.weight(path) is .Some(x) { x.kind is .Some(k) && (k.form == .Wav || k.form == .Flac) } else { false }
+        if w.short && sure { a.say("${track_name(path)} ends earlier than its file says. What is there can be edited.") }
+    }
+    a.ed.known = true
+    a.ed.rev += 1
+    a.do_later()
+}
+
+priv fn App.do_later(mut a: App) {
+    if a.ed.later is .Some(b) {
+        a.ed.later = .None
+        a.edit_button(b, .Pointer)
+    }
+}
+
+/// What the looker found.
+fn App.see(mut a: App, news: sound.Seen) {
+    match news {
+        .Part { wave, done } => {
+            if wave.path != a.ed.reading { return }  // of a song before
+            let path = wave.path.clone()
+            let (rate, frames) = (wave.rate, wave.frames)
+            a.ed.waves.retain(|w| w.path != path)
+            a.ed.waves.push(wave.clone())
+            a.ed.drawn += 1
+            if done >= 1.0 {
+                a.ed.whole.push(path.clone())
+                a.ed.reading = ""
+            }
+            if path == a.ed.path {
+                a.ed.done = done
+                if !a.ed.known && done < 1.0 {
+                    // Until then the song is as long as the player says.
+                    let told = if a.ed.hears { 0.0 } else { a.player.seconds * rate.to_f64() }
+                    a.ed.cut.settle(core.Edit.of(path, rate, std.num.max<u64>(frames, told.to_u64())))
+                }
+                a.learn()
+            }
+            a.ed.read_on()
+        }
+        .Near { number, from, stereo } => if a.ed.asked is .Some(c) {
+            if c.number != number { return }
+            a.ed.close = .Some(Close { number, rev: c.rev, from, frames: c.frames, stereo: stereo.clone() })
+            a.ed.drawn += 1
+        }
+        .Peak { number, peak } => a.came(a.ed.cut.measured(number, peak, a.here()))
+        .Failed { path, why } => {
+            if path == a.ed.reading {
+                a.ed.reading = ""
+                a.ed.lost.push(path.clone())
+                if path == a.ed.path && !a.ed.known { a.ed.why = why.clone() }
+                a.ed.read_on()
+            } else if a.ed.cut.busy is .Some(.Measures { .. }) {
+                a.ed.cut.busy = .None
+                a.say("${a.name()} could not be read. ${why}")
+            }
+        }
+        .Free => a.let_go()
+    }
+}
+
+// ------------------------------------------------------------------ playing
+
+/// The frame of the edit that is heard.
+fn App.here(a: App) -> u64 { std.num.min<u64>(std.f64.round(std.num.max<f64>(a.at, 0.0) * a.ed.cut.edit.rate().to_f64()).to_u64(), a.ed.cut.edit.len()) }
+
+/// What the feeder is to play is the edit of this song, and not its file.
+fn App.plays_edit(a: App) -> bool {
+    if !a.ed.cut.open || !a.ed.known || !a.ed.cut.edit.changed() { return false }
+    if a.player.now() is .Some(t) { t.path == a.ed.path } else { false }
+}
+
+/// Plays the edit from one frame to another, or has it ready when the music is paused.
+fn App.play_cut(mut a: App, from: u64, to: u64) {
+    if a.ed.swaps() { return }
+    let edit = a.ed.cut.edit.clone()
+    a.at = from.to_f64() / edit.rate().to_f64()
+    a.going = false
+    a.out.clear()
+    if a.player.cut(edit.take(), from, to) is .Some(c) { a.out.push(move c) }
+    a.ed.hears = true
+    a.ed.until = if to < edit.len() { .Some(to) } else { .None }
+}
+
+/// Where the music is in the song's own file, for the next start.
+fn App.file_at(a: App) -> f64 { if a.ed.hears { a.ed.cut.edit.to_file(a.here()).to_f64() / a.ed.cut.edit.rate().to_f64() } else { a.at } }
+
+/// Only the selection was to be played.
+fn Editor.plays_part(e: Editor) -> bool { e.hears && e.until is .Some(_) }
+
+fn Editor.plays_file(mut e: Editor) {
+    e.hears = false
+    e.until = .None
+}
+
+/// Where the music stopped, when it was to play only a part.
+fn App.stopped_at(a: App) -> f64 {
+    if a.ed.hears { if a.ed.until is .Some(b) { return b.to_f64() / a.ed.cut.edit.rate().to_f64() } }
+    a.player.seconds
+}
+
+/// The line moves so fast that it has to be drawn more often than the clock ticks.
+pub fn App.glides(a: App) -> bool { a.ed.cut.open && a.playing && a.ed.cut.view.per > 0.0 && a.ed.cut.edit.rate().to_f64() / a.ed.cut.view.per > 12.0 }
+
+/// Where the line is, in half points, for `stale`.
+fn App.line_at(a: App) -> u64 {
+    if !a.ed.cut.open { return 0 }
+    std.num.max<f64>(a.ed.cut.view.x(a.here()) * 2.0 + 10.0, 0.0).to_u64()
+}
+
+// ------------------------------------------------------------------ what is done
+
+fn App.stroke(mut a: App, s: Stroke) {
+    let at = a.here()
+    let was = a.ed.cut.edit.picked
+    match s {
+        .Down { x, shift } => if a.ed.why == "" { a.ed.cut.press(x, shift, at) }
+        .Move { x } => if a.ed.grip is .Some(g) { a.drag_along(x, g) } else { a.ed.cut.turn(x) }
+        .Up => {
+            a.loose = true
+            a.ed.grip = .None
+            if a.ed.cut.release() is .Some(to) {
+                a.seek(to.to_f64() / a.ed.cut.edit.rate().to_f64())
+                a.ed.cut.look(to)
+            }
+        }
+        .Cancel => {
+            a.loose = true
+            a.ed.grip = .None
+            a.ed.cut.cancel()
+        }
+        .Grip { x } => a.ed.grip = .Some(x - a.along().0)
+        .Along { points } => a.ed.cut.scroll(points, at)
+        .Zoom { by, around } => if around is .Some(x) { a.ed.cut.zoom(by, x, at) } else { a.ed.cut.zoom_keys(by, at) }
+        .Edge { end } => a.ed.cut.scroll(if end { 1.0e12 } else { -1.0e12 }, at)
+        .Page { on } => a.ed.cut.scroll(a.ed.cut.width * (if on { 0.9 } else { -0.9 }), at)
+        .All => a.ed.cut.pick_all()
+        .Begins => a.ed.cut.begin_at(at)
+        .Ends => a.ed.cut.end_at(at)
+        .Widen { points } => a.ed.cut.widen(points, at)
+        .Less => if a.ed.cut.held() { a.ed.cut.cancel() } else if a.ed.asks != .Nothing { a.ed.asks = .Nothing } else if !a.ed.cut.pick_none() { a.hide_editor() }
+        .Pass { seconds } => { let _ = a.ed.cut.tick(seconds) }
+    }
+    // By the keyboard nobody hears what became of it. With the pointer it would be said all the time.
+    let spoken = s is .All || s is .Begins || s is .Ends || s is .Widen { .. } || s is .Less
+    if spoken && a.ed.cut.open && a.ed.cut.edit.picked != was { a.aloud = a.selection() }
+}
+
+/// The handle under the waveform: from the left, and how long.
+fn App.along(a: App) -> (f64, f64) {
+    let c = a.ed.cut
+    look.along(c.width, c.view.from, c.width * c.view.per, c.edit.len().to_f64())
+}
+
+fn App.zoomed(a: App) -> bool { a.ed.cut.width > 0.0 && a.ed.cut.view.per * a.ed.cut.width < a.ed.cut.edit.len().to_f64() - 0.5 }
+
+priv fn App.drag_along(mut a: App, x: f64, grip: f64) {
+    let (_, long) = a.along()
+    let c = a.ed.cut.clone()
+    let hidden = c.edit.len().to_f64() - c.width * c.view.per
+    let to = (x - grip - 4.0) / std.num.max<f64>(c.width - 8.0 - long, 1.0) * hidden
+    a.ed.cut.scroll((to - c.view.from) / c.view.per, a.here())
+}
+
+/// Every key of the editor, on the screen or not.
+fn App.edit_button(mut a: App, b: Button, by: look.By) {
+    if b == .Edit { return a.show_editor() }
+    if !a.ed.cut.open || a.ed.why != "" { return }
+    match b {
+        .Closer => return a.stroke(.Zoom { by: NEARER * NEARER, around: .None })
+        .Further => return a.stroke(.Zoom { by: 1.0 / NEARER / NEARER, around: .None })
+        .StopSaving => { a.ed.stop = a.ed.saving is .Some(_); return }
+        .NoSave => { a.ed.asks = .Nothing; return }
+        _ => ()
+    }
+    if !a.ed.known {
+        // It is read in a moment, and then it is done.
+        a.ed.later = .Some(b)
+        return
+    }
+    match b {
+        .Act { act } => {
+            a.came(a.ed.cut.act(act, a.here()))
+            // Somebody may have written the other file since the copy.
+            if act == .Paste { if a.ed.cut.clip is .Some(t) {
+                let files: Vec<str> = []
+                for f in t.files { if f.path != a.ed.path { files.push(f.path.clone()) } }
+                if files.len() > 0 { a.asks.push(.Weigh { path: a.ed.path.clone(), files }) }
+            } }
+        }
+        .Hear => if a.ed.cut.edit.picked is .Some((x, y)) {
+            a.playing = true
+            a.play_cut(x, y)
+        } else if !a.playing { on(mut a, .Toggle) }
+        .SaveEdit => {
+            if a.ed.saving is .Some(_) { return a.say("A song is still being saved.") }
+            a.ed.asks = .How
+            if by == .Key { a.reach = .Some(question_key(a, "copy")) }
+        }
+        .SaveCopy => {
+            a.ed.asks = .Nothing
+            // Another song may be there when the person has chosen.
+            a.ed.wants = .Some(a.origin())
+            on(mut a, .Ask { dialog: .Song })
+        }
+        .Replace => if a.ed.only_copy() == "" {
+            a.ed.asks = .Sure
+            // So that Enter does no harm.
+            a.reach = .Some(question_key(a, "cancel"))
+        }
+        .Sure => if a.ed.asks == .Sure {
+            a.ed.asks = .Nothing
+            a.start_saving(a.ed.path, true)
+        }
+        _ => ()
+    }
+}
+
+/// What a change came to.
+priv fn App.came(mut a: App, c: Came) {
+    match c {
+        .Nothing { why } => if why != "" { a.say(why) }
+        .Changed { at } => {
+            a.ed.rev += 1
+            a.ed.asks = .Nothing
+            a.ed.read_on()
+            a.keep_edit()
+            a.play_cut(std.num.min<u64>(at, a.ed.cut.edit.len()), a.ed.cut.edit.len())
+            a.changed()
+        }
+        .Measure { number, take, from, to } => a.ed.looks.push(.Peak { number: number.clone(), take: take.clone(), from: from.clone(), to: to.clone() })
+    }
+}
+
+/// The edit as it is now is in a file of its own.
+fn Editor.is_saved(e: Editor) -> bool { if e.saved is .Some(t) { t == e.cut.edit.take() } else { false } }
+
+/// Edits stay, also when Earshine ends without a word.
+priv fn App.keep_edit(mut a: App) {
+    let kept = a.ed.kept.put(a.ed.path, a.ed.cut.edit, a.ed.is_saved(), a.ed.stamps())
+    if !kept { a.say("This edit is gone when Earshine is closed, unless you save it.") }
+    a.ed.keep_soon()
+}
+
+priv fn Editor.keep_soon(mut e: Editor) { if e.keep_left == 0 { e.keep_left = SAVE_TICKS } }
+
+fn Editor.tick(mut e: Editor) {
+    if e.keep_left == 0 { return }
+    e.keep_left -= 1
+    if e.keep_left == 0 { e.due = true }
+}
+
+pub fn Editor.kept_now(mut e: Editor) { e.due = false }
+
+/// The sound itself for what is shown, when the waveform's steps are too coarse. With half as much on both sides, so that it is
+/// there when the picture moves.
+fn App.look_close(mut a: App) {
+    let c = a.ed.cut.clone_view()
+    if !c.open || !a.ed.known || c.width <= 0.0 || a.ed.swaps() { return }
+    if c.view.per >= CLOSE {
+        a.ed.close = .None
+        a.ed.asked = .None
+        return
+    }
+    let n = a.ed.cut.edit.len()
+    let (from, end) = (c.view.at(0.0), std.num.min<u64>(c.view.at(c.width) + 1, n))
+    if a.ed.asked is .Some(k) { if k.rev == a.ed.rev && k.from <= from && k.from + k.frames >= end { return } }
+    let more = (end - std.num.min<u64>(from, end)) / 2 + 1
+    let left = if from > more { from - more } else { 0 }
+    a.ed.count += 1
+    let k = Close { number: a.ed.count, rev: a.ed.rev, from: left, frames: std.num.min<u64>(end + more, n) - left }
+    a.ed.looks.retain(|l| !(l is .Near { .. }))
+    a.ed.looks.push(.Near { number: k.number, take: a.ed.cut.edit.take(), from: k.from, frames: k.frames })
+    a.ed.asked = .Some(move k)
+}
+
+@derive(Copy)
+struct Seeing { open: bool, width: f64, view: View }
+
+/// Without the edit itself, which can be big.
+priv fn Cutter.clone_view(c: Cutter) -> Seeing { Seeing { open: c.open, width: c.width, view: c.view } }
+
+// ------------------------------------------------------------------ saving
+
+/// The old file is about to be replaced: nothing may open it now.
+fn Editor.swaps(e: Editor) -> bool { if e.saving is .Some(s) { s.swaps } else { false } }
+
+/// Why the original cannot be replaced, or empty.
+fn Editor.only_copy(e: Editor) -> str {
+    if !e.cut.edit.changed() { return "Nothing was changed. Save a copy?" }
+    let .Some(w) = e.weight(e.path) else { return "This song can only be saved as a copy." }
+    let .Some(k) = w.kind else { return "This song can only be saved as a copy." }
+    if k.form != .Wav && k.form != .Flac {
+        let kind = std.path.extension_in(std.path.host_flavor(), e.path) ?? ""
+        return "An ${std.text.ascii_upper_str(kind)} can only be saved as a copy."
+    }
+    if k.channels > 2 { return "A song with more than two channels can only be saved as a copy." }
+    if e.kept.locked { return "Earshine keeps no notes at the moment, so only a copy can be saved." }
+    ""
+}
+
+/// What the new file is called unless the person wants something else, with its folder.
+fn App.song_name(a: App) -> str {
+    let own = std.path.host_flavor()
+    let wav = if a.ed.weight(a.ed.path) is .Some(w) { w.kind is .Some(k) && k.form == .Wav } else { false }
+    std.path.join_in(own, std.path.parent_in(own, a.ed.path) ?? "", "${track_name(a.ed.path)} (edited).${if wav { "wav" } else { "flac" }}")
+}
+
+/// What is saved when that is asked for now.
+priv fn App.origin(a: App) -> Origin {
+    let take = a.ed.cut.edit.take().used()
+    let kinds: Vec<Option<tags.Kind>> = []
+    let stamps: Vec<sound.Stamp> = []
+    for f in take.files {
+        let w = a.ed.weight(f.path)
+        kinds.push(if w is .Some(x) { x.kind } else { .None })
+        if w is .Some(x) { if x.stamp is .Some(s) { stamps.push(s) } }
+    }
+    // One that is not there cannot be read either, and that is said then.
+    if stamps.len() < take.files.len() { stamps = [] }
+    Origin { song: a.ed.path.clone(), take, kinds, stamps }
+}
+
+priv fn Origin.is(o: Origin, form: tags.Form) -> bool { if o.kinds[0] is .Some(k) { k.form == form } else { false } }
+
+/// The person chose where. Their own song is only replaced after they were asked.
+fn App.save_song(mut a: App, path: str) {
+    let wants = a.ed.wants.clone()
+    a.ed.wants = .None
+    if a.ed.saving is .Some(_) { return a.say("A song is still being saved.") }
+    let o = a.origin()
+    if wants is .Some(w) { if w.song != a.ed.path || !a.ed.known { o = w.clone() } } else if !a.ed.known { return }
+    if path == o.song { a.own_name(path) } else if o.take.files.any(|f| f.path == path) { a.say(USED) } else { a.save_as(o, path, false) }
+}
+
+priv const USED: str = "This edit uses that file. Choose another name."
+
+/// A song is to be saved under its own name.
+priv fn App.own_name(mut a: App, song: str) {
+    if !a.ed.cut.open || a.ed.path != song || !a.ed.known { return a.say("${track_name(song)} itself can only be replaced while the editor shows it.") }
+    let why = a.ed.only_copy()
+    if why != "" { return a.say("${why} Choose another name.") }
+    a.ed.asks = .Sure
+    a.reach = .Some(question_key(a, "cancel"))
+}
+
+/// Writes the edit there. The ending says how.
+fn App.start_saving(mut a: App, path: str, replaces: bool) {
+    if a.ed.saving is .Some(_) || !a.ed.known { return }
+    let o = a.origin()
+    a.save_as(o, path, replaces)
+}
+
+priv fn App.save_as(mut a: App, o: Origin, path: str, replaces: bool) {
+    let own = std.path.host_flavor()
+    let end = std.text.ascii_lower_str(std.path.extension_in(own, path) ?? "")
+    let fits = end == "flac" || end == "wav" || end == "wave"
+    // The system's dialog asked about the name it gave, not about a longer one.
+    let to = if fits || replaces { path.clone() } else { "${path}.${if o.is(.Wav) { "wav" } else { "flac" }}" }
+    let flac = if replaces { o.is(.Flac) } else { !(end == "wav" || end == "wave") && to.ends_with("wav") == false }
+    let (bits, float) = (16u8, false)
+    let mono = true
+    for kind in o.kinds {
+        if kind is .Some(k) {
+            let (b, x) = sound.fitting(k, flac)
+            if b > bits { bits = b; float = x }
+            if k.channels != 1 { mono = false }
+        } else { mono = false }
+    }
+    let s = Saving { song: o.song.clone(), to: to.clone(), take: o.take.clone(), replaces }
+    a.ed.stop = false
+    // It was written already, and the old file is in the wastebasket. Writing it again would begin by emptying it.
+    if replaces && a.ed.kept.drafts.any(|d| d.path == to && d.whole) {
+        let same = if a.ed.waits is .Some(w) { w.to == to && w.take == s.take } else { false }
+        if same { return a.swap_in(s) }
+        return a.say("The new file still waits for its name. Undo what you changed since, and replace again.")
+    }
+    a.ed.saving = .Some(move s)
+    a.ed.works()
+    a.ed.kept.note_draft(to, false)
+    a.ed.due = true
+    let job = sound.Job { take: o.take.clone(), path: to, flac, bits, float, mono, source: o.song.clone(), hold: replaces, stamps: o.stamps.clone() }
+    a.ed.orders.push(Order { fresh: !fits && !replaces, job })
+}
+
+/// The new file is whole. Once nobody has the old one open, it takes its place.
+priv fn App.swap_in(mut a: App, s: Saving) {
+    a.ed.saving = .Some(Saving { done: 1.0, swaps: true, ..s.clone() })
+    a.ed.works()
+    a.out.push(.LetGo)
+    a.ed.looks = [.LetGo]
+    a.ed.reading = ""
+}
+
+/// How the saving goes.
+fn App.hear_saving(mut a: App, news: sound.Saved) {
+    let .Some(s) = a.ed.saving.clone() else { return }
+    let name = std.path.file_name_in(std.path.host_flavor(), s.to) ?? s.to.clone()
+    match news {
+        .Part { done } => {
+            a.ed.saving = .Some(Saving { done, ..s.clone() })
+            a.ed.works()
+        }
+        .Done { .. } => if s.replaces { a.swap_in(s) } else {
+            a.end_saving(true)
+            a.say("Saved as ${name}.")
+            // Before it is known there is no edit yet that could be kept.
+            if a.ed.path == s.song && a.ed.known {
+                a.ed.saved = .Some(s.take.clone())
+                // `used` may have left files out.
+                if a.ed.cut.edit.take().used() == s.take { a.ed.saved = .Some(a.ed.cut.edit.take()) }
+                a.keep_edit()
+            } else {
+                for c in mut a.ed.kept.cuts { if c.path == s.song && c.take == s.take { c.saved = true } }
+                a.ed.keep_soon()
+            }
+            a.ed.forget_file(s.to)
+            a.list_saved(s.song, s.to)
+        }
+        .Stopped => {
+            a.end_saving(true)
+            a.say("Nothing was saved.")
+        }
+        .Failed { why } => {
+            a.end_saving(true)
+            a.say("${name} could not be saved. ${why}")
+        }
+        // The name is spelled another way, and leads to the same file.
+        .Own { path } => {
+            a.end_saving(true)
+            if path == s.song { a.own_name(path) } else { a.say(USED) }
+        }
+        .Changed { path } => {
+            a.end_saving(true)
+            a.say("${track_name(path)} was changed by another program, so nothing was saved.")
+            if a.ed.cut.open { a.weigh() }
+        }
+    }
+}
+
+priv fn App.end_saving(mut a: App, tidy: bool) {
+    if a.ed.saving is .Some(s) { if tidy { a.ed.kept.end_draft(s.to) } }
+    a.ed.saving = .None
+    a.ed.stop = false
+    a.ed.works()
+    a.ed.due = true
+}
+
+/// The new file comes below its song. If it was in the list already, it is another one now.
+priv fn App.list_saved(mut a: App, song: str, path: str) {
+    let after = a.player.list.len()
+    let there = false
+    for i in 0..a.player.list.len() {
+        let t = a.player.list.track(i).to_owned()
+        if t.path == path {
+            there = true
+            a.player.list.set(t.id, core.Info {}, .Unread, "")
+        }
+        if t.path == song && after == a.player.list.len() { after = i + 1 }
+    }
+    if a.player.now() is .Some(t) { if t.path == song { if a.player.list.index_of(t.id) is .Some(i) { after = i + 1 } } }
+    if !there { let _ = a.player.list.add([path.clone()], after) }
+    a.replan()
+}
+
+/// One of the two that read files has none open any more.
+fn App.let_go(mut a: App) {
+    let .Some(s) = a.ed.saving.clone() else { return }
+    if !s.swaps || s.open == 0 { return }
+    a.ed.saving = .Some(Saving { open: s.open - 1, ..s.clone() })
+    if s.open == 1 { a.ed.keeps.push(.Replace { it: a.ed.kept.clone(), path: s.to.clone() }) }
+}
+
+/// The original was replaced, or `why` not. `noted`: the next start tries once more.
+fn App.replaced(mut a: App, path: str, why: str, noted: bool) {
+    let at = if a.player.ended { 0.0 } else { a.at }
+    a.ed.waits = if noted { a.ed.saving.clone() } else { .None }
+    a.end_saving(why == "" || !noted)
+    if noted { a.ed.kept.note_draft(path, true) }
+    if why != "" {
+        a.say(why)
+        a.ed.read_on()
+        if a.ed.cut.open && a.ed.path == path && !noted { a.weigh() }
+    } else {
+        a.say("${track_name(path)} was replaced. The old file is in the ${BIN_NAME}.")
+        a.ed.kept.forget(path)
+        for id in a.player.list.ids() {
+            let t = a.player.list.get(id)
+            if t.path == path { a.player.list.set(id, t.info, .Unread, "") }
+        }
+        a.unread = 0
+        a.ed.forget_file(path)
+        // Its edit is the song now.
+        a.ed.path = ""
+        a.ed.known = false
+    }
+    a.ed.plays_file()
+    // Nobody had a file open. One that has no name yet cannot be played.
+    if noted { a.playing = false } else { a.open(at) }
+}
+
+// ------------------------------------------------------------------ how it looks
+
+/// 1:28.580
+pub fn exact(frames: u64, rate: u32) -> str {
+    let ms = (frames * 1000 + rate.to_u64() / 2) / std.num.max<u64>(rate.to_u64(), 1)
+    "${clock((ms / 1000).to_f64())}.${three_of(ms % 1000)}"
+}
+
+/// 45.719 s, or 3:05.200
+fn long_exact(frames: u64, rate: u32) -> str { if frames < rate.to_u64() * 60 { "${exact(frames, rate)[2..]} s" } else { exact(frames, rate) } }
+
+/// With as many decimals as the steps between the ruler's times need.
+fn ruler_time(seconds: f64, step: f64) -> str {
+    let n: u64 = if step >= 1.0 { 0 } else if step >= 0.1 { 1 } else { 2 }
+    let parts: u64 = if n == 0 { 1 } else if n == 1 { 10 } else { 100 }
+    let all = std.f64.round(seconds * parts.to_f64()).to_u64()
+    let whole = clock((all / parts).to_f64())
+    match n { 0 => whole, 1 => "${whole}.${all % 10}", _ => "${whole}.${two(all % 100)}" }
+}
+
+/// What is selected, in words.
+fn App.selection(a: App) -> str {
+    let rate = a.ed.cut.edit.rate()
+    if a.ed.cut.edit.picked is .Some((x, y)) { "Selection from ${exact(x, rate)} to ${exact(y, rate)}" } else { "Nothing selected" }
+}
+
+/// The lowest and highest point of each column of what was read closely. Lines go from one sample to the next.
+fn close_columns(stereo: [f32], first: u64, from: f64, per: f64, n: u64) -> Vec<(f32, f32)> {
+    let frames = stereo.len() / 2
+    let out: Vec<(f32, f32)> = Vec.with_capacity(n)
+    for i in 0..n {
+        let (x, y) = (from + i.to_f64() * per - first.to_f64(), from + (i + 1).to_f64() * per - first.to_f64())
+        let (low, high): (f32, f32) = (1.0, -1.0)
+        if y > 0.0 && x < frames.to_f64() {
+            for side in 0u64..2 {
+                for edge in [x, y] {
+                    let v = between_samples(stereo, side, edge)
+                    low = std.f32.min(low, v)
+                    high = std.f32.max(high, v)
+                }
+                let k = std.f64.ceil(std.num.max<f64>(x, 0.0)).to_u64()
+                while k < frames && k.to_f64() <= y {
+                    let v = stereo[k * 2 + side]
+                    low = std.f32.min(low, v)
+                    high = std.f32.max(high, v)
+                    k += 1
+                }
+            }
+        }
+        out.push((std.f32.max(low, -1.0), std.f32.min(high, 1.0)))
+    }
+    out
+}
+
+fn between_samples(stereo: [f32], side: u64, x: f64) -> f32 {
+    let last = (stereo.len() / 2 - 1).to_f64()
+    let at = std.num.max<f64>(0.0, std.num.min<f64>(x, last))
+    let k = at.to_u64()
+    let a = stereo[k * 2 + side]
+    if k.to_f64() >= last { return a }
+    a + (stereo[k * 2 + 2 + side] - a) * (at - k.to_f64()).to_f32()
+}
+
+/// What the waveform shows now, `thick` points to a column.
+fn App.columns(a: App, thick: f32) -> Vec<(f32, f32)> {
+    let c = a.ed.cut
+    let per = c.view.per * thick.to_f64()
+    let n = std.f64.ceil(c.width / thick.to_f64() - 0.001).to_u64()
+    if a.ed.close is .Some(k) {
+        let len = c.edit.len()
+        let (from, end) = (c.view.at(0.0), std.num.min<u64>(c.view.at(c.width), len))
+        if k.rev == a.ed.rev && k.stereo.len() > 0 && k.from <= from && k.from + k.stereo.len() / 2 >= end { return close_columns(k.stereo, k.from, c.view.from, per, n) }
+    }
+    sound.columns(c.edit.take(), a.ed.waves, c.view.from, per, n)
+}
+
+/// In place of the list, `w` by `h`.
+fn editor_panel(a: App, mut v: ui.View<Msg>, wide: bool, w: f32, h: f32) {
+    let c = a.ed.cut
+    let foot: f32 = if wide { look.FOOT_H } else { 0.0 }
+    let wave_h = h - look.RULER_H - foot
+    let rate = c.edit.rate()
+    let bad = a.ed.why != ""
+    let me = v.scope_id().child("editor")
+    let zoomed = a.zoomed() && !bad
+    v.stack("editor", ui.Box { h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(look.list()), radius: 6.0, clip_children: true, focus_for: me }) }) { mut v =>
+        v.describe_label(if bad { "This track cannot be edited" } else { "Waveform of ${a.name()}" })
+        v.describe(0, if bad { a.ed.why.clone() } else { a.selection() })
+        look.block(mut v, "ruler", ui.Rect.new(0.0, 0.0, w, look.RULER_H), look.strip())
+        let part: Option<(f32, f32)> = .None
+        if c.edit.picked is .Some((x, y)) {
+            if !bad {
+                let (left, right) = (c.view.x(x).to_f32(), c.view.x(y).to_f32())
+                part = .Some((left, right))
+                let (l, r) = (std.f32.max(left, 0.0), std.f32.min(right, w))
+                if r > l { look.block(mut v, "selection", ui.Rect.new(l, look.RULER_H, r - l, wave_h), look.selected()) }
+            }
+        }
+        look.block(mut v, "middle", ui.Rect.new(0.0, look.RULER_H + wave_h / 2.0 - 1.5, w, 1.0), look.selected())
+        // All that takes long to draw, and only when it is another picture.
+        let thick = 1.0 / std.f32.max(1.0, std.f32.min(a.scale, 3.0))
+        let stamp = std.hash.fnv1a(std.bytes.of_str("${a.ed.path} ${a.ed.rev} ${a.ed.drawn} ${c.view} ${part} ${w} ${h} ${thick} ${bad}"))
+        if v.begin_memo("sound", stamp) is .Some(g) {
+            v.stack("it", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: look.RULER_H + wave_h } }) { mut v =>
+                v.decorative()
+                time_marks(a, mut v, wide, w)
+                if !bad {
+                    v.col("under", ui.Box { w: .Hug, pad: ui.Insets { top: look.RULER_H + 2.0 } }) { mut v =>
+                        v.decorative()
+                        look.wave(mut v, "wave", wave_h - 6.0, thick, a.columns(thick), part)
+                    }
+                }
+            }
+            v.end_memo(move g)
+        }
+        if part is .Some((left, right)) {
+            if left >= -5.0 && left <= w + 5.0 { look.edge(mut v, "begin", left, look.RULER_H, wave_h) }
+            if right >= -5.0 && right <= w + 5.0 { look.edge(mut v, "end", right, look.RULER_H, wave_h) }
+        }
+        if zoomed {
+            let (x, long) = a.along()
+            look.handle_along(mut v, "along", x.to_f32(), look.RULER_H + wave_h - 10.0, long.to_f32())
+        }
+        let x = c.view.x(a.here()).to_f32()
+        if !bad && x >= -1.0 && x <= w + 1.0 { look.pointer(mut v, x, look.RULER_H - 8.0, wave_h + 8.0) }
+        if bad { nothing_there(a, mut v, w, look.RULER_H + wave_h / 2.0 - 23.0) }
+        look.inner_shade(mut v, "shade", w, h, 6.0, 3.0, 0.22)
+        if wide {
+            v.col("foot", ui.Box { w: .Hug, pad: ui.Insets { top: h - look.FOOT_H } }) { mut v =>
+                v.stack("it", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: look.FOOT_H }, style: v.style(ui.Style { bg: .Some(look.strip()) }) }) { mut v => foot_strip(a, mut v, w) }
+            }
+        }
+    }
+    let (left, long) = a.along()
+    let grips = a.ed.grip is .Some(_) || c.held()
+    let low = (look.RULER_H + wave_h).to_f64()
+    v.on_input_masked(ui.InputMask.pointer().with(.Wheel)) { move e =>
+        let (x, y) = (e.x.to_f64(), e.y.to_f64())
+        match e.kind {
+            .Down { button: .Left, .. } => if y >= low || bad { .Pass }
+                else if zoomed && y >= low - 14.0 && x >= left && x <= left + long { .Send(.Edit { stroke: .Grip { x } }) }
+                else { .Send(.Edit { stroke: .Down { x, shift: e.mods.shift } }) }
+            .Move => if grips { .Send(.Edit { stroke: .Move { x } }) } else { .Pass }
+            .Up { button: .Left } => if grips { .Send(.Edit { stroke: .Up }) } else { .Pass }
+            .Cancel => .Send(.Edit { stroke: .Cancel })
+            .Wheel { dx, dy, .. } => if bad { .Pass }
+                else if e.mods.cmd || e.mods.ctrl { .Send(.Edit { stroke: .Zoom { by: std.f64.pow(2.0, 0.0 - dy.to_f64() / 120.0), around: .Some(x) } }) }
+                else { .Send(.Edit { stroke: .Along { points: if std.f32.abs(dx) > std.f32.abs(dy) { dx.to_f64() } else { dy.to_f64() } } }) }
+            _ => .Pass
+        }
+    }
+}
+
+/// The times above the waveform.
+fn time_marks(a: App, mut v: ui.View<Msg>, wide: bool, w: f32) {
+    let i: u64 = 0
+    for (x, text) in ruler_times(a.ed.cut, wide, w) {
+        look.ruler_mark(mut v, i, x, text)
+        i += 1
+    }
+}
+
+/// Where the ruler has its marks, and what they say.
+fn ruler_times(c: Cutter, wide: bool, w: f32) -> Vec<(f32, str)> {
+    let out: Vec<(f32, str)> = []
+    if c.edit.len() == 0 { return out }  // it is not known yet how long the song is
+    let (view, rate) = (c.view, c.edit.rate())
+    let second = rate.to_f64() / view.per   // in points
+    let step = look.ruler_step(second, if wide { 74.0 } else { 62.0 })
+    let from = view.from / rate.to_f64()
+    let k = std.f64.ceil(from / step - 0.0001).to_u64()
+    let i: u64 = 0
+    loop {
+        let t = (k + i).to_f64() * step
+        let x = ((t - from) * second).to_f32()
+        if x >= w || i > 200 { break }
+        out.push((x, if x < w - 40.0 { ruler_time(t, step) } else { "" }))
+        i += 1
+    }
+    out
+}
+
+fn nothing_there(a: App, mut v: ui.View<Msg>, w: f32, top: f32) {
+    let middle = Option.Some(ui.TextAlign.Center)
+    v.col("nothing", ui.Box { w: .Fixed { pt: w }, pad: ui.Insets { top } }) { mut v =>
+        v.text_box("title", "This track cannot be edited", .Fixed { pt: w }, .Fixed { pt: 24.0 }, v.style(ui.Style { font: look.font(look.STRONG, 18.0), color: .Some(look.ink()), text_align: middle }))
+        v.text_box("why", a.ed.why, .Fixed { pt: w }, .Fixed { pt: 22.0 }, v.style(ui.Style { font: look.font(look.PLAIN, 15.0), color: .Some(look.quiet()), text_align: middle }))
+    }
+}
+
+/// A key of the strip or of a question: its own name, its words, and what it does.
+struct Key { name: str, words: str, button: Button }
+
+/// What is said at the panel's foot, in the wide window, or in place of its keys: strong words, quiet ones, and keys.
+struct Words { strong: Vec<str> = [], text: str = "", quiet: str = "", keys: Vec<Key> = [], done: Option<f64> = .None }
+
+fn App.words(a: App) -> Words {
+    let c = a.ed.cut
+    let rate = c.edit.rate()
+    if a.ed.saving is .Some(s) {
+        let name = std.path.file_name_in(std.path.host_flavor(), s.to) ?? ""
+        let keys: Vec<Key> = if s.swaps { [] } else { [Key { name: "stop", words: "Stop", button: .StopSaving }] }
+        return Words { text: "Saving ${name}", done: .Some(s.done), keys }
+    }
+    if a.ed.why != "" { return Words {} }
+    let cancel = Key { name: "cancel", words: "Cancel", button: .NoSave }
+    match a.ed.asks {
+        .How => {
+            let why = a.ed.only_copy()
+            let copy = Key { name: "copy", words: "Save a copy", button: .SaveCopy }
+            return if why != "" { Words { text: why, keys: [copy, cancel] } } else {
+                Words { text: "Save a copy, or replace the original?", keys: [copy, Key { name: "replace", words: "Replace original", button: .Replace }, cancel] }
+            }
+        }
+        .Sure => return Words { text: "Replace “${ui.tokens.fit(track_name(a.ed.path), 40, .Right)}”? The old file goes to the ${BIN_NAME}.", keys: [Key { name: "sure", words: "Replace", button: .Sure }, cancel] }
+        .Nothing => ()
+    }
+    let zoom: Vec<Key> = [Key { name: "closer", words: "Closer", button: .Closer }, Key { name: "further", words: "Further", button: .Further }]
+    if c.edit.picked is .Some((x, y)) {
+        let keys: Vec<Key> = [Key { name: "hear", words: "Play selection", button: .Hear }]
+        keys.append_move(move zoom)
+        return Words { strong: [exact(x, rate), exact(y, rate)], quiet: long_exact(y - x, rate), keys }
+    }
+    if !a.ed.known || a.ed.done < 1.0 && !a.ed.cut.edit.changed() { return Words { text: "Reading the song", keys: zoom } }
+    if !c.edit.changed() { return Words { strong: [exact(c.edit.len(), rate)], quiet: "Drag over the part you want", keys: zoom } }
+    let keys: Vec<Key> = [Key { name: "over", words: "Start over", button: .Act { act: .StartOver } }]
+    keys.append_move(move zoom)
+    Words { strong: [exact(c.edit.len(), rate)], quiet: if a.ed.is_saved() { "Edited and saved" } else { "Edited, not saved" }, keys }
+}
+
+fn foot_strip(a: App, mut v: ui.View<Msg>, w: f32) {
+    let it = a.words()
+    let (strong, plain) = (look.font(look.STRONG, 15.0), look.font(look.PLAIN, 15.0))
+    let wide = [look.word_key_w(mut v, k.words) for k in it.keys]
+    let keys_w = wide.fold(0.0f32, |n, x| n + x + 6.0)
+    let room = (if it.done == .None { w - 8.0 - keys_w } else { 320.0 }) - 24.0
+    v.row("says", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: look.FOOT_H }, pad: ui.Insets { left: 14.0, top: 11.0 } }) { mut v =>
+        if it.strong.len() > 0 {
+            piece(mut v, "a", it.strong[0], strong, look.ink())
+            if it.strong.len() > 1 {
+                piece(mut v, "to", " to ", plain, look.ink())
+                piece(mut v, "b", it.strong[1], strong, look.ink())
+            }
+            v.spacer("gap", .Fixed { pt: 10.0 }, .Fixed { pt: 1.0 })
+            piece(mut v, "quiet", it.quiet, plain, look.quiet())
+        } else if it.text != "" {
+            piece(mut v, "text", look.fit(mut v, it.text, plain, room - 14.0), plain, look.ink())
+            v.describe_live_polite()
+        }
+    }
+    if it.done is .Some(d) {
+        v.col("bar", ui.Box { w: .Hug, pad: ui.Insets { left: 330.0, top: 18.0 } }) { mut v => look.progress(mut v, "it", "Saved so far", d.to_f32(), 300.0) }
+        v.row("percent", ui.Box { w: .Hug, pad: ui.Insets { left: 644.0, top: 11.0 } }) { mut v => piece(mut v, "it", "${(d * 100.0).to_u64()}%", plain, look.quiet()) }
+    }
+    question_keys(mut v, it.keys, w - 8.0 - keys_w + 6.0, 5.0)
+}
+
+/// A piece of a line of text, as wide as it is.
+fn piece(mut v: ui.View<Msg>, key: str, text: str, f: ui.Font, ink: ui.Color) {
+    v.text_box(key, text, .Fixed { pt: std.f32.ceil(v.measure_text(text, f)) + 1.0 }, .Fixed { pt: 20.0 }, v.style(ui.Style { font: f, color: .Some(ink) }))
+}
+
+fn question_keys(mut v: ui.View<Msg>, keys: [Key], x: f32, y: f32) {
+    v.row("keys", ui.Box { w: .Hug, gap: 6.0, pad: ui.Insets { left: std.f32.max(x, 0.0), top: y } }) { mut v =>
+        for k in keys { look.word_button(mut v, k.name, k.words, k.words) { by => .Press { button: k.button, by } } }
+    }
+}
+
+/// Where a key of a question is, to give it the keyboard.
+fn question_key(a: App, name: str) -> ui.Id {
+    let root = ui.key("root")
+    if look.sizes(a.w(), a.h()).wide { root.child("editor").child("foot").child("it").child("keys").child(name) } else { root.child("asks").child("keys").child(name) }
+}
+
+priv const DEEDS: [(str, str, look.Icon, Act); 9] = [
+    ("trim", "Trim", .Trim, .Trim), ("copy", "Copy", .Copy, .Copy), ("paste", "Paste", .Paste, .Paste), ("delete", "Delete", .Delete, .Delete)
+    ("normalize", "Normalize", .Normalize, .Normalize), ("in", "Fade in", .FadeIn, .FadeIn), ("out", "Fade out", .FadeOut, .FadeOut)
+    ("undo", "Undo", .Undo, .Undo), ("redo", "Redo", .Redo, .Redo)
+]
+
+/// What can be done, below the panel: words in the wide window, icons in the narrow one.
+fn editor_keys(a: App, mut v: ui.View<Msg>, wide: bool, w: f32) {
+    let busy = a.ed.saving is .Some(_)
+    if !wide && (busy || a.ed.asks != .Nothing) { return narrow_question(a, mut v, w) }
+    let at = a.here()
+    v.row(if wide { "words" } else { "icons" }, ui.Box { h: .Fixed { pt: (if wide { look.WORD_KEY_H } else { ICON_KEY_H }) + look.KEY_SIDE }, gap: if wide { 5.0 } else { 4.0 } }) { mut v =>
+        for i in 0..DEEDS.len() {
+            let (key, words, icon, act) = DEEDS[i]
+            // Three groups.
+            if i == 4 || i == 7 { v.spacer("group ${i}", .Fixed { pt: if wide { 7.0 } else { 6.0 } }, .Fixed { pt: 1.0 }) }
+            deed(mut v, wide, key, words, words, icon, a.ed.why == "" && a.ed.cut.can(act, at), .Act { act })
+        }
+        v.space()
+        deed(mut v, wide, "save", "Save", "Save", .Save, a.ed.why == "", .SaveEdit)
+        deed(mut v, wide, "done", "Done", "Close the editor", .Done, true, .Edit)
+    }
+}
+
+priv const ICON_KEY_H: f32 = 28.0
+/// So much lower the panel is in the narrow window, for the keys below it.
+pub const NARROW_KEYS: f32 = 35.0
+
+fn deed(mut v: ui.View<Msg>, wide: bool, key: str, words: str, label: str, icon: look.Icon, on: bool, button: Button) {
+    if wide {
+        let w = look.tight_key_w(mut v, words)
+        if on { look.word_key(mut v, key, words, label, w, look.WORD_KEY_H, .None) { by => .Press { button, by } } } else { look.off_key(mut v, key, words, label, w, look.WORD_KEY_H, .Press { button, by: .Pointer }) }
+    } else if on { look.icon_button(mut v, key, label, icon, 20.0, 38.0, ICON_KEY_H, .None) { by => .Press { button, by } } } else { look.off_icon(mut v, key, label, icon, 20.0, 38.0, ICON_KEY_H, .Press { button, by: .Pointer }) }
+}
+
+/// The narrow window has no strip: what is asked, and how the saving goes, stands where the keys were.
+fn narrow_question(a: App, mut v: ui.View<Msg>, w: f32) {
+    let it = a.words()
+    let f = look.font(look.PLAIN, 15.0)
+    let wide = [look.word_key_w(mut v, k.words) for k in it.keys]
+    let keys_w = wide.fold(0.0f32, |n, x| n + x + 6.0)
+    let text = if it.done is .Some(d) { "${(d * 100.0).to_u64()}% ${it.text}" } else { it.text.clone() }
+    let fits = look.fit(mut v, text, f, w - keys_w - 8.0)
+    v.stack("asks", ui.Box { h: .Fixed { pt: look.WORD_KEY_H + look.KEY_SIDE } }) { mut v =>
+        v.text_box("text", fits, .Fixed { pt: w - keys_w }, .Fixed { pt: look.WORD_KEY_H }, v.style(ui.Style { font: f, color: .Some(look.ink()) }))
+        v.describe_live_polite()
+        question_keys(mut v, it.keys, w - keys_w + 6.0, 0.0)
+    }
+}
+
+/// The keyboard, while the editor is open.
+fn editor_strokes(a: App, mut v: ui.View<Msg>) {
+    let plain = ui.Mods {}
+    let shift = ui.Mods { shift: true }
+    let cmd = ui.Mods { cmd: true }  // Ctrl on Linux and Windows
+    for (key, stroke) in [
+        (ui.KeyIn.Up, Stroke.Zoom { by: NEARER, around: .None }), (.Down, .Zoom { by: 1.0 / NEARER, around: .None })
+        (.PageUp, .Page { on: false }), (.PageDown, .Page { on: true }), (.Home, .Edge { end: false }), (.End, .Edge { end: true })
+    ] { v.key(key, plain, .Edit { stroke }) }
+    v.key(.Left, shift, .Edit { stroke: .Widen { points: -1.0 } })
+    v.key(.Right, shift, .Edit { stroke: .Widen { points: 1.0 } })
+    // On many keyboards these two need Alt, and Windows calls its right Alt key Ctrl and Alt.
+    for mods in [plain, ui.Mods { opt: true }, ui.Mods { opt: true, cmd: true }] {
+        v.key(.Char { ch: '[' }, mods, .Edit { stroke: .Begins })
+        v.key(.Char { ch: ']' }, mods, .Edit { stroke: .Ends })
+    }
+    v.key(.Enter, plain, .Press { button: .Hear, by: .Key })
+    v.key(.Delete, plain, act_key(.Delete))
+    v.key(.Backspace, plain, act_key(.Delete))
+    v.key(.Left, cmd, act_key(.FadeIn))
+    v.key(.Right, cmd, act_key(.FadeOut))
+    for up in [0u32, 32] {
+        v.key(.Char { ch: 'a' - up }, cmd, .Edit { stroke: .All })
+        for (ch, act) in [(116u32, Act.Trim), ('c', .Copy), ('x', .Cut), ('v', .Paste), ('n', .Normalize), ('z', .Undo), ('y', .Redo)] { v.key(.Char { ch: ch - up }, cmd, act_key(act)) }
+        v.key(.Char { ch: 'z' - up }, ui.Mods { cmd: true, shift: true }, act_key(.Redo))
+        v.key(.Char { ch: 's' - up }, cmd, .Press { button: .SaveEdit, by: .Key })
+    }
+}
+
+fn act_key(act: Act) -> Msg { .Press { button: .Act { act }, by: .Key } }
+
+/// What the keeper still has to write before Earshine ends.
+fn Editor.last_keeps(e: Editor) -> Vec<Keep> {
+    let out = e.keeps.clone()
+    if !e.swaps() && (e.due || e.keep_left > 0) { out.push(.Edits { it: e.kept.clone() }) }
+    out
+}

@@ -1,0 +1,338 @@
+/// An edited song: a list of pieces of files. The files themselves are only read, and undo is the list before.
+/// Places count frames at the edit's rate, which is that of its song. A range `a`, `b` ends before `b`.
+namespace core
+
+/// Part of a fade over `all` frames, from its frame `at` on. A cut through a fade only changes these numbers.
+@derive(Copy, Eq, Show)
+pub struct Fade { pub at: u64, pub all: u64, pub out: bool }
+
+/// A stretch of `file`, and what is done to it.
+@derive(Eq, Show)
+pub struct Piece {
+    pub file: u64
+    pub from: u64
+    pub len: u64
+    pub gain: f32 = 1.0
+    pub fades: Vec<Fade> = []
+}
+
+/// `frames` counts at the edit's rate, whatever the file's own is.
+@derive(Eq, Show)
+pub struct File { pub path: str, pub frames: u64 }
+
+/// What an edit is now: all that is needed to play, draw or save it. File 0 is the song that is edited.
+@derive(Eq, Show)
+pub struct Take { pub rate: u32, pub files: Vec<File>, pub pieces: Vec<Piece> }
+
+/// Frames from `at` on were replaced: `gone` of them by `came`.
+@derive(Copy, Eq, Show)
+priv struct Move { at: u64, gone: u64, came: u64 }
+
+/// What a change did to places. `over`: everything is as in the file again.
+@derive(Eq, Show)
+priv struct Change { moves: Vec<Move>, over: bool = false }
+
+/// The edit on the other side of a change.
+@derive(Eq, Show)
+priv struct Step { take: Take, picked: Option<(u64, u64)>, change: Change }
+
+@derive(Eq, Show)
+priv enum Last { Nothing, Done, Undone }
+
+@derive(Eq, Show)
+pub struct Edit {
+    priv now: Take
+    priv before: Vec<Step> = []
+    priv after: Vec<Step> = []
+    priv last: Last = .Nothing
+    /// The selection. A change takes it away, and undo brings it back.
+    pub picked: Option<(u64, u64)> = .None
+}
+
+priv const STEPS: u64 = 200
+/// So many pieces in all the steps together: some 20 MB.
+priv const KEPT: u64 = 200000
+priv const PIECES: u64 = 10000
+priv const HOURS: u64 = 24
+
+/// How loud frame `i` of this fade is. A fade in begins with 0, a fade out ends with it.
+pub fn Fade.level(f: Fade, i: u64) -> f64 {
+    let k = if f.out { f.all - 1 - f.at - i } else { f.at + i }
+    0.5 - 0.5 * std.f64.cos(std.f64.PI * k.to_f64() / f.all.to_f64())
+}
+
+/// How loud frame `i` of this piece is; 1 is as in the file.
+pub fn Piece.level(p: Piece, i: u64) -> f64 {
+    let l = p.gain.to_f64()
+    for f in p.fades { l *= f.level(i) }
+    l
+}
+
+/// `len` frames of it from its frame `at` on.
+pub fn Piece.part(p: Piece, at: u64, len: u64) -> Piece {
+    Piece { file: p.file, from: p.from + at, len, gain: p.gain, fades: [Fade { at: f.at + at, all: f.all, out: f.out } for f in p.fades] }
+}
+
+/// Whether `next` goes on exactly where `p` ends, as if there were no cut.
+pub fn Piece.goes_on(p: Piece, next: Piece) -> bool {
+    if p.file != next.file || p.from + p.len != next.from || p.gain != next.gain || p.fades.len() != next.fades.len() { return false }
+    for i in 0..p.fades.len() {
+        let (a, b) = (p.fades[i], next.fades[i])
+        if a.at + p.len != b.at || a.all != b.all || a.out != b.out { return false }
+    }
+    true
+}
+
+pub fn Take.len(t: Take) -> u64 { t.pieces.fold(0u64, |n, p| n + p.len) }
+
+/// Only the frames from `a` to `b`.
+pub fn Take.part(t: Take, a: u64, b: u64) -> Take {
+    Take { rate: t.rate, files: t.files.clone(), pieces: between(t.pieces, a, b) }
+}
+
+/// Without the files that no piece is from any more. The first one is the song itself and stays.
+pub fn Take.used(t: Take) -> Take {
+    let out = Take { rate: t.rate, files: [], pieces: t.pieces.clone() }
+    let place: Vec<u64> = []
+    for i in 0..t.files.len() {
+        place.push(out.files.len())
+        if i == 0 || t.pieces.any(|p| p.file == i) { out.files.push(t.files[i].clone()) }
+    }
+    for p in mut out.pieces { p.file = place[p.file] }
+    out
+}
+
+pub fn Edit.of(path: str, rate: u32, frames: u64) -> Edit {
+    Edit { now: Take { rate, files: [File { path: path.clone(), frames }], pieces: [Piece { file: 0, from: 0, len: frames }] } }
+}
+
+/// An edit as it was kept, if it makes sense.
+pub fn Edit.from(move t: Take) -> Option<Edit> {
+    if t.rate == 0 || t.files.len() == 0 || t.pieces.len() == 0 || t.pieces.len() > PIECES { return .None }
+    let all: u64 = 0
+    for p in t.pieces {
+        if p.file >= t.files.len() || p.len == 0 { return .None }
+        let frames = t.files[p.file].frames
+        if p.from > frames || p.len > frames - p.from || !(p.gain > 0.0) || !std.f32.is_finite(p.gain) { return .None }
+        for f in p.fades { if f.at > f.all || p.len > f.all - f.at { return .None } }
+        all += p.len
+        if all > longest(t.rate) { return .None }
+    }
+    .Some(Edit { now: move t })
+}
+
+pub fn Edit.take(e: Edit) -> Take { e.now.clone() }
+pub fn Edit.rate(e: Edit) -> u32 { e.now.rate }
+pub fn Edit.len(e: Edit) -> u64 { e.now.len() }
+pub fn Edit.can_undo(e: Edit) -> bool { e.before.len() > 0 }
+pub fn Edit.can_redo(e: Edit) -> bool { e.after.len() > 0 }
+
+/// False while it is the plain file.
+pub fn Edit.changed(e: Edit) -> bool { e.now.pieces != plain(e.now) }
+
+priv fn plain(t: Take) -> Vec<Piece> { [Piece { file: 0, from: 0, len: t.files[0].frames }] }
+priv fn longest(rate: u32) -> u64 { rate.to_u64() * 3600 * HOURS }
+
+/// The pieces between two places, the first and the last one cut where that is.
+priv fn between(pieces: [Piece], a: u64, b: u64) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let at: u64 = 0
+    for p in pieces {
+        let from = std.num.max<u64>(a, at)
+        let to = std.num.min<u64>(b, at + p.len)
+        if from < to { out.push(p.part(from - at, to - from)) }
+        at += p.len
+        if at >= b { break }
+    }
+    out
+}
+
+/// One list after the other, with pieces that go on exactly made one.
+priv fn joined(lists: [Vec<Piece>]) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for list in lists {
+        for p in list {
+            let n = out.len()
+            if n > 0 && out[n - 1].goes_on(p) { out[n - 1].len += p.len } else { out.push(p.clone()) }
+        }
+    }
+    out
+}
+
+// Each gives false, and changes nothing, when there is nothing to do or too much.
+
+pub fn Edit.delete(mut e: Edit, a: u64, b: u64) -> bool {
+    let n = e.len()
+    if a >= b || b > n || b - a == n { return false }
+    e.change(joined([between(e.now.pieces, 0, a), between(e.now.pieces, b, n)]), [Move { at: a, gone: b - a, came: 0 }])
+}
+
+/// Keeps only this range.
+pub fn Edit.trim(mut e: Edit, a: u64, b: u64) -> bool {
+    let n = e.len()
+    if a >= b || b > n || b - a == n { return false }
+    e.change(between(e.now.pieces, a, b), [Move { at: b, gone: n - b, came: 0 }, Move { at: 0, gone: a, came: 0 }])
+}
+
+pub fn Edit.part(e: Edit, a: u64, b: u64) -> Take { e.now.part(a, b) }
+
+/// Puts `what` in place of this range, or in at `a` when both are equal.
+pub fn Edit.paste(mut e: Edit, a: u64, b: u64, what: Take) -> bool {
+    let n = e.len()
+    if a > b || b > n || what.pieces.len() == 0 { return false }
+    let files = e.now.files.clone()
+    let came: Vec<Piece> = []
+    for p in what.pieces {
+        let path = what.files[p.file].path.clone()
+        let file = files.len()
+        for i in 0..files.len() { if files[i].path == path { file = i; break } }
+        if file == files.len() { files.push(File { path, frames: nearest(what.files[p.file].frames, what.rate, e.now.rate) }) }
+        let q = p.at_rate(what.rate, e.now.rate, files[file].frames)
+        if q.len > 0 { came.push(Piece { file, from: q.from, len: q.len, gain: q.gain, fades: q.fades.clone() }) }
+    }
+    let len = came.fold(0u64, |n, p| n + p.len)
+    if len == 0 { return false }
+    let old = std.mem.replace(mut e.now.files, files)
+    let done = e.change(joined([between(e.now.pieces, 0, a), came, between(e.now.pieces, b, n)]), [Move { at: a, gone: b - a, came: len }])
+    if !done { e.now.files = old } else { e.before[e.before.len() - 1].take.files = old }
+    done
+}
+
+/// A place at another rate, to the nearest frame.
+priv fn nearest(at: u64, from: u32, to: u32) -> u64 { if from == to { at } else { (at * to.to_u64() + from.to_u64() / 2) / from.to_u64() } }
+
+/// Both ends are rounded, not the length, so that pieces that went on exactly still do.
+priv fn Piece.at_rate(p: Piece, was: u32, is: u32, frames: u64) -> Piece {
+    if was == is { return p.clone() }
+    let from = nearest(p.from, was, is)
+    let to = std.num.min<u64>(nearest(p.from + p.len, was, is), frames)
+    if to <= from { return Piece { file: p.file, from, len: 0 } }
+    let fades: Vec<Fade> = []
+    for f in p.fades {
+        let at = nearest(f.at, was, is)
+        fades.push(Fade { at, all: std.num.max<u64>(nearest(f.all, was, is), at + to - from), out: f.out })
+    }
+    Piece { file: p.file, from, len: to - from, gain: p.gain, fades }
+}
+
+/// Multiplies how loud it is.
+pub fn Edit.louder(mut e: Edit, a: u64, b: u64, by: f32) -> bool {
+    if !(by > 0.0) || !std.f32.is_finite(by) || by == 1.0 { return false }
+    e.touch(a, b) { mut p, _ => p.gain *= by }
+}
+
+/// Lets it come from nothing, or go `out` to nothing.
+pub fn Edit.fade(mut e: Edit, a: u64, b: u64, out: bool) -> bool {
+    if a >= b { return false }
+    e.touch(a, b) { mut p, at => p.fades.push(Fade { at, all: b - a, out }) }
+}
+
+/// Does something to each piece of a range, which is told where in the range it begins.
+priv fn Edit.touch(mut e: Edit, a: u64, b: u64, what: |mut Piece, u64| -> ()) -> bool {
+    let n = e.len()
+    if a >= b || b > n { return false }
+    let mine = between(e.now.pieces, a, b)
+    let at: u64 = 0
+    for p in mut mine {
+        what(mut p, at)
+        at += p.len
+    }
+    e.change(joined([between(e.now.pieces, 0, a), mine, between(e.now.pieces, b, n)]), [])
+}
+
+/// The plain file again. This can be undone, too.
+pub fn Edit.start_over(mut e: Edit) -> bool {
+    if !e.changed() { return false }
+    let done = e.change(plain(e.now), [])
+    if done { e.before[e.before.len() - 1].change.over = true }
+    done
+}
+
+priv fn Edit.change(mut e: Edit, move pieces: Vec<Piece>, move moves: Vec<Move>) -> bool {
+    if pieces.len() > PIECES || pieces.fold(0u64, |n, p| n + p.len) > longest(e.now.rate) { return false }
+    let was = e.now.clone()
+    e.now.pieces = move pieces
+    e.before.push(Step { take: was, picked: e.picked, change: Change { moves: move moves } })
+    e.after = []
+    e.picked = .None
+    e.last = .Done
+    let first: u64 = if e.before.len() > STEPS { 1 } else { 0 }
+    let kept = e.before.fold(0u64, |n, s| n + s.take.pieces.len())
+    while first + 1 < e.before.len() && kept > KEPT {
+        kept -= e.before[first].take.pieces.len()
+        first += 1
+    }
+    if first > 0 { e.before = e.before[first..e.before.len()].to_vec() }
+    true
+}
+
+pub fn Edit.undo(mut e: Edit) -> bool {
+    let s = e.before.pop() catch { _ => return false }
+    e.after.push(Step { take: std.mem.replace(mut e.now, s.take.clone()), picked: e.picked, change: s.change.clone() })
+    e.picked = s.picked
+    e.last = .Undone
+    true
+}
+
+pub fn Edit.redo(mut e: Edit) -> bool {
+    let s = e.after.pop() catch { _ => return false }
+    e.before.push(Step { take: std.mem.replace(mut e.now, s.take.clone()), picked: e.picked, change: s.change.clone() })
+    e.picked = s.picked
+    e.last = .Done
+    true
+}
+
+/// Where the last change, undo or redo moved a place.
+pub fn Edit.follow(e: Edit, at: u64) -> u64 {
+    let to = at
+    match e.last {
+        .Nothing => ()
+        .Done => {
+            let s = e.before[e.before.len() - 1]
+            if s.change.over { return to_file(s.take, at) }
+            for m in s.change.moves { to = moved(to, m.at, m.gone, m.came) }
+        }
+        .Undone => {
+            let c = e.after[e.after.len() - 1].change
+            if c.over { return e.from_file(at) }
+            for i in 0..c.moves.len() {
+                let m = c.moves[c.moves.len() - 1 - i]
+                to = moved(to, m.at, m.came, m.gone)
+            }
+        }
+    }
+    to
+}
+
+priv fn moved(to: u64, at: u64, gone: u64, came: u64) -> u64 {
+    if to < at { to } else if to - at >= gone { to - gone + came } else { at + std.num.min<u64>(to - at, came) }
+}
+
+/// The place in the song's own file that is heard at `at`. In what came from elsewhere: where the song was left.
+pub fn Edit.to_file(e: Edit, at: u64) -> u64 { to_file(e.now, at) }
+
+priv fn to_file(t: Take, at: u64) -> u64 {
+    let left: u64 = 0
+    let start: u64 = 0
+    for p in t.pieces {
+        if at < start + p.len { return if p.file == 0 { p.from + (at - start) } else { left } }
+        if p.file == 0 { left = p.from + p.len }
+        start += p.len
+    }
+    left
+}
+
+/// Where in the edit a place of the song's own file is heard first. Of what was deleted: where it was.
+pub fn Edit.from_file(e: Edit, at: u64) -> u64 {
+    let start: u64 = 0
+    let near: u64 = 0   // the place after the last piece that ends before `at`
+    let end: u64 = 0
+    for p in e.now.pieces {
+        if p.file == 0 {
+            if at >= p.from && at < p.from + p.len { return start + (at - p.from) }
+            if p.from + p.len <= at && p.from + p.len > end { end = p.from + p.len; near = start + p.len }
+        }
+        start += p.len
+    }
+    near
+}

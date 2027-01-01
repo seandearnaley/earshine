@@ -262,9 +262,13 @@ pub struct Row {
     pub selected: bool = false
     /// It cannot be played. `artist` says why, and gets as much room as that needs.
     pub wrong: bool = false
+    /// There is an edit of it that is not heard from the list.
+    pub edited: bool = false
     /// All of it in words, for a screen reader.
     pub told: str = ""
 }
+
+priv const EDITED_W: f32 = 54.0
 
 pub fn row<Msg>(mut v: ui.View<Msg>, ix: u64, r: Row, w: f32) {
     let h = ROW.to_f32()
@@ -276,6 +280,7 @@ pub fn row<Msg>(mut v: ui.View<Msg>, ix: u64, r: Row, w: f32) {
     let strong = font(STRONG, 15.5)
     let plain = font(PLAIN, 15.5)
     if r.length == "" { artist_w += LENGTH_W }
+    if r.edited { artist_w -= EDITED_W }
     if r.wrong {
         let more = std.num.max<f32>(0.0, std.f32.ceil(v.measure_text(r.artist, plain)) + 14.0 - artist_w)
         title_w -= more
@@ -301,6 +306,10 @@ pub fn row<Msg>(mut v: ui.View<Msg>, ix: u64, r: Row, w: f32) {
         v.decorative()
         v.text_box("artist", artist, .Fixed { pt: artist_w }, .Fixed { pt: h }, v.style(ui.Style { font: plain, color: .Some(side) }))
         v.decorative()
+        if r.edited {
+            v.text_box("edited", "Edited", .Fixed { pt: EDITED_W }, .Fixed { pt: h }, v.style(ui.Style { font: font(PLAIN, 13.0), color: .Some(side) }))
+            v.decorative()
+        }
         if r.length != "" {
             v.text_box("length", r.length, .Fixed { pt: LENGTH_W }, .Fixed { pt: h }, v.style(ui.Style { font: plain, color: .Some(side), text_align: .Some(.Right) }))
             v.decorative()

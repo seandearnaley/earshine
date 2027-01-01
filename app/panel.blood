@@ -22,6 +22,7 @@ fn App.show_settings(mut a: App) {
     a.eyes.leave()
     if a.picture() == .None { a.eyes.want() }
     a.panel.open = a.eyes.shown() is .Some(_)
+    if a.panel.open { a.hide_editor() }
     let _ = a.list.on(.Cancel, a.player.list.ids())
     if a.panel.open { a.aloud = "Settings of ${a.visual_name()}" }
 }

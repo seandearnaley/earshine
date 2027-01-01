@@ -85,10 +85,10 @@ pub fn parse(args: [str]) -> Options {
                 for one in args[i].split(",") {
                     let parts = one.split(":")
                     let at = number(parts, 0)
-                    if parts.len() == 2 && at >= 0.0 && parts[1].len == 1 && "fwxlctnekjm".contains(parts[1]) { o.presses.push((at, parts[1].clone())) } else { ok = false }
+                    if parts.len() == 2 && at >= 0.0 && parts[1].len == 1 && "fwxlctnekjmqabdvgiouyzhsr".contains(parts[1]) { o.presses.push((at, parts[1].clone())) } else { ok = false }
                 }
             }
-            if !ok { o.wrong = "--press needs seconds, a colon and a key (f, w, x, l, c, t, n, e, k, j, m), with commas between." }
+            if !ok { o.wrong = "--press needs seconds, a colon and one of the letters fwxlctnekjm or qabdvgiouyzhsr, with commas between." }
             i += 1
         } else {
             o.wrong = "There is no option ${a}."
@@ -156,9 +156,9 @@ test "a visual can be tried" {
 }
 
 test "keys can be pressed at set times" {
-    assert parse(["--press", "2:f,3.5:e,4:k,5:n,6:j,7:t,8:m"]).presses == [(2.0, "f"), (3.5, "e"), (4.0, "k"), (5.0, "n"), (6.0, "j"), (7.0, "t"), (8.0, "m")]
+    assert parse(["--press", "2:f,3.5:q,4:k,5:n,6:j,7:t,8:m"]).presses == [(2.0, "f"), (3.5, "q"), (4.0, "k"), (5.0, "n"), (6.0, "j"), (7.0, "t"), (8.0, "m")]
     assert parse([]).presses.is_empty()
-    let why = "--press needs seconds, a colon and a key (f, w, x, l, c, t, n, e, k, j, m), with commas between."
+    let why = "--press needs seconds, a colon and one of the letters fwxlctnekjm or qabdvgiouyzhsr, with commas between."
     assert parse(["--press"]).wrong == why
-    for bad in ["f", "x:f", "2:z", "2:f,"] { assert parse(["--press", bad.clone()]).wrong == why }
+    for bad in ["f", "x:f", "2:p", "2:f,"] { assert parse(["--press", bad.clone()]).wrong == why }
 }

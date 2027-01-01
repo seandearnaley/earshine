@@ -1,0 +1,272 @@
+/// What a waveform shows: the lowest and highest points of a whole file, and of any edit made from it.
+namespace sound
+
+priv const STEPS: u64 = 1048576
+priv const FULL: f32 = 32767.0
+
+/// The lowest and the highest point of both sides in every `step` frames of a file, as far as it was read.
+@derive(Eq)
+pub struct Wave {
+    pub path: str
+    pub rate: u32            // the file's own, as everything here
+    pub step: u64 = 256
+    pub frames: u64 = 0
+    /// The file says that it is longer: something is missing, or the disk does not give it.
+    pub short: bool = false
+    priv points: Vec<i16> = []
+    priv low: f32 = 0.0      // of the step that is not full yet
+    priv high: f32 = 0.0
+    priv most: u64 = STEPS   // never more steps than this: 4 MB
+}
+
+@derive(Eq, Show)
+pub enum Look {
+    /// The whole file.
+    All { path: str }
+    /// What an edit sounds like from frame `from` on: for a look closer than a step.
+    Near { number: u64, take: core.Take, from: u64, frames: u64 }
+    /// The highest point of a part of an edit.
+    Peak { number: u64, take: core.Take, from: u64, to: u64 }
+    /// Closes the file being read and forgets what was asked, for the file is about to be replaced.
+    LetGo
+    Stop
+}
+
+pub enum Seen {
+    /// At most ten a second. `done` goes to 1.
+    Part { wave: Wave, done: f64 }
+    Near { number: u64, from: u64, stereo: Vec<f32> }
+    Peak { number: u64, peak: f32 }
+    Failed { path: str, why: str }
+    Free
+}
+
+/// `frames` is how long the file says it is, or 0.
+pub fn Wave.new(path: str, rate: u32, frames: u64) -> Wave {
+    let w = Wave { path: path.clone(), rate }
+    while frames / w.step >= w.most { w.step *= 2 }
+    w
+}
+
+pub fn Wave.steps(w: Wave) -> u64 { w.points.len() / 2 }
+
+pub fn Wave.add(mut w: Wave, stereo: [f32]) {
+    let frames = stereo.len() / 2
+    let i: u64 = 0
+    while i < frames {
+        let n = std.num.min<u64>(frames - i, w.step - w.frames % w.step)
+        for v in stereo[i * 2..(i + n) * 2] {
+            if v < w.low { w.low = v }
+            if v > w.high { w.high = v }
+        }
+        i += n
+        w.frames += n
+        if w.frames % w.step == 0 { w.put() }
+    }
+}
+
+/// No more will come: the last step counts as it is.
+pub fn Wave.finish(mut w: Wave) { if w.frames % w.step != 0 { w.put() } }
+
+priv fn Wave.put(mut w: Wave) {
+    w.points.push(point(w.low))
+    w.points.push(point(w.high))
+    w.low = 0.0
+    w.high = 0.0
+    if w.points.len() / 2 < w.most { return }
+    let half: Vec<i16> = Vec.with_capacity(w.points.len())
+    for i in 0..w.points.len() / 4 {
+        half.push(std.num.min<i16>(w.points[i * 4], w.points[i * 4 + 2]))
+        half.push(std.num.max<i16>(w.points[i * 4 + 1], w.points[i * 4 + 3]))
+    }
+    w.points = move half
+    w.step *= 2
+}
+
+priv fn point(v: f32) -> i16 {
+    if v >= 1.0 { return 32767 }
+    if v <= -1.0 { return -32767 }
+    (v * FULL).to_i16()
+}
+
+/// The lowest and the highest point of each of `n` columns of `per` frames, from frame `from` on, with each piece's loudness
+/// and fades. Where nothing is known, or nothing is, the lowest is above the highest.
+pub fn columns(take: core.Take, waves: [Wave], from: f64, per: f64, n: u64) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = Vec.with_capacity(n)
+    // Which wave each file has.
+    let which: Vec<u64> = []
+    for f in take.files {
+        let k = waves.len()
+        for i in 0..waves.len() { if waves[i].path == f.path { k = i } }
+        which.push(k)
+    }
+    let len = take.len()
+    let (i, start) = (0u64, 0u64)   // the piece a column begins in, and where that begins
+    for c in 0..n {
+        let low: f32 = 1.0
+        let high: f32 = -1.0
+        let left = from + c.to_f64() * per
+        if left + per <= 0.0 || left >= len.to_f64() {
+            out.push((low, high))
+            continue
+        }
+        let a: u64 = if left > 0.0 { left.to_u64() } else { 0 }
+        let b = std.num.min<u64>(std.num.max<u64>(a + 1, (left + per).to_u64()), len)
+        while i + 1 < take.pieces.len() && start + take.pieces[i].len <= a {
+            start += take.pieces[i].len
+            i += 1
+        }
+        let (k, at) = (i, start)
+        while k < take.pieces.len() && at < b {
+            let l = take.pieces[k].len
+            let w = which[take.pieces[k].file]
+            if w < waves.len() {
+                let x = std.num.max<u64>(a, at) - at
+                let y = std.num.min<u64>(b, at + l) - at
+                add_column(mut low, mut high, take.pieces[k], waves[w], take.rate, x, y)
+            }
+            at += l
+            k += 1
+        }
+        out.push((low, high))
+    }
+    out
+}
+
+/// Takes frames `x` to `y` of a piece in. Within a fade in up to eight parts, for each is as loud as the fade is there.
+priv fn add_column(mut low: f32, mut high: f32, p: core.Piece, w: Wave, rate: u32, x: u64, y: u64) {
+    let parts: u64 = if p.fades.len() == 0 { 1 } else { std.num.min<u64>(8, y - x) }
+    for q in 0..parts {
+        let a = x + (y - x) * q / parts
+        let b = x + (y - x) * (q + 1) / parts
+        let (lo, hi) = (0i16, 0i16)
+        let first = own(p.from + a, rate, w.rate) / w.step
+        let last = std.num.min<u64>((own(p.from + b, rate, w.rate) + w.step - 1) / w.step, w.points.len() / 2)
+        if first >= last { continue }
+        for s in first..last {
+            if w.points[s * 2] < lo { lo = w.points[s * 2] }
+            if w.points[s * 2 + 1] > hi { hi = w.points[s * 2 + 1] }
+        }
+        let level = if p.fades.len() == 0 { p.gain } else { std.num.max<f64>(p.level(a), p.level(b - 1)).to_f32() }
+        // Above full level it is held there, as it is heard.
+        let (l, h) = (std.num.max<f32>(lo.to_f32() / FULL * level, -1.0), std.num.min<f32>(hi.to_f32() / FULL * level, 1.0))
+        if l < low { low = l }
+        if h > high { high = h }
+    }
+}
+
+priv fn own(at: u64, rate: u32, its: u32) -> u64 { if rate == its { at } else { at * its.to_u64() / rate.to_u64() } }
+
+/// What an edit asks for that is closer than a step: a few frames more, and no fade where they begin.
+priv fn near(take: core.Take, from: u64, frames: u64) -> Vec<f32> needs { Source } {
+    let r = Reel.open(take.clone())
+    r.seek(from)
+    let out: Vec<f32> = Vec.filled(frames * 2, 0.0)
+    let got: u64 = 0
+    while got < frames {
+        let n = r.read(mut out[got * 2..frames * 2])
+        if n == 0 { break }
+        got += n
+    }
+    r.close()
+    out.truncate(got * 2)
+    out
+}
+
+priv const PORTION: u64 = 16384
+
+/// A file being read from its beginning.
+priv struct Reader { src: u64, wave: Wave, frames: u64, told: u64 }
+
+/// A search for the highest point.
+priv struct Search { number: u64, reel: Reel, left: u64, peak: f32, path: str }
+
+/// Answers until `Stop`. Of each kind of question only the last one counts.
+pub fn look(asks: std.sync.Channel<Look>, news: std.sync.Channel<Seen>) needs { Out, Source, std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    let all: Vec<Reader> = []     // none or one
+    let search: Vec<Search> = []  // the same
+    defer { let_go(mut all, mut search) }
+    let buf: Vec<f32> = Vec.filled(PORTION * 2, 0.0)
+    loop {
+        let close: Option<(u64, core.Take, u64, u64)> = .None
+        let open: Option<str> = .None
+        let first: Option<Look> = if all.len() == 0 && search.len() == 0 { .Some(asks.recv() catch { _ => return }) } else { .None }
+        loop {
+            let ask = match move first { .Some(a) => a, .None => match asks.try_recv() { .Ok(a) => a, .Err(_) => break } }
+            first = .None
+            match ask {
+                .All { path } => open = .Some(path)
+                .Near { number, take, from, frames } => close = .Some((number, take, from, frames))
+                .Peak { number, take, from, to } => {
+                    for s in mut search { s.reel.close() }
+                    let path = take.files[0].path.clone()
+                    let s = Search { number, reel: Reel.open(take), left: to - from, peak: 0.0, path }
+                    s.reel.seek(from)
+                    search = []
+                    search.push(move s)
+                }
+                .LetGo => {
+                    let_go(mut all, mut search)
+                    open = .None
+                    close = .None
+                    say(news, .Free)
+                }
+                .Stop => return
+            }
+        }
+        if close is .Some((number, take, from, frames)) { say(news, .Near { number, from, stereo: near(take, from, frames) }) }
+        if open is .Some(path) {
+            for r in all { Source.close(r.src) }
+            all = []
+            let rate: u32 = 0
+            let frames: u64 = 0
+            let src = Source.open(std.bytes.of_str(path), mut rate, mut frames)
+            if src == 0 { say(news, .Failed { path, why: source_error() }) }
+            else { all.push(Reader { src, wave: Wave.new(path, rate, frames), frames, told: Out.now() }) }
+        }
+        if search.len() > 0 {
+            if search[0].go_on(mut buf) { continue }
+            let why = search[0].reel.why()
+            if why != "" { say(news, .Failed { path: search[0].path.clone(), why }) }
+            else { say(news, .Peak { number: search[0].number, peak: search[0].peak }) }
+            search[0].reel.close()
+            search = []
+        } else if all.len() > 0 {
+            let n = Source.read(all[0].src, mut buf)
+            all[0].wave.add(buf[0..n * 2])
+            if n == 0 {
+                all[0].wave.finish()
+                // More than a second less than the file says.
+                all[0].wave.short = all[0].wave.frames + all[0].wave.rate.to_u64() < all[0].frames
+                Source.close(all[0].src)
+                say(news, .Part { wave: all[0].wave.clone(), done: 1.0 })
+                all = []
+            } else if Out.now() - all[0].told > 100000000 {
+                all[0].told = Out.now()
+                let done = if all[0].frames > 0 { std.num.min<f64>(all[0].wave.frames.to_f64() / all[0].frames.to_f64(), 0.99) } else { 0.0 }
+                let _ = news.try_send(.Part { wave: all[0].wave.clone(), done })
+            }
+        }
+    }
+}
+
+priv fn let_go(mut all: Vec<Reader>, mut search: Vec<Search>) needs { Source } {
+    for r in all { Source.close(r.src) }
+    for s in mut search { s.reel.close() }
+    all = []
+    search = []
+}
+
+/// Waits when there is no room.
+priv fn say(news: std.sync.Channel<Seen>, move s: Seen) needs { std.tasks.Tasks } { let _ = news.send(move s) }
+
+/// Looks at the next portion. False at the end.
+priv fn Search.go_on(mut s: Search, mut buf: [f32]) -> bool needs { Source } {
+    let n = s.reel.read(mut buf[0..std.num.min<u64>(s.left, PORTION) * 2])
+    for v in buf[0..n * 2] {
+        let size = if v < 0.0 { 0.0 - v } else { v }
+        if size > s.peak { s.peak = size }
+    }
+    s.left -= n
+    n > 0 && s.left > 0
+}

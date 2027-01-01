@@ -7,6 +7,8 @@ pub enum Ask {
     Find { round: u64, paths: Vec<str> }
     Read { id: u64, path: str }
     Cover { id: u64, path: str }
+    /// The size, time and kind of these files, for the edit of the song at `path`.
+    Weigh { path: str, files: Vec<str> }
     /// Forget everything that is still to be found.
     Stop
 }
@@ -26,6 +28,9 @@ pub enum Found {
     Written { name: str }
     /// The session or a playlist file could not be saved.
     Unsaved { why: str }
+    Weighed { path: str, files: Vec<Weight> }
+    /// The song at `path` was replaced by its edit, or `why` not. `noted`: the next start tries again.
+    Replaced { path: str, why: str, noted: bool }
 }
 
 /// Twice the biggest cover on the glass, for screens with two dots to a point.
@@ -147,7 +152,7 @@ fn Search.named(mut s: Search, path: str) needs { std.sys.Fs } {
 }
 
 fn Search.folder(mut s: Search, path: str, depth: u64) needs { std.sys.Fs } {
-    if depth > DEEPEST || !s.seen.insert(place_of(path)) { return }
+    if depth > DEEPEST || !s.seen.insert(sound.place_of(path)) { return }
     let all = std.sys.Fs.list_lossless(path) catch { _ => {
         s.shut += 1
         return
@@ -174,12 +179,6 @@ fn is_folder(path: str) -> bool needs { std.sys.Fs } {
     st.kind == .Dir
 }
 
-/// The same for every way that leads to a folder.
-fn place_of(path: str) -> str needs { std.sys.Fs } {
-    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return path.clone() }
-    if st.inode != 0 { "${st.dev} ${st.inode} ${st.inode_hi}" } else { std.sys.Fs.resolve(path) ?? path.clone() }
-}
-
 fn ending(path: str) -> str { std.text.ascii_lower_str(std.path.extension_in(std.path.host_flavor(), path) ?? "") }
 
 fn is_music(path: str) -> bool {
@@ -204,6 +203,15 @@ fn answer_to(a: Ask) -> Found needs { std.sys.Fs } {
         .Cover { id, path } => {
             let (rgba, side) = square((tags.cover(path) ?? .None) ?? [])
             .Cover { id, rgba, side }
+        }
+        .Weigh { path, files } => {
+            let out: Vec<Weight> = []
+            for f in files {
+                let stamp = sound.stamp_of(f)
+                let kind: Option<tags.Kind> = if stamp == .None { .None } else { try { .Some(tags.kind(f)?) } catch { _ => .None } }
+                out.push(Weight { path: f.clone(), stamp, kind })
+            }
+            .Weighed { path: path.clone(), files: out }
         }
         _ => .Done { round: 0, skipped: 0, shut: 0 }
     }

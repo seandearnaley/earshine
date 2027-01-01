@@ -13,6 +13,10 @@ pub enum Cmd {
     ThenStop { after: u64 }
     /// Moves within the track that is being heard.
     Seek { seconds: f64 }
+    /// Plays an edit now, from frame `from` on. It ends at `to`, as if it were cut there, and nothing follows it.
+    Edit { id: u64, take: core.Take, from: u64, to: u64 }
+    /// Lets go of the file being read, for it is about to be replaced. What is in the buffer plays on, and nothing follows.
+    LetGo
     Quit
 }
 
@@ -25,19 +29,23 @@ pub enum News {
     Wants { after: u64 }
     /// Sent when the last sample has been heard.
     Ended
+    /// No file is open any more, after `LetGo`.
+    Free
 }
 
 priv const BATCH: u64 = 2048
 
 @derive(Eq)
-priv struct Next { id: u64, path: str }
+/// A file, or with `take` an edit.
+priv struct Next { id: u64, path: str, take: Option<core.Take> = .None }
 
 /// A track with sound in the buffer. The feeder reads up to 1.4 s ahead, so there can be several.
-priv struct Track { at: u64, from: f64, id: u64, path: str, seconds: f64, told: bool }
+priv struct Track { at: u64, from: f64, id: u64, path: str, take: Option<core.Take>, seconds: f64, told: bool }
 
 priv struct Feeder {
     rate: u32
     src: u64 = 0      // the file being read, or 0
+    reel: Vec<Reel> = []  // or the edit: none or one
     src_rate: u32 = 0
     left: audio.MonoResampler
     right: audio.MonoResampler
@@ -66,7 +74,7 @@ pub fn feed(
     rate: u32,
 ) needs { Out, Source, std.tasks.Tasks } fails { std.tasks.Cancelled } {
     let f = Feeder { rate, left: audio.MonoResampler.new(rate, rate), right: audio.MonoResampler.new(rate, rate) }
-    defer { if f.src != 0 { Source.close(f.src) } }
+    defer { f.close() }
     loop {
         // Asking for a change forgets what was still to be heard, so note the place first.
         let heard = Out.heard(Out.now())
@@ -89,6 +97,19 @@ pub fn feed(
                 .Then { after, id, path } => f.follow(line, after, .Some(Next { id, path }), open is .Some(_))
                 .ThenStop { after } => f.follow(line, after, .None, open is .Some(_))
                 .Seek { seconds } => { seek = .Some(seconds) }
+                .Edit { id, take, from, to } => {
+                    let at = from.to_f64() / take.rate.to_f64()
+                    open = .Some((Next { id, path: "", take: .Some(take.part(0, to)) }, at))
+                    seek = .None
+                    f.newest = .Some(id)
+                    f.nothing_more()
+                }
+                .LetGo => {
+                    open = .None
+                    f.close()
+                    f.nothing_more()
+                    f.say.push(.Free)
+                }
                 .Quit => return
             }
         }
@@ -105,6 +126,12 @@ pub fn feed(
         f.tell(news)
         if !f.push() || !f.more(line) { std.tasks.sleep(std.time.millis(5))? }
     }
+}
+
+priv fn Feeder.nothing_more(mut f: Feeder) {
+    f.coming = []
+    f.stop = true
+    f.asked = true
 }
 
 /// Asks at once, not when the track is heard: a track too short to start alone is heard only with what follows it.
@@ -174,7 +201,20 @@ priv fn Feeder.take_back(mut f: Feeder, line: std.sync.Mutex<Timeline>, k: u64) 
 priv fn Feeder.close(mut f: Feeder) needs { Source } {
     if f.src != 0 { Source.close(f.src) }
     f.src = 0
+    for r in mut f.reel { r.close() }
+    f.reel = []
 }
+
+priv fn Feeder.reading(f: Feeder) -> bool { f.src != 0 || f.reel.len() > 0 }
+
+/// The next frames of what is open; 0 at its end.
+priv fn Feeder.read(mut f: Feeder, mut buf: [f32]) -> u64 needs { Source } {
+    if f.reel.len() > 0 { return f.reel[0].read(mut buf) }
+    Source.read(f.src, mut buf)
+}
+
+/// Why an edit gives no more, if not because it is over.
+priv fn Feeder.trouble(f: Feeder) -> str { if f.reel.len() > 0 { f.reel[0].why() } else { "" } }
 
 /// Forgets everything not yet heard.
 priv fn Feeder.cut(mut f: Feeder, line: std.sync.Mutex<Timeline>) needs { Out } {
@@ -210,15 +250,27 @@ priv fn Feeder.tune(mut f: Feeder, src_rate: u32) {
 priv fn Feeder.start(mut f: Feeder, line: std.sync.Mutex<Timeline>, next: Next, at: f64, told: bool) needs { Source } {
     let rate: u32 = 0
     let frames: u64 = 0
-    f.src = Source.open(std.bytes.of_str(next.path), mut rate, mut frames)
-    if f.src == 0 {
+    if next.take is .Some(take) {
+        rate = take.rate
+        frames = take.len()
+        f.reel.push(Reel.open(take.clone()))
+    } else {
+        f.src = Source.open(std.bytes.of_str(next.path), mut rate, mut frames)
+    }
+    if !f.reading() {
         f.say.push(.Failed { id: next.id, why: source_error() })
         return
     }
     let from = f.go(at, rate, frames)
     // Some damaged files open well and then give nothing.
     let buf: Vec<f32> = Vec.filled(BATCH * 2, 0.0)
-    let n = Source.read(f.src, mut buf)
+    let n = f.read(mut buf)
+    let why = f.trouble()
+    if why != "" {
+        f.close()
+        f.say.push(.Failed { id: next.id, why })
+        return
+    }
     if n == 0 && from == 0.0 {
         f.close()
         f.say.push(.Failed { id: next.id, why: "There is no sound in this file." })
@@ -235,10 +287,17 @@ priv fn Feeder.start(mut f: Feeder, line: std.sync.Mutex<Timeline>, next: Next, 
     f.busy = true
     f.begin(line, next, from, frames.to_f64() / rate.to_f64(), told)
     if n > 0 { f.resample(buf, n) }
+    // The first pieces of an edit may come from many places, and each takes time to read.
+    while f.reel.len() > 0 && f.made < f.origin + f.rate.to_u64() / 4 && f.fill() {}
 }
 
 /// Moves the open file and returns the second it now stands at.
 priv fn Feeder.go(mut f: Feeder, at: f64, rate: u32, frames: u64) -> f64 needs { Source } {
+    if f.reel.len() > 0 {
+        let to = if at > 0.0 { std.num.min<u64>(std.f64.round(at * rate.to_f64()).to_u64(), f.reel[0].len()) } else { 0u64 }
+        f.reel[0].seek(to)
+        return to.to_f64() / rate.to_f64()
+    }
     if !(at > 0.0) { let _ = Source.seek(f.src, 0); return 0.0 }
     let frame = std.f64.round(at * rate.to_f64()).to_u64()
     if frames > 0 && frame > frames { frame = frames }
@@ -251,7 +310,7 @@ priv fn Feeder.begin(mut f: Feeder, line: std.sync.Mutex<Timeline>, next: Next, 
     let r = f.src_rate.to_u64()
     let at = f.origin + (f.taken * f.rate.to_u64() + r - 1) / r
     line.with { l => l.mark(at, next.id, from) }
-    f.tracks.push(Track { at, from, id: next.id, path: next.path.clone(), seconds, told })
+    f.tracks.push(Track { at, from, id: next.id, path: next.path.clone(), take: next.take.clone(), seconds, told })
 }
 
 /// Which of `tracks` is heard at position `heard`, and at which second.
@@ -268,15 +327,15 @@ priv fn Feeder.place(f: Feeder, heard: i64) -> Option<(u64, f64)> {
 /// Goes to a second of track `k`. The ones after it, already read ahead, will be read again.
 priv fn Feeder.move_to(mut f: Feeder, line: std.sync.Mutex<Timeline>, k: u64, seconds: f64) needs { Out, Source } {
     let coming: Vec<Next> = []
-    for i in k + 1..f.tracks.len() { coming.push(Next { id: f.tracks[i].id, path: f.tracks[i].path.clone() }) }
+    for i in k + 1..f.tracks.len() { coming.push(Next { id: f.tracks[i].id, path: f.tracks[i].path.clone(), take: f.tracks[i].take.clone() }) }
     for n in f.coming { coming.push(n.clone()) }
     f.coming = move coming
     let last = k + 1 == f.tracks.len()
-    let next = Next { id: f.tracks[k].id, path: f.tracks[k].path.clone() }
+    let next = Next { id: f.tracks[k].id, path: f.tracks[k].path.clone(), take: f.tracks[k].take.clone() }
     let length = f.tracks[k].seconds
     let told = f.tracks[k].told
     f.cut(line)
-    if last && f.src != 0 {
+    if last && f.reading() {
         let from = f.go(seconds, f.src_rate, std.f64.round(length * f.src_rate.to_f64()).to_u64())
         f.begin(line, next, from, length, told)
     } else {
@@ -309,12 +368,20 @@ priv fn Feeder.push(mut f: Feeder) -> bool needs { Out } {
     true
 }
 
+/// Reads the next batch. False when what is open was over, and then it is closed.
+priv fn Feeder.fill(mut f: Feeder) -> bool needs { Source } {
+    let buf: Vec<f32> = Vec.filled(BATCH * 2, 0.0)
+    let n = f.read(mut buf)
+    let why = f.trouble()
+    if n > 0 { f.resample(buf, n) } else { f.close() }
+    if n == 0 && why != "" { f.say.push(.Failed { id: f.tracks[f.tracks.len() - 1].id, why }) }
+    n > 0
+}
+
 /// Makes the next batch. False when there is nothing to do.
 priv fn Feeder.more(mut f: Feeder, line: std.sync.Mutex<Timeline>) -> bool needs { Source } {
-    if f.src != 0 {
-        let buf: Vec<f32> = Vec.filled(BATCH * 2, 0.0)
-        let n = Source.read(f.src, mut buf)
-        if n > 0 { f.resample(buf, n) } else { f.close() }
+    if f.reading() {
+        let _ = f.fill()
         return true
     }
     if f.coming.len() > 0 {

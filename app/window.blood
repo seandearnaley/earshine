@@ -71,18 +71,25 @@ pub enum Msg {
     Near { on: bool }
     /// Someone came to its small keys with Tab, or went on.
     Tabbed { on: bool }
+    /// In the editor.
+    Edit { stroke: Stroke }
+    /// What the editor is to show was read.
+    Looked { news: sound.Seen }
+    /// How the saving of a song goes.
+    Saving { news: sound.Saved }
 }
 
 /// `Enough` stops the finding of music. From `Full` on they are for the visual: `Small` leaves full screen, `Done` closes the
-/// settings, `Reveal` shows the visual's folder, and `Pick` is one of a setting's keys.
+/// settings, `Reveal` shows the visual's folder, and `Pick` is one of a setting's keys. From `Edit` on they are for the editor: `Edit`
+/// opens and closes it, `Hear` plays the selection, and `SaveEdit` asks how to save, which those after it answer.
 @derive(Copy, Eq, Show)
-pub enum Button { Previous, Play, Stop, Next, Shuffle, Repeat, Files, Folder, Save, Enough, Full, Own, Small, Another, Earlier, Visuals, Calm, Settings, Done, Reset, Reveal, Pick { row: u64, to: u64 } }
+pub enum Button { Previous, Play, Stop, Next, Shuffle, Repeat, Files, Folder, Save, Enough, Full, Own, Small, Another, Earlier, Visuals, Calm, Settings, Done, Reset, Reveal, Pick { row: u64, to: u64 }, Edit, Act { act: Act }, Hear, Closer, Further, SaveEdit, SaveCopy, Replace, Sure, NoSave, StopSaving }
 
 @derive(Copy, Eq, Show)
 pub enum Bar { Place, Volume }
 
 @derive(Copy, Eq, Show)
-pub enum Dialog { Files, Folder, Save }
+pub enum Dialog { Files, Folder, Save, Song }
 
 pub const TICKS_PER_SECOND: u64 = 20
 pub const MESSAGE_TICKS: u64 = 8 * TICKS_PER_SECOND
@@ -122,6 +129,9 @@ pub struct App {
     pub trials: Trials = Trials {}
     pub tune: Tune = Tune {}
     pub panel: Panel = Panel {}
+    pub ed: Editor = Editor.new(Edits {})
+    /// Dots to a point.
+    pub scale: f32 = 1.0
     /// Gets the keys with the next picture of the window.
     reach: Option<ui.Id> = .None
     /// Folders to show in the system's own windows.
@@ -183,7 +193,7 @@ pub struct Art {
 
 /// What was last drawn, as far as it changes by itself.
 @derive(Copy, Eq)
-struct Seen { changes: u64 = 0, second: u64 = 0, point: u64 = 0, output: bool = true }
+struct Seen { changes: u64 = 0, second: u64 = 0, point: u64 = 0, line: u64 = 0, output: bool = true }
 
 /// Files that are being found.
 struct Lookup {
@@ -240,7 +250,7 @@ pub fn App.resume(mut a: App) {
 /// What to remember.
 pub fn App.session(a: App) -> Session {
     let s = Session {
-        at: a.at, volume: a.volume, shuffle: a.player.order.shuffles(), repeat: a.player.order.repeats()
+        at: a.file_at(), volume: a.volume, shuffle: a.player.order.shuffles(), repeat: a.player.order.repeats()
         width: a.keep_w, height: a.keep_h, locked: a.locked
         visuals: a.eyes.on, visual: a.eyes.id.clone(), calm: a.eyes.calmed, own_w: a.eyes.w, own_h: a.eyes.h, own_at: a.eyes.at, settings: a.tune.kept.clone()
         own: (if a.eyes.spot == .Full { a.eyes.back } else { a.eyes.spot }) == .Own
@@ -271,12 +281,25 @@ fn App.say(mut a: App, text: str) {
 
 fn App.changed(mut a: App) { if a.save_left == 0 { a.save_left = SAVE_TICKS } }
 
-priv fn App.open(mut a: App, at: f64) {
+/// For the feeder. While a file is being replaced it must open none.
+fn App.tell(mut a: App, move c: sound.Cmd) { if !a.ed.swaps() { a.out.push(move c) } }
+
+/// Plays the current track from there, as the editor has it while that is open.
+fn App.open(mut a: App, at: f64) {
+    a.changed()
+    if a.ed.swaps() {
+        a.at = at  // it is opened afterwards
+        return
+    }
+    if a.plays_edit() {
+        let n = a.ed.cut.edit.len()
+        return a.play_cut(std.num.min<u64>(std.f64.round(at * a.ed.cut.edit.rate().to_f64()).to_u64(), n), n)
+    }
+    a.ed.plays_file()
     a.at = at
     a.going = false
     a.out.clear()  // an older choice no longer matters
     if a.player.open(at) is .Some(c) { a.out.push(move c) }
-    a.changed()
 }
 
 /// After the window or the list became longer or shorter.
@@ -300,13 +323,13 @@ priv fn App.enough(mut a: App) {
 }
 
 /// After any change to the list or the order.
-priv fn App.replan(mut a: App) {
+fn App.replan(mut a: App) {
     a.fit()
     a.player.order.sync(a.player.list.ids())
     a.unread = 0
     a.changed()
     let was = a.player.ended
-    if a.player.replan() is .Some(c) { a.out.push(move c) }
+    if a.player.replan() is .Some(c) { a.tell(move c) }
     a.settle(was)
 }
 
@@ -316,7 +339,7 @@ priv fn App.settle(mut a: App, was_ended: bool) {
         a.playing = false
         a.going = false
         // What could not be played stays where it was to begin.
-        if !a.player.stuck() { a.at = a.player.seconds }
+        if !a.player.stuck() { a.at = a.stopped_at() }
         a.changed()
     }
     if a.player.list.len() == 0 && !a.playing {
@@ -372,7 +395,7 @@ priv fn App.take(mut a: App, found: Found) {
             let t = a.player.list.get(id)
             if t.path == "" { return }
             // Playing a track tells its length exactly, and what is wrong with it.
-            let known = a.player.id_track() == id && a.player.seconds > 0.0 && !a.player.waiting
+            let known = a.player.id_track() == id && a.player.seconds > 0.0 && !a.player.waiting && !a.ed.hears
             let seconds = if known { a.player.seconds } else if info.seconds == 0.0 { t.info.seconds } else { info.seconds }
             // A file that cannot be read says nothing: what was known of it stays.
             let news = core.Info { seconds, ..(if state == .Ready { info.clone() } else { t.info.clone() }) }
@@ -389,6 +412,8 @@ priv fn App.take(mut a: App, found: Found) {
         }
         .Written { name } => a.say("Saved as ${name}.")
         .Unsaved { why } => a.say(why)
+        .Weighed { path, files } => a.take_weights(path, files)
+        .Replaced { path, why, noted } => a.replaced(path, why, noted)
     }
 }
 
@@ -430,7 +455,7 @@ priv fn App.look_for_cover(mut a: App) {
 pub fn App.stale(mut a: App) -> bool {
     let part = if a.player.seconds > 0.0 { a.at / a.player.seconds } else { 0.0 }
     let way = a.w() - look.sizes(a.w(), a.h()).edge * 2.0 - look.PLACE_KNOB.w
-    let now = Seen { changes: a.changes, second: a.at.to_u64(), point: (part * way.to_f64()).to_u64(), output: a.output }
+    let now = Seen { changes: a.changes, second: a.at.to_u64(), point: (part * way.to_f64()).to_u64(), line: a.line_at(), output: a.output }
     if now == a.seen { return false }
     a.seen = now
     true
@@ -467,7 +492,7 @@ priv fn App.look_again(mut a: App, state: core.State) {
     a.unread = 0
 }
 
-priv fn App.seek(mut a: App, to: f64) {
+fn App.seek(mut a: App, to: f64) {
     if a.player.seconds <= 0.0 { return }
     let at = std.f64.max(0.0, std.f64.min(to, a.player.seconds))
     a.changed()
@@ -476,7 +501,7 @@ priv fn App.seek(mut a: App, to: f64) {
         return
     }
     // The feeder only moves within what is being heard.
-    if a.player.waiting || a.player.moved() { return a.open(at) }
+    if a.ed.swaps() || a.ed.plays_part() || a.player.waiting || a.player.moved() { return a.open(at) }
     a.at = at
     a.going = true
     a.going_left = HOLD_TICKS
@@ -485,7 +510,7 @@ priv fn App.seek(mut a: App, to: f64) {
     if a.out.len() > 0 && a.out[a.out.len() - 1] is .Seek { .. } { let _ = a.out.pop() ?? .Quit }
     a.out.push(.Seek { seconds: a.at })
     // Since the end the list may have changed.
-    if was { if a.player.replan() is .Some(c) { a.out.push(move c) } }
+    if was { if a.player.replan() is .Some(c) { a.tell(move c) } }
 }
 
 priv fn App.set_volume(mut a: App, to: f64) {
@@ -495,8 +520,9 @@ priv fn App.set_volume(mut a: App, to: f64) {
 }
 
 priv fn App.hear(mut a: App, news: sound.News) {
+    if news is .Free { return a.let_go() }
     // An end that was sent before the last seek says nothing about the new place.
-    if news is .Ended && a.going && a.at < a.player.seconds - 1.0 { return }
+    if news is .Ended && (a.going && a.at < a.stopped_at() - 1.0 || a.ed.swaps()) { return }
     // While nothing plays, a missing drive must not carry the person through the list, away from their place.
     if news is .Wants { after } {
         if !a.playing && a.player.stuck() && after == a.player.newest() {
@@ -513,7 +539,7 @@ priv fn App.hear(mut a: App, news: sound.News) {
     let was = a.player.ended
     let before = a.player.id_now()
     a.player.message = ""
-    if a.player.hear(news) is .Some(c) { a.out.push(move c) }
+    if a.player.hear(news) is .Some(c) { a.tell(move c) }
     if again is .Some(state) { a.look_again(state) }
     if a.player.message != "" { a.say(a.player.message) }
     if a.player.id_now() != before {
@@ -550,6 +576,8 @@ pub fn on(mut a: App, m: Msg) {
     let asked = m is .Next || m is .Previous
     take(mut a, m)
     a.follow_visual()
+    a.follow_song(false)
+    a.look_close()
     // The list goes along with the music, unless the person looks at another part of it.
     if a.player.order.current() != was { a.eyes.name_left = NAME_TICKS }
     if a.player.order.current() != was && !a.list.held() { a.show_playing(asked, was) }
@@ -565,12 +593,13 @@ priv fn App.show_playing(mut a: App, asked: bool, was: Option<u64>) {
 
 fn take(mut a: App, m: Msg) {
     // These come all the time, and seldom change anything.
-    if !(m is .Tick || m is .Heard { .. } || m is .Size { .. } || m is .Near { .. } || m is .Place { .. } || m is .Hidden { .. }) { a.changes += 1 }
+    if !(m is .Tick || m is .Heard { .. } || m is .Size { .. } || m is .Near { .. } || m is .Place { .. } || m is .Hidden { .. } || m is .Edit { stroke: .Pass { .. } }) { a.changes += 1 }
     let shown = (a.eyes.keys_show(), a.strip(), a.eyes.said())
     defer { if (a.eyes.keys_show(), a.strip(), a.eyes.said()) != shown { a.changes += 1 } }
     match m {
         .Tick => {
             a.eyes.tick(a.playing)
+            a.ed.tick()
             a.trials.look(a.eyes)
             if a.message_left > 0 {
                 a.message_left -= 1
@@ -622,6 +651,7 @@ fn take(mut a: App, m: Msg) {
                 .Files => on(mut a, .Ask { dialog: .Files })
                 .Folder => on(mut a, .Ask { dialog: .Folder })
                 .Save => on(mut a, .Ask { dialog: .Save })
+                .Edit | .Act { .. } | .Hear | .Closer | .Further | .SaveEdit | .SaveCopy | .Replace | .Sure | .NoSave | .StopSaving => a.edit_button(button, by)
                 _ => a.look_at(button)
             }
         }
@@ -698,7 +728,7 @@ fn take(mut a: App, m: Msg) {
         .Toggle => {
             if a.player.now() == .None { return }
             a.playing = !a.playing
-            if a.playing && (a.player.ended || a.player.idle() || a.player.held) { a.open(if a.player.stuck() { a.at } else { 0.0 }) }
+            if a.playing && (a.player.ended || a.player.idle() || a.player.held) { a.open(if a.player.stuck() || a.ed.plays_part() { a.at } else { 0.0 }) }
             a.changed()
         }
         .Previous => {
@@ -721,15 +751,16 @@ fn take(mut a: App, m: Msg) {
             if a.going && a.going_left > 0 && (seconds < a.at - 0.05 || seconds > a.at + 1.0) { return }
             a.going = false
             a.at = seconds
+            if a.ed.cut.open && a.playing { a.ed.cut.follow(a.here()) }
         }
         .Add { paths, play } => a.find(paths, if play { .Yes } else { .No }, .End)
         .Found { found } => a.take(found)
         .Desk { event } => match event {
-            // While the settings are open there are no rows to drop it between.
-            .Hover { y, .. } => if !a.panel.open { a.hover(y) }
+            // While the settings or the editor are open there are no rows to drop it between.
+            .Hover { y, .. } => if a.lists() { a.hover(y) }
             .Leave => { let _ = a.list.on(.Away, a.player.list.ids()) }
             .Drop { paths, y, .. } => {
-                if !a.panel.open { a.hover(y) }
+                if a.lists() { a.hover(y) }
                 let at = a.list.landing ?? a.player.list.len()
                 let _ = a.list.on(.Away, a.player.list.ids())
                 a.find(in_order(paths), .IfNothing, if at >= a.player.list.len() { .End } else if at == 0 { .Start } else { .After(a.player.list.track(at - 1).id) })
@@ -737,7 +768,7 @@ fn take(mut a: App, m: Msg) {
             .Picked { paths } => {
                 let was = a.answering
                 a.answering = .None
-                if was == .Some(.Save) { if paths.len() > 0 { a.write_list(paths[0]) } } else { a.find(in_order(paths), .No, .End) }
+                if was == .Some(.Save) { if paths.len() > 0 { a.write_list(paths[0]) } } else if was == .Some(.Song) { if paths.len() > 0 { a.save_song(paths[0]) } } else { a.find(in_order(paths), .No, .End) }
             }
             .NotPicked { why } => {
                 a.answering = .None
@@ -793,6 +824,7 @@ fn take(mut a: App, m: Msg) {
             a.changes += 1
             a.changed()
             a.fit()
+            a.ed.cut.fit(list_place(a.w(), a.h()).w.to_f64())
         }
         .Big { on } => {
             if a.big == on { return }
@@ -837,6 +869,9 @@ fn take(mut a: App, m: Msg) {
             a.eyes.rest = 0
         }
         .Tabbed { on } => a.eyes.tabbed = on
+        .Edit { stroke } => a.stroke(stroke)
+        .Looked { news } => a.see(news)
+        .Saving { news } => a.hear_saving(news)
     }
 }
 
@@ -846,6 +881,9 @@ fn in_order(paths: [str]) -> Vec<str> {
     out.sort_by(|a: str, b: str| core.natural(a, b))
     out
 }
+
+/// The list is in view, and nothing in its place.
+fn App.lists(a: App) -> bool { !a.panel.open && !a.ed.cut.open }
 
 priv fn App.hover(mut a: App, y: f32) {
     let _ = a.list.on(.Hover { y: (y - list_place(a.w(), a.h()).y).to_f64() }, a.player.list.ids())
@@ -934,7 +972,11 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         v.row("keys", ui.Box { h: .Fixed { pt: s.key_h + look.KEY_SIDE }, gap: look.KEY_GAP }) { mut v => buttons(a, mut v, s) }
         gap(mut v, "c", s.after_keys - look.KEY_SIDE)
         let last: Option<Msg> = .None
-        if a.panel.open { last = settings_panel(a, mut v, s.wide, place.w, place.h) } else { list_panel(a, mut v, place.w, place.h) }
+        if a.panel.open { last = settings_panel(a, mut v, s.wide, place.w, place.h) } else if a.ed.cut.open {
+            editor_panel(a, mut v, s.wide, place.w, place.h - (if s.wide { 0.0 } else { NARROW_KEYS }))
+            gap(mut v, "d", if s.wide { 10.0 } else { 8.0 })
+            editor_keys(a, mut v, s.wide, place.w)
+        } else { list_panel(a, mut v, place.w, place.h) }
         // An empty list has these buttons itself.
         if s.wide && a.panel.open {
             gap(mut v, "d", 10.0)
@@ -943,12 +985,14 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
                 v.space()
                 look.word_button(mut v, "done", "Done", "Done") { by => .Press { button: .Done, by } }
             }
-        } else if s.wide && a.player.list.len() > 0 {
+        } else if s.wide && a.lists() && a.player.list.len() > 0 {
             gap(mut v, "d", 10.0)
             v.row("words", ui.Box { h: .Fixed { pt: look.WORD_KEY_H + look.KEY_SIDE }, gap: 6.0 }) { mut v =>
                 look.word_button(mut v, "files", "Add files", "Add files") { by => .Press { button: .Files, by } }
                 look.word_button(mut v, "folder", "Add folder", "Add folder") { by => .Press { button: .Folder, by } }
                 look.word_button(mut v, "save", "Save playlist", "Save playlist") { by => .Press { button: .Save, by } }
+                v.spacer("apart", .Fixed { pt: 7.0 }, .Fixed { pt: 1.0 })
+                if a.player.now() == .None { look.off_key(mut v, "edit", "Edit song", "Edit song", look.word_key_w(mut v, "Edit song"), look.WORD_KEY_H, .Press { button: .Edit, by: .Pointer }) } else { look.word_button(mut v, "edit", "Edit song", "Edit song") { by => .Press { button: .Edit, by } } }
                 let plain = v.style(ui.Style { font: look.font(look.PLAIN, 15.0), color: .Some(look.ink()), text_align: .Some(.Right) })
                 v.text_box("count", a.summary(), .Fill, .Fixed { pt: look.WORD_KEY_H }, plain)
             }
@@ -966,8 +1010,10 @@ fn keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Space, plain, .Press { button: .Play, by: .Key })
     v.key(.Left, plain, .Skip { by: 0.0 - SKIP })
     v.key(.Right, plain, .Skip { by: SKIP })
-    // Behind the settings nobody sees what happens to the list.
-    let list = !a.panel.open
+    // Behind the settings or the editor nobody sees what happens to the list.
+    let list = a.lists()
+    let edits = a.ed.cut.open && !a.panel.open
+    if edits { editor_strokes(a, mut v) }
     if list {
         for (key, to) in GOES {
             v.key(key, plain, .Go { to, extend: false })
@@ -992,7 +1038,7 @@ fn keys(a: App, mut v: ui.View<Msg>) {
         }
         v.key(.Char { ch: 'o' - up }, cmd, .Ask { dialog: .Files })
         v.key(.Char { ch: 'o' - up }, ui.Mods { cmd: true, shift: true }, .Ask { dialog: .Folder })
-        v.key(.Char { ch: 's' - up }, cmd, .Ask { dialog: .Save })
+        if !edits { v.key(.Char { ch: 's' - up }, cmd, .Ask { dialog: .Save }) }
         for (ch, button) in LETTERS { v.key(.Char { ch: ch - up }, plain, .Press { button, by: .Key }) }
         v.key(.Char { ch: 'x' - up }, shift, .Press { button: .Earlier, by: .Key })
     }
@@ -1002,10 +1048,10 @@ fn keys(a: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: '-' }, mods, .Louder { by: 0.0 - LOUDER })
     }
     v.key(.Char { ch: '=' }, plain, .Louder { by: LOUDER })
-    if a.picture() == .Some(.Full) { v.key(.Escape, plain, .Press { button: .Small, by: .Key }) } else if a.panel.open { v.key(.Escape, plain, .Press { button: .Done, by: .Key }) } else if a.list.held() { v.key(.Escape, plain, .List { event: .Cancel }) } else if a.lookups.len() > 0 { v.key(.Escape, plain, .Press { button: .Enough, by: .Key }) }
+    if a.picture() == .Some(.Full) { v.key(.Escape, plain, .Press { button: .Small, by: .Key }) } else if a.panel.open { v.key(.Escape, plain, .Press { button: .Done, by: .Key }) } else if edits { v.key(.Escape, plain, .Edit { stroke: .Less }) } else if a.list.held() { v.key(.Escape, plain, .List { event: .Cancel }) } else if a.lookups.len() > 0 { v.key(.Escape, plain, .Press { button: .Enough, by: .Key }) }
 }
 
-const LETTERS: [(u32, Button); 6] = [('f', .Full), ('w', .Own), ('x', .Another), ('l', .Visuals), ('c', .Calm), ('t', .Settings)]
+const LETTERS: [(u32, Button); 7] = [('e', .Edit), ('f', .Full), ('w', .Own), ('x', .Another), ('l', .Visuals), ('c', .Calm), ('t', .Settings)]
 priv const GOES: [(ui.KeyIn, Go); 6] = [(.Up, .Up), (.Down, .Down), (.PageUp, .PageUp), (.PageDown, .PageDown), (.Home, .Home), (.End, .End)]
 
 fn on_glass(a: App, mut v: ui.View<Msg>, s: look.Sizes, w: f32, levels: bool) {
@@ -1214,7 +1260,7 @@ fn list_row(a: App, mut v: ui.View<Msg>, i: u64, now: u64, w: f32) {
     let t = a.player.list.track(i)
     let selected = a.list.chose(t.id)
     look.row(mut v, i, look.Row {
-        number: "${i + 1}", number_w: look.number_w(a.player.list.len()), title: title_of(t), wrong: t.state == .Missing || t.state == .Broken, playing: t.id == now, selected
+        number: "${i + 1}", number_w: look.number_w(a.player.list.len()), title: title_of(t), wrong: t.state == .Missing || t.state == .Broken, playing: t.id == now, selected, edited: a.ed.kept.has(t.path)
         artist: beside(t, selected), length: length_of(t, selected), told: a.told(i)
     }, w)
 }
@@ -1237,7 +1283,7 @@ fn length_of(t: core.Track, selected: bool) -> str {
 fn App.told(a: App, i: u64) -> str {
     let t = a.player.list.track(i)
     let selected = a.list.chose(t.id)
-    let parts: Vec<str> = [title_of(t), beside(t, selected), length_of(t, selected), if a.player.order.current() != .Some(t.id) { "" } else if a.playing { "playing" } else { "current" }]
+    let parts: Vec<str> = [title_of(t), beside(t, selected), length_of(t, selected), if a.ed.kept.has(t.path) { "edited" } else { "" }, if a.player.order.current() != .Some(t.id) { "" } else if a.playing { "playing" } else { "current" }]
     parts.retain(|p| p != "")
     std.text.join(parts, ", ")
 }

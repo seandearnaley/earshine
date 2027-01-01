@@ -246,7 +246,7 @@ test "keys: Tab goes through every control once" {
         let a = full(100)
         let s = shown(mut a, w, h)
         let want: Vec<ui.Id> = [at_way(x) for x in ["place", "keys previous", "keys play", "keys stop", "keys next", "keys shuffle", "keys repeat", "keys loudness volume", "list"]]
-        if w > 700.0 { for x in ["words files", "words folder", "words save"] { want.push(at_way(x)) } }
+        if w > 700.0 { for x in ["words files", "words folder", "words save", "words edit"] { want.push(at_way(x)) } }
         for i in 0..want.len() {
             strike(mut a, mut s, .Tab, NONE)
             if s.focused() != want[i] { same_text("stop ${i}", s.a11y.speak(s.focused()), s.a11y.speak(want[i])) }
