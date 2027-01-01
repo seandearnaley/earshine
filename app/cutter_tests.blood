@@ -159,3 +159,186 @@ test "the keys select from where the music is" {
     c.pick_all()
     assert c.edit.picked == .Some((0, 10000)) && c.pick_none() && !c.pick_none()
 }
+
+/// With this part selected.
+fn with_part(a: u64, b: u64) -> Cutter {
+    let c = cutting()
+    c.edit.picked = .Some((a, b))
+    c
+}
+
+/// The stretches of files it is made of.
+fn stretches(c: Cutter) -> Vec<(u64, u64, u64)> { [(p.file, p.from, p.len) for p in c.edit.take().pieces] }
+
+test "each operation does what it says" {
+    let rows: Vec<(Act, Vec<(u64, u64, u64)>, Option<(u64, u64)>, u64)> = [
+        // What is heard is frame 5000 before, and the last number after.
+        (.Trim, [(0, 2000, 4000)], .None, 3000),
+        (.Cut, [(0, 0, 2000), (0, 6000, 4000)], .None, 2000),
+        (.Delete, [(0, 0, 2000), (0, 6000, 4000)], .None, 2000),
+        (.FadeIn, [(0, 0, 2000), (0, 2000, 4000), (0, 6000, 4000)], .Some((2000, 6000)), 5000),
+        (.FadeOut, [(0, 0, 2000), (0, 2000, 4000), (0, 6000, 4000)], .Some((2000, 6000)), 5000),
+    ]
+    for (act, pieces, picked, at) in rows {
+        let c = with_part(2000, 6000)
+        assert c.can(act, 5000)
+        std.test.assert_eq("${act}", c.act(act, 5000), .Changed { at })
+        std.test.assert_eq("${act}", stretches(c), pieces)
+        std.test.assert_eq("${act}", c.edit.picked, picked)
+        // And back, with what was selected.
+        std.test.assert_eq("${act}", c.can(.Undo, at) && !c.can(.Redo, at), true)
+        let _ = c.act(.Undo, at)
+        std.test.assert_eq("${act}", (c.edit.changed(), c.edit.picked), (false, .Some((2000, 6000))))
+        let _ = c.act(.Redo, at)
+        std.test.assert_eq("${act}", (stretches(c), c.edit.picked), (pieces.clone(), picked))
+    }
+}
+
+test "without a selection most of it is off" {
+    let c = cutting()
+    for act in [Act.Trim, .Copy, .Cut, .Paste, .Delete, .Undo, .Redo, .StartOver] {
+        std.test.assert_eq("${act}", (c.can(act, 5000), c.act(act, 5000)), (false, .Nothing { why: "" }))
+    }
+    assert !c.edit.changed() && c.clip is .None
+    // A fade needs something between the place that is heard and the end of the song.
+    assert !c.can(.FadeIn, 0) && c.can(.FadeIn, 1) && c.can(.FadeOut, 9999) && !c.can(.FadeOut, 10000)
+    assert c.can(.Normalize, 0)
+}
+
+test "a fade without a selection goes to the near end of the song" {
+    let c = cutting()
+    let _ = c.act(.FadeIn, 3000)
+    let _ = c.act(.FadeOut, 8000)
+    let p = c.edit.take().pieces
+    assert stretches(c) == [(0, 0, 3000), (0, 3000, 5000), (0, 8000, 2000)]
+    assert p[0].fades == [core.Fade { at: 0, all: 3000, out: false }] && p[1].fades.len() == 0
+    assert p[2].fades == [core.Fade { at: 0, all: 2000, out: true }]
+    assert c.edit.picked == .None
+}
+
+test "what was pasted is selected, and takes the place of what was" {
+    let c = with_part(1000, 2000)
+    std.test.assert_eq("a copy changes nothing", (c.act(.Copy, 0), c.edit.changed(), c.edit.picked), (.Nothing { why: "" }, false, .Some((1000, 2000))))
+    c.edit.picked = .None
+    std.test.assert_eq("in", c.act(.Paste, 5000), .Changed { at: 6000 })
+    assert stretches(c) == [(0, 0, 5000), (0, 1000, 1000), (0, 5000, 5000)] && c.edit.picked == .Some((5000, 6000))
+    c.edit.picked = .Some((0, 4000))
+    std.test.assert_eq("over", c.act(.Paste, 9000), .Changed { at: 6000 })
+    assert c.edit.len() == 8000 && c.edit.picked == .Some((0, 1000))
+    // A place beyond the end is the end.
+    c.edit.picked = .None
+    let _ = c.act(.Paste, 99999)
+    assert c.edit.picked == .Some((8000, 9000))
+}
+
+test "a copy goes into another song, also one of another rate" {
+    let c = with_part(1000, 2000)
+    let _ = c.act(.Copy, 0)
+    c.show(core.Edit.of("/m/other.flac", 2000, 8000))
+    assert c.can(.Paste, 0)
+    let _ = c.act(.Paste, 4000)
+    assert stretches(c) == [(0, 0, 4000), (1, 2000, 2000), (0, 4000, 4000)]
+    assert c.edit.picked == .Some((4000, 6000)) && c.edit.take().files[1].path == "/m/song.wav"
+}
+
+test "nobody can delete the whole song" {
+    let c = cutting()
+    c.pick_all()
+    for act in [Act.Delete, .Cut] { std.test.assert_eq("${act}", c.act(act, 0), .Nothing { why: "The whole song cannot be deleted." }) }
+    assert !c.can(.Trim, 0) && !c.can(.Delete, 0) && !c.can(.Cut, 0) && c.can(.Copy, 0)
+    assert !c.edit.changed() && c.clip is .None
+}
+
+test "start over gives the plain song, and undo the edit" {
+    let c = with_part(2000, 6000)
+    let _ = c.act(.Delete, 0)
+    assert c.can(.StartOver, 3000)
+    std.test.assert_eq("plain", c.act(.StartOver, 3000), .Changed { at: 7000 })
+    assert !c.edit.changed() && !c.can(.StartOver, 0)
+    std.test.assert_eq("edit", c.act(.Undo, 7000), .Changed { at: 3000 })
+    assert c.edit.len() == 6000
+}
+
+test "normalize brings the highest point to 1 dB below full level" {
+    for (peak, gain) in [(0.5f32, 1.782f32), (1.0, 0.891), (1.4, 0.6364286)] {
+        let c = with_part(2000, 6000)
+        let .Measure { number, take, from, to } = c.act(.Normalize, 0) else { assert false; return }
+        assert take == c.edit.take() && (from, to) == (2000, 6000) && !c.edit.changed()
+        // Selecting something else meanwhile does not change what was meant.
+        c.edit.picked = .Some((0, 10))
+        std.test.assert_eq("${peak}", c.measured(number, peak, 5000), .Changed { at: 5000 })
+        let p = c.edit.take().pieces
+        std.test.assert_eq("${peak}", (p.len(), p[1].from, p[1].len), (3, 2000, 4000))
+        assert p[0].gain == 1.0 && p[2].gain == 1.0
+        std.test.assert_eq("${peak}", std.f32.abs(p[1].gain - gain) < 0.0001, true)
+        std.test.assert_eq("${peak}", (c.edit.picked, c.busy == .None), (.Some((0, 10)), true))
+    }
+    let c = cutting()
+    std.test.assert_eq("all", c.act(.Normalize, 5000) is .Measure { from: 0, to: 10000, .. }, true)
+}
+
+test "normalize says why it did nothing" {
+    for (peak, why) in [(0.0f32, "This part is silent."), (0.00005, "This part is silent."), (0.891, "This part is as loud as it can be.")] {
+        let c = with_part(2000, 6000)
+        let .Measure { number, .. } = c.act(.Normalize, 0) else { assert false; return }
+        std.test.assert_eq("${peak}", c.measured(number, peak, 0), .Nothing { why: why.clone() })
+        assert !c.edit.changed() && c.busy == .None
+    }
+}
+
+test "another change makes the answer worthless" {
+    for act in [Act.Delete, .FadeIn, .Undo, .Normalize] {
+        let c = with_part(2000, 6000)
+        let _ = c.act(.FadeOut, 0)
+        let .Measure { number, .. } = c.act(.Normalize, 0) else { assert false; return }
+        let _ = c.act(act, 0)
+        let was = c.edit.take()
+        std.test.assert_eq("${act}", c.measured(number, 0.5, 0), .Nothing { why: "" })
+        assert c.edit.take() == was
+    }
+    // So does another song.
+    let c = cutting()
+    let .Measure { number, .. } = c.act(.Normalize, 0) else { assert false; return }
+    c.show(core.Edit.of("/m/other.flac", 1000, 10000))
+    assert c.measured(number, 0.5, 0) == .Nothing { why: "" } && !c.edit.changed()
+}
+
+test "nothing changes while it is saved" {
+    let c = with_part(2000, 6000)
+    let _ = c.act(.Copy, 0)
+    let _ = c.act(.FadeIn, 0)
+    let was = c.edit.take()
+    c.busy = .Some(.Saves { done: 0.5 })
+    for act in [Act.Trim, .Cut, .Paste, .Delete, .Normalize, .FadeIn, .FadeOut, .Undo, .Redo, .StartOver] {
+        std.test.assert_eq("${act}", (c.can(act, 500), c.act(act, 500)), (false, .Nothing { why: "" }))
+    }
+    assert c.can(.Copy, 0) && c.edit.take() == was && c.busy == .Some(.Saves { done: 0.5 })
+}
+
+test "the picture stays where it is when the song gets shorter or longer" {
+    // The whole song stays the whole song.
+    let c = with_part(2000, 7000)
+    let _ = c.act(.Cut, 0)
+    assert c.view == View { from: 0.0, per: 10.0 }
+    let _ = c.act(.Undo, 0)
+    assert c.view == View { from: 0.0, per: 20.0 }
+    // Closer, only the end can move it.
+    c.zoom(4.0, 0.0, 0)
+    c.scroll(1000.0, 5000)
+    assert c.view == View { from: 5000.0, per: 5.0 }
+    c.edit.picked = .Some((6000, 6100))
+    let _ = c.act(.Delete, 5000)
+    assert c.view == View { from: 5000.0, per: 5.0 }
+    c.edit.picked = .Some((6000, 9900))
+    let _ = c.act(.Delete, 5000)
+    assert c.view == View { from: 3500.0, per: 5.0 }
+}
+
+test "undo shows what it brings back" {
+    let c = with_part(8000, 9000)
+    c.zoom(10.0, 500.0, 0)
+    let _ = c.act(.Delete, 0)
+    c.scroll(-100000.0, 0)
+    let _ = c.act(.Undo, 0)
+    assert c.edit.picked == .Some((8000, 9000)) && c.view.x(8000) >= 0.0 && c.view.x(8000) <= 500.0
+}
