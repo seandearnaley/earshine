@@ -660,3 +660,49 @@ test "a song of unknown length has no times on its ruler" {
     wave_of(mut a, A, 1000000)
     assert ruler_times(a.ed.cut, true, 832.0).len() > 4
 }
+
+test "the waveform of a song before is not taken for the one shown" {
+    let a = open_song()
+    on(mut a, .Next)
+    wave_of(mut a, "/m/0.mp3", 700000)
+    assert !a.ed.waves.any(|w| w.path == "/m/0.mp3") && a.ed.reading == "/m/1.mp3"
+}
+
+test "a file that the edit takes sound from is not written over" {
+    let a = open_song()
+    pick(mut a, 50.0, 100.0)
+    act(mut a, .Copy)
+    on(mut a, .Next)
+    started(mut a, now(a), 200.0)
+    weigh_in(mut a, "/m/1.mp3", 20, kind_of(.Lossy, 2))
+    wave_of(mut a, "/m/1.mp3", 1000000)
+    act(mut a, .Paste)
+    a.save_song(A)
+    assert a.ed.orders.is_empty() && a.message == "This edit uses that file. Choose another name."
+}
+
+test "a file changed by somebody else while the editor was closed is read anew" {
+    let a = open_song()
+    for _ in 0..2 { on(mut a, .Press { button: .Edit, by: .Pointer }) }
+    clear(mut a)
+    weigh_in(mut a, A, 10, kind_of(.Lossy, 2))
+    assert a.ed.known && a.ed.looks.is_empty()
+    weigh_in(mut a, A, 11, kind_of(.Lossy, 2))
+    assert !a.ed.known && a.ed.looks == [sound.Look.All { path: A }]
+}
+
+test "when the song ends just while its file is replaced, it is not over" {
+    let a = replacing()
+    on(mut a, .News { news: .Wants { after: now(a) } })
+    on(mut a, .Press { button: .Sure, by: .Pointer })
+    on(mut a, .Heard { id: now(a), seconds: a.ed.cut.edit.len().to_f64() / 5000.0 })
+    on(mut a, .Saving { news: .Done { path: "" } })
+    on(mut a, .News { news: .Ended })
+    assert a.playing && !a.player.ended
+}
+
+test "a song with one channel is saved with one" {
+    let a = open_as("wav", kind_of(.Wav, 1))
+    a.start_saving("/m/new.wav", false)
+    assert a.ed.orders[0].job.mono
+}
