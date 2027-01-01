@@ -1,0 +1,81 @@
+namespace earshine
+
+fn rows(t: Tune, id: str) -> str { std.text.join(["${s.name}=${s.value}" for s in t.of(id)], " ") }
+
+/// A visual with two settings, running in the player.
+fn tuned_app() -> App needs { std.test.Asserts } {
+    let a = seeing()
+    a.eyes.runs = .Some(visual.load("corona", "struct Params {\n  // @range(0, 2) default(1)\n  flames: f32,\n  // @color default(#ff8000)\n  ember: vec3f,\n}\nfn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(params.ember, params.flames); }") catch { e => {
+        std.test.fail_msg(e.text())
+        return a
+    } })
+    a
+}
+
+test "each visual has its own settings" {
+    let t = Tune {}
+    t.set("corona", "flames", "1.2")
+    t.set("beam", "flames", "0.4")
+    t.set("corona", "wander", "0")
+    t.set("corona", "flames", "1.3")
+    assert rows(t, "corona") == "flames=1.3 wander=0" && rows(t, "beam") == "flames=0.4" && rows(t, "aurora") == ""
+    let n = t.changes
+    t.set("corona", "flames", "1.3")
+    t.reset("aurora", .None)
+    t.reset("corona", .Some("haste"))
+    assert t.changes == n
+    t.reset("corona", .Some("flames"))
+    assert rows(t, "corona") == "wander=0" && t.changes == n + 1
+    t.reset("corona", .None)
+    assert rows(t, "corona") == "" && rows(t, "beam") == "flames=0.4"
+}
+
+test "only what differs from the default is kept" {
+    let a = tuned_app()
+    a.due = false
+    a.tune_to("flames", [1.25])
+    assert rows(a.tune, "corona") == "flames=1.25"
+    for _ in 0..SAVE_TICKS + 1 { on(mut a, .Tick) }
+    assert a.due
+    a.tune_to("ember", [0.0, 1.0, 0.0])
+    assert rows(a.tune, "corona") == "flames=1.25 ember=#00ff00"
+    a.tune_to("flames", [7.0])
+    assert rows(a.tune, "corona") == "flames=2 ember=#00ff00"
+    a.tune_to("flames", [1.0])
+    a.tune_to("ember", [1.0, 128.0 / 255.0, 0.0])
+    a.tune_to("haste", [1.0])
+    assert rows(a.tune, "corona") == ""
+}
+
+test "a setting is seen also while the music rests" {
+    let a = tuned_app()
+    a.playing = false
+    a.eyes.settle = 0
+    assert !a.paints()
+    a.tune_to("flames", [1.5])
+    assert a.paints()
+}
+
+test "settings are remembered for each visual" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        let path = dir.path().clone()
+        let s = Session { visual: "corona" }
+        s.settings = [Kept { visual: "corona", name: "flames", value: "1.25" }, Kept { visual: "beam", name: "tint", value: "#102030" }, Kept { visual: "日本", name: "ä \"x\"", value: "a, b" }]
+        s.save(path) ?? ()
+        let back = Session.load(path)
+        assert back.settings == s.settings && back.note == ""
+        let a = App.new(back, 1)
+        assert rows(a.tune, "beam") == "tint=#102030" && a.session().settings == s.settings
+        // Written by stage 3.
+        write_text("${path}/session.json", "{\"format\":1,\"at\":0,\"visual\":\"beam\",\"tracks\":[]}")
+        let old = Session.load(path)
+        assert old.note == "" && old.visual == "beam" && old.settings.is_empty()
+        // One that is only looked at changes nothing.
+        let locked = App.new(Session { locked: true, note: TAKEN, settings: s.settings }, 1)
+        locked.tune.set("corona", "flames", "0.5")
+        locked.session().save(path) ?? ()
+        assert text_of("${path}/session.json").contains("\"visual\":\"beam\"") && !text_of("${path}/session.json").contains("0.5")
+        std.r#test.TempDir.close(move dir)?
+    }
+}

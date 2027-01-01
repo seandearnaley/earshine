@@ -13,6 +13,7 @@ Package {
         Dep { name: "look", allow_ffi: true }
         Dep { name: "ears" }
         Dep { name: "visual", caps: [.Fs, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "shader", source: .Blood }
         Dep { name: "image", source: .Blood }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }

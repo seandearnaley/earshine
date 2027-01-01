@@ -1,0 +1,58 @@
+/// What a person set differently from the visuals' defaults. What no longer fits a visual stays: its file may be half written.
+namespace earshine
+
+@derive(Eq, Show)
+pub struct Kept { pub visual: str, pub name: str, pub value: str }
+
+pub struct Tune {
+    pub kept: Vec<Kept> = []
+    /// Grows with every change.
+    pub changes: u64 = 0
+}
+
+pub fn Tune.set(mut t: Tune, id: str, name: str, value: str) {
+    for k in mut t.kept {
+        if k.visual != id || k.name != name { continue }
+        if k.value == value { return }
+        k.value = value.clone()
+        t.changes += 1
+        return
+    }
+    t.kept.push(Kept { visual: id.clone(), name: name.clone(), value: value.clone() })
+    t.changes += 1
+}
+
+/// Back to the default, and without a name all of them.
+pub fn Tune.reset(mut t: Tune, id: str, name: Option<str>) {
+    let n = t.kept.len()
+    t.kept.retain(|k| k.visual != id || (match name { .Some(one) => k.name != one, .None => false }))
+    if t.kept.len() != n { t.changes += 1 }
+}
+
+/// As the picture takes them.
+pub fn Tune.of(t: Tune, id: str) -> Vec<shader.Setting> {
+    let out: Vec<shader.Setting> = []
+    for k in t.kept { if k.visual == id { out.push(shader.Setting { name: k.name.clone(), value: k.value.clone() }) } }
+    out
+}
+
+/// Puts a setting of the visual that is shown at `to`, as `visual.value` counts.
+pub fn App.tune_to(mut a: App, name: str, to: [f64]) {
+    let .Some(v) = a.eyes.runs else { return }
+    let all = v.settings()
+    for i in 0..all.len() {
+        if all[i].name != name { continue }
+        let .Some(xs) = visual.value(all[i], visual.value_text(all[i], to)) else { return }
+        let text = visual.value_text(all[i], xs)
+        let id = v.id.clone()
+        if text == visual.value_text(all[i], v.values([])[i]) { a.tune.reset(id, .Some(name.clone())) } else { a.tune.set(id, name, text) }
+        a.tuned()
+        return
+    }
+}
+
+/// It is seen at once, also while the music rests.
+fn App.tuned(mut a: App) {
+    a.eyes.settle = SETTLE_TICKS
+    a.changed()
+}

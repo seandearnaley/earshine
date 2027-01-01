@@ -109,6 +109,7 @@ pub struct App {
     pub art: Art = Art {}
     pub eyes: Eyes = Eyes {}
     pub trials: Trials = Trials {}
+    pub tune: Tune = Tune {}
     /// A file dialog to open.
     pub dialog: Option<Dialog> = .None
     /// The window's size, or 0 for the usual one.
@@ -200,6 +201,7 @@ pub fn App.new(move s: Session, seed: u64) -> App {
         player: Player.new(core.Playlist.of(s.tracks), seed), volume: s.volume, at: s.at
         width: s.width, height: s.height, locked: s.locked, read_only: s.locked && s.note != "", keep_w: s.width, keep_h: s.height, stood_w: s.width, stood_h: s.height
         eyes: Eyes { on: s.visuals, spot: if s.own { .Own } else { .Glass }, id: s.visual.clone(), calmed: s.calm, w: s.own_w, h: s.own_h, at: s.own_at }
+        tune: Tune { kept: s.settings.clone() }
     }
     if s.note != "" { a.say(s.note) }
     let ids = a.player.list.ids()
@@ -223,7 +225,7 @@ pub fn App.session(a: App) -> Session {
     let s = Session {
         at: a.at, volume: a.volume, shuffle: a.player.order.shuffles(), repeat: a.player.order.repeats()
         width: a.keep_w, height: a.keep_h, locked: a.locked
-        visuals: a.eyes.on, visual: a.eyes.id.clone(), calm: a.eyes.calmed, own_w: a.eyes.w, own_h: a.eyes.h, own_at: a.eyes.at
+        visuals: a.eyes.on, visual: a.eyes.id.clone(), calm: a.eyes.calmed, own_w: a.eyes.w, own_h: a.eyes.h, own_at: a.eyes.at, settings: a.tune.kept.clone()
         own: (if a.eyes.spot == .Full { a.eyes.back } else { a.eyes.spot }) == .Own
     }
     if a.player.now() is .Some(t) { s.playing = a.player.list.index_of(t.id) }

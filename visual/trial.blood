@@ -38,7 +38,7 @@ fn tried(folder: str, rules: bool) -> str needs { Gpu, std.sys.Fs, std.tasks.Tas
         return v.complaint(std.text.from_utf8_lossy(said[0..n]))
     }
     let g = Given.new()
-    let params = pack_params(v)
+    let params = pack_params(v, [])
     let tag: u64 = 0
     for (side, at, loud) in [(16u32, 0.0f64, true), (64, 0.0, true), (64, 1.0, false), (64, 10.0, true), (64, 100.0, true), (64, 1000.0, false), (64, 1000.1, true)] {
         // The chip may have to wake up first, so a slow picture gets two more tries.

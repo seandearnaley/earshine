@@ -115,7 +115,7 @@ test "every visual shows something at every moment, and not only white" {
             for i in 0..h.all.len() {
                 g.next(h.all[i], i.to_f64() * h.every, false)
                 if i % 3 != 0 { continue }
-                let p = drawn(mut g, pack_params(v), i.to_f64() * h.every, 104, 58)
+                let p = drawn(mut g, pack_params(v, []), i.to_f64() * h.every, 104, 58)
                 if i < 30 || i % 15 != 0 { continue }
                 let (all, best) = lights(p)
                 if best < 0.004 || all > 0.8 { std.test.fail_msg("$id at ${i / 60} s: all $all, brightest $best") }
@@ -136,8 +136,8 @@ test "every visual follows the sound" {
             ready(id, v.wgsl, v)
             for at in [8.0f64, 12.42] {
                 let (a, b) = (Given.new(), Given.new())
-                let with = picture(mut a, h, pack_params(v), at, 6.0, 208, 116)
-                let without = picture(mut b, quiet, pack_params(v), at, 6.0, 208, 116)
+                let with = picture(mut a, h, pack_params(v, []), at, 6.0, 208, 116)
+                let without = picture(mut b, quiet, pack_params(v, []), at, 6.0, 208, 116)
                 let (x, _) = lights(with)
                 let (y, _) = lights(without)
                 // At least 5% of its brightness, wherever that is.
@@ -174,7 +174,7 @@ test "every setting at its least and most still gives numbers" {
             let v = good(id, if id == "" { "fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(sqrt(uv.x - 0.99)); }" } else { text_of(id) })
             ready(id, v.wgsl.replace(real, told), v)
             for k in 0..v.settings().len() * 2 + 1 {
-                let params = if k == 0 { pack_params(v) } else { turned(v, (k - 1) / 2, k % 2 == 0) }
+                let params = if k == 0 { pack_params(v, []) } else { turned(v, (k - 1) / 2, k % 2 == 0) }
                 let g = Given.new()
                 let p = picture(mut g, h, params, 8.4, 0.6, 208, 116)
                 let bad: u64 = 0
@@ -192,7 +192,7 @@ fn card(h: Heard, v: Visual) -> Shown needs { Gpu, std.tasks.Tasks } {
     let all = Shown { tag: 0, w: 208, h: 580, took: 0, rgba: [] }
     for at in MOMENTS {
         let g = Given.new()
-        let p = picture(mut g, h, pack_params(v), at, 6.0, 208, 116)
+        let p = picture(mut g, h, pack_params(v, []), at, 6.0, 208, 116)
         for b in p.rgba { all.rgba.push(b) }
     }
     all
@@ -229,7 +229,7 @@ test "a film for people" {
             let g = Given.new()
             for i in 1200..2400 {
                 g.next(h.all[i], i.to_f64() * h.every, false)
-                let p = drawn(mut g, pack_params(v), i.to_f64() * h.every, 854, 480)
+                let p = drawn(mut g, pack_params(v, []), i.to_f64() * h.every, 854, 480)
                 if i >= 1440 { std.sys.Fs.write("$to/$id-${i - 1440}.rgba", p.rgba) catch { _ => std.test.fail_msg("cannot write to $to") } }
             }
         }
@@ -251,7 +251,7 @@ test "pictures for people" {
             for (name, w, high) in [("glass", 832u32, 176u32), ("own", 960, 540), ("full", 1720, 720)] {
                 for k in 0..5 {
                     let g = Given.new()
-                    let p = picture(mut g, h, pack_params(v), MOMENTS[k], 3.0, w, high)
+                    let p = picture(mut g, h, pack_params(v, []), MOMENTS[k], 3.0, w, high)
                     std.sys.Fs.write("$to/$id-$name-$k.png", png(p)) catch { _ => std.test.fail_msg("cannot write to $to") }
                 }
             }
@@ -261,7 +261,7 @@ test "pictures for people" {
                 let g = Given.new()
                 for i in 0..90 {
                     g.next(h.all[1980 + i], 33.0 + i.to_f64() * h.every, false)
-                    all.push(drawn(mut g, pack_params(v), 33.0 + i.to_f64() * h.every, w, high).took)
+                    all.push(drawn(mut g, pack_params(v, []), 33.0 + i.to_f64() * h.every, w, high).took)
                 }
                 all.sort()
                 times.push("$id ${w}x$high: ${all[45].to_f64() / 1.0e6} ms\n")

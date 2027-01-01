@@ -69,11 +69,6 @@ fn never(b: u8, line: u64) -> Error {
     Error { said: "Line $line: this ${if b == '(' { "(" } else if b == '[' { "[" } else { "{" }} is never closed" }
 }
 
-pub fn Visual.settings(v: Visual) -> [shader.Param] from { v } { v.made.schema().params() }
-
-/// The settings as `Gpu.draw` takes them, each at its default.
-pub fn pack_params(v: Visual) -> Vec<u8> { shader.pack_params(v.made.schema(), shader.default_values(v.made.schema())) }
-
 /// `time`: seconds that the visual has been running. `dpr`: how many of the screen's points are in one of the window's.
 pub fn pack_frame(w: u32, h: u32, time: f64, dpr: f32) -> Vec<u8> {
     shader.pack_frame(shader.frame_values(w.to_u64(), h.to_u64(), time.to_f32(), dpr, 0.5, 0.5, 0.0))

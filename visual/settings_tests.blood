@@ -1,0 +1,99 @@
+/// Settings on their way from a person's hand to the picture.
+namespace visual
+
+priv const CARD: str = "struct Params {
+  // @range(0, 2) step(0.01) default(0.6)
+  speed: f32,
+  // @color default(#ff8000)
+  ember: vec3f,
+  // @enum(soft, hard, torn) default(hard)
+  edge: u32,
+  // @bool default(true)
+  stars: u32,
+  // @int range(1, 8) default(3)
+  arms: i32,
+  // @xy default(0.5, 0.3)
+  middle: vec2f,
+  // @angle default(1)
+  turn: f32,
+  // @seed default(7)
+  seed: u32,
+  // @vec range(-1, 1) default(0.1, 0.2, 0.3, 0.4)
+  weights: vec4f,
+}
+"
+
+fn give(name: str, value: str) -> shader.Setting { shader.Setting { name: name.clone(), value: value.clone() } }
+
+/// What the nine settings of CARD are at, one line each.
+fn at_now(v: Visual, given: [shader.Setting]) -> str {
+    let all = v.values(given)
+    std.text.join([value_text(v.settings()[i], all[i]) for i in 0..all.len()], "; ")
+}
+
+test "a value from before that does not fit is left out" {
+    let v = good("card", CARD.concat("fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(1.0); }"))
+    let usual = "0.6; #ff8000; hard; true; 3; 0.5, 0.3; 1; 7; 0.1, 0.2, 0.3, 0.4"
+    assert at_now(v, []) == usual
+    assert at_now(v, [
+        give("speed", "1.25"), give("ember", "#102030"), give("edge", "torn"), give("stars", "false"), give("arms", "5")
+        give("middle", "0.25, 1"), give("turn", "3.5"), give("seed", "4217"), give("weights", "-1, 0, 0.5, 1")
+    ]) == "1.25; #102030; torn; false; 5; 0.25, 1; 3.5; 4217; -1, 0, 0.5, 1"
+    // Renamed, removed, another kind: as if it was never set. The others stay.
+    for (name, value) in [("haste", "1"), ("speed", "#ff0000"), ("ember", "0.4"), ("edge", "bent"), ("edge", "3"), ("stars", "maybe"), ("arms", "2.5"), ("middle", "1, 2, 3"), ("speed", ""), ("speed", "nan"), ("speed", "inf"), ("speed", "1e999"), ("speed", "var(--x)")] {
+        assert at_now(v, [give(name, value)]) == usual
+        assert at_now(v, [give(name, value), give("turn", "2")]) == usual.replace("; 1; 7", "; 2; 7")
+    }
+    // A smaller range: at its edge.
+    assert at_now(v, [give("speed", "9"), give("arms", "-3"), give("middle", "-1, 7"), give("seed", "100000"), give("weights", "2, 0, 0, -2")])
+        == "2; #ff8000; hard; true; 1; 0, 1; 1; 9999; 1, 0, 0, -1"
+    // Said twice: the last one counts, as for whoever set it.
+    assert at_now(v, [give("speed", "0.2"), give("speed", "0.4")]) == usual.replace("0.6", "0.4")
+    // And the picture is given the same.
+    let b = pack_params(v, [give("speed", "9"), give("edge", "torn"), give("arms", "x")])
+    assert number(b, 0) == 2.0 && std.bytes.load_u32_le(b, 28) == 2 && std.bytes.load_u32_le(b, 36) == 3
+}
+
+/// Red and green as given, and its setting as blue.
+fn shows(id: str, colour: str) -> Visual needs { std.test.Asserts } {
+    good(id, "struct Params {\n  // @range(0, 1) default(0)\n  a: f32,\n}\nfn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(${colour}, params.a, 1.0); }")
+}
+
+test "a new visual is never drawn with the old one's settings" {
+    provide { Gpu, std.tasks.PoolTasks, std.sys.Host } {
+        if !opened() { std.test.fail_msg("no graphics chip"); return }
+        // Each shows its own setting, and half of its name in another colour: A is red, B is green.
+        let (a, b) = (shows("A", "1.0, 0.0"), shows("B", "0.0, 1.0"))
+        let (pa, pb) = (pack_params(a, []), pack_params(b, [give("a", "1")]))
+        let tag: u64 = 1
+        ready("A", a.wgsl, a)
+        let from_a = true
+        for _ in 0..50 {
+            let (next, now_p, next_p) = if from_a { (b.wgsl.clone(), pa.clone(), pb.clone()) } else { (a.wgsl.clone(), pb.clone(), pa.clone()) }
+            assert Gpu.load(std.bytes.of_str(next)) == 1
+            // It is long ready, and nobody was told so yet.
+            wait_ms(12)
+            for taken in [false, true] {
+                if taken { while Gpu.loaded() == WORKING { wait_ms(1) } }
+                tag += 1
+                let g = Given.new()
+                let sent = false
+                let got: Option<Shown> = .None
+                for _ in 0..4000 {
+                    if !sent && Gpu.draw(32, 32, pack_frame(32, 32, 1.0, 1.0), g.sound, if taken { next_p } else { now_p }, tag) == 1 { sent = true }
+                    if look() is .Some(p) { if p.tag == tag { got = .Some(p.clone()); break } }
+                    wait_ms(1)
+                }
+                let .Some(p) = got else { std.test.fail_msg("no picture"); return }
+                let m: u64 = (16 * 32 + 16) * 4
+                // The flash guard makes so many changes darker, but not another colour. Green has its setting at 1, red at 0. A mix
+                // would be red with blue, or green without.
+                let (r, gr, bl) = (p.rgba[m].to_u64(), p.rgba[m + 1].to_u64(), p.rgba[m + 2].to_u64())
+                assert r + gr > 4 && (r > gr) == (from_a != taken)
+                assert (gr > r) == (bl * 2 > gr + r)
+            }
+            from_a = !from_a
+        }
+        Gpu.close()
+    }
+}

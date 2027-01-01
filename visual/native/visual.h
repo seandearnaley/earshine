@@ -18,6 +18,7 @@ uint64_t es_vis_error(char *text, size_t room);
 // `visual_vs`, `visual_fs`, `guard_cs` and `finish_fs`; given.blood says what they may read.
 uint32_t es_vis_load(const char *wgsl, size_t bytes);
 // 0 while it is made, 1 when it is there, 2 when it was refused. Then the visual before stays, and `error` says why.
+// Until this said 1, pictures are still of the visual before: its settings must not meet the new one.
 uint32_t es_vis_loaded(void);
 
 // `heard`: ES_VIS_ROWS rows of ES_VIS_WIDE. `past`: ES_VIS_PAST rows of ES_VIS_BANDS.

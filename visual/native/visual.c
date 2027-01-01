@@ -724,7 +724,6 @@ static void values(WGPUBuffer b, const uint8_t *from, size_t n, size_t room) {
 uint32_t es_vis_draw(uint32_t w, uint32_t h, const uint8_t *frame, size_t frame_n, const uint8_t *sound, size_t sound_n,
                      const uint8_t *params, size_t params_n, uint64_t tag) {
     if (!is_open || atomic_load(&lost) || !w || !h || w > 8192 || h > 8192) return 0;
-    es_vis_loaded();
     if (!use.visual) return 0;
     wgpuDevicePoll(dev, 0, NULL);
     if (w != deep_w || h != deep_h) resize(w, h);

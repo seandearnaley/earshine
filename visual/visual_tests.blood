@@ -36,7 +36,7 @@ test "a visual says what it is" {
     assert p[1].label == "Ember" && p[1].default == "#ff8000"
     assert p[2].options.len() == 2 && p[2].default == "hard"
     assert p[3].default == "true"
-    let b = pack_params(v)
+    let b = pack_params(v, [])
     assert b.len() == 48
     assert number(b, 0) == 0.6
     assert number(b, 16) == 1.0 && (number(b, 20) - 0.50196).abs() < 0.0001

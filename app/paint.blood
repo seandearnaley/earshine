@@ -22,6 +22,7 @@ pub struct Paint {
     priv runs: str = ""               // the one whose time goes on
     priv coming: Option<visual.Visual> = .None
     priv params: Vec<u8> = []         // the settings of the one that is drawn
+    priv tuned: Option<u64> = .None   // and when they were packed, as `Tune.changes` counts
     priv ready: bool = false
     // The sound.
     priv ears: ears.Ears
@@ -157,9 +158,9 @@ fn Paint.prepare(mut p: Paint, mut a: App) needs { std.sys.Fs, visual.Gpu } {
         if how == visual.WORKING { return }
         let news = Chip.Ready { name: v.name.clone() }
         if how == visual.DONE {
-            p.params = visual.pack_params(v)
             p.ready = true
             p.begins(v.id)
+            p.tuned = .None
             p.budget = visual.Budget.new()
             p.notes.what = ""
             p.pace()
@@ -169,7 +170,8 @@ fn Paint.prepare(mut p: Paint, mut a: App) needs { std.sys.Fs, visual.Gpu } {
             news = .Refused { why: v.complaint(std.text.from_utf8_lossy(said[0..n])) }
         }
         let current = if a.eyes.shown() is .Some(s) { v.id == s.id && (how == visual.DONE || p.asked.1 == s.stamp) } else { false }
-        p.coming = .None
+        let it = std.mem.replace(mut p.coming, .None)
+        if how == visual.DONE { a.eyes.runs = move it }
         // Meanwhile another one may be wanted.
         if current { on(mut a, .Chip { news }) }
     }
@@ -283,6 +285,10 @@ fn Paint.draw(mut p: Paint, a: App, r: ui.app.Runner<Win, Msg>, to: Win, now: u6
     let dense = it.scale * pw.to_f32() / sw.to_f32()
     p.notes.w = pw
     p.notes.h = ph
+    if p.tuned != .Some(a.tune.changes) {
+        if a.eyes.runs is .Some(v) { p.params = visual.pack_params(v, a.tune.of(v.id)) }
+        p.tuned = .Some(a.tune.changes)
+    }
     p.given.next(p.heard, p.time, a.eyes.calm())
     visual.Gpu.sound(p.given.heard, p.given.past)
     if visual.Gpu.draw(pw, ph, visual.pack_frame(pw, ph, p.time, dense), p.given.sound, p.params, p.count + 1) != 1 { return }

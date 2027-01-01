@@ -22,6 +22,8 @@ pub struct Session {
     pub own_at: Option<(f64, f64)> = .None
     /// Whether visuals are calm. None: as the system wants it.
     pub calm: Option<bool> = .None
+    /// What was set differently from the visuals' defaults.
+    pub settings: Vec<Kept> = []
     /// Why the last session did not come back, or empty.
     pub note: str = ""
     /// The file on disk must stay as it is.
@@ -59,8 +61,12 @@ struct Stored {
     @std.Json(omit_empty: true) own_x: Option<f64>
     @std.Json(omit_empty: true) own_y: Option<f64>
     @std.Json(omit_empty: true) calm: Option<bool>
+    @std.Json(omit_empty: true) settings: Vec<Setting> = []
     tracks: Vec<Row> = []
 }
+
+@derive(std.Json)
+struct Setting { visual: str, name: str, value: str }
 
 @derive(std.Json)
 struct Row {
@@ -123,6 +129,7 @@ fn read_in(folder: str, ours: bool) -> Session needs { std.sys.Fs } {
     }
     // A second screen may lie left of the first one, or above it.
     if s.own_x is .Some(x) { if s.own_y is .Some(y) { if x == between(x, -100000.0, 100000.0, 1.0e9) && y == between(y, -100000.0, 100000.0, 1.0e9) { out.own_at = .Some((x, y)) } } }
+    for k in s.settings { out.settings.push(Kept { visual: k.visual.clone(), name: k.name.clone(), value: k.value.clone() }) }
     for r in s.tracks {
         out.tracks.push(core.Track {
             id: out.tracks.len() + 1, path: r.path.clone()
@@ -153,6 +160,7 @@ pub fn Session.save(s: Session, folder: str) needs { std.sys.Fs } fails { std.sy
         format: FORMAT, playing: s.playing, at: s.at, volume: s.volume, shuffle: s.shuffle
         repeat: match s.repeat { .Off => "Off", .All => "All", .One => "One" }
         width: s.width, height: s.height, tracks: rows
+        settings: [Setting { visual: k.visual.clone(), name: k.name.clone(), value: k.value.clone() } for k in s.settings]
         visuals: s.visuals, visual: s.visual.clone(), own: s.own, own_w: s.own_w, own_h: s.own_h, calm: s.calm
         own_x: match s.own_at { .Some(p) => .Some(p.0), .None => .None }, own_y: match s.own_at { .Some(p) => .Some(p.1), .None => .None }
     })

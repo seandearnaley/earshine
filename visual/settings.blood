@@ -1,0 +1,62 @@
+/// A visual's settings as numbers and as text. The controls on screen and the picture both ask here, so they cannot disagree.
+namespace visual
+
+pub fn Visual.settings(v: Visual) -> [shader.Param] from { v } { v.made.schema().params() }
+
+/// What each setting is at: what `given` says last about it, or its default when that does not fit.
+pub fn Visual.values(v: Visual, given: [shader.Setting]) -> Vec<Vec<f64>> {
+    let usual = shader.default_values(v.made.schema())
+    let out: Vec<Vec<f64>> = []
+    let all = v.settings()
+    for i in 0..all.len() {
+        let is: Option<Vec<f64>> = .None
+        for g in given { if g.name == all[i].name { is = value(all[i], g.value) } }
+        out.push(is ?? numbers(all[i], usual[i]))
+    }
+    out
+}
+
+/// One number for each part, within the setting's range. A colour's go from 0 to 1, a choice is its place, on is 1.
+pub fn value(p: shader.Param, text: str) -> Option<Vec<f64>> {
+    let xs = numbers(p, shader.value_of(p, text) catch { _ => return .None })
+    for i in 0..xs.len() {
+        if xs[i] - xs[i] != 0.0 { return .None }
+        match p.control {
+            .Knob | .Int | .Angle | .Seed | .Point | .Vec => xs[i] = std.f64.max(p.min, std.f64.min(xs[i], p.max))
+            .Toggle => xs[i] = if xs[i] != 0.0 { 1.0 } else { 0.0 }
+            _ => {}
+        }
+    }
+    .Some(xs)
+}
+
+fn numbers(p: shader.Param, v: shader.V) -> Vec<f64> { [fine(v.as_f64(i.to_u8())) for i in 0..v.n.to_u64()] }
+
+/// Without the crumbs that the chip's shorter numbers leave.
+fn fine(x: f64) -> f64 { if x.abs() > 1.0e6 { x } else { std.f64.round(x * 1.0e6) / 1.0e6 } }
+
+/// As it is kept, and as `value` reads it.
+pub fn value_text(p: shader.Param, xs: [f64]) -> str {
+    match p.control {
+        .Color => {
+            let bits: u32 = 0
+            for i in 0u64..4 { bits = bits << 8 | (if i < xs.len() { std.f64.round(xs[i] * 255.0).to_u32() } else { 255 }) }
+            shader.hex_of(bits)
+        }
+        .Choice => { let i = xs[0].to_u64(); if i < p.options.len() { p.options[i].clone() } else { "" } }
+        .Toggle => if xs[0] != 0.0 { "true" } else { "false" }
+        _ => std.text.join([plain(x) for x in xs], ", ")
+    }
+}
+
+fn plain(x: f64) -> str { if x == std.f64.round(x) && x.abs() < 1.0e15 { "${x.to_i64()}" } else { "${x}" } }
+
+/// The settings as `Gpu.draw` takes them. What is not in `given`, or does not fit, is at its default.
+pub fn pack_params(v: Visual, given: [shader.Setting]) -> Vec<u8> {
+    let out = shader.default_values(v.made.schema())
+    let (all, at) = (v.settings(), v.values(given))
+    for i in 0..all.len() {
+        if given.any(|g| g.name == all[i].name) { out[i] = shader.value_of(all[i], value_text(all[i], at[i])) catch { _ => continue } }
+    }
+    shader.pack_params(v.made.schema(), out)
+}

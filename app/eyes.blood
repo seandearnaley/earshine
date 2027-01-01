@@ -40,6 +40,8 @@ pub struct Eyes {
     pub id: str = ""
     /// What it is called.
     pub name: str = ""
+    /// The visual that is drawn now. While another one is made ready, this goes on.
+    pub runs: Option<visual.Visual> = .None
     /// What the person chose. Without that the system says it, see `calm`.
     pub calmed: Option<bool> = .None
     /// Why there is no picture, or empty. It is cleared by asking for one.
