@@ -316,7 +316,6 @@ fn App.fit(mut a: App) {
     let _ = a.list.on(.Fit { height: h.to_f64() }, a.player.list.ids())
 }
 
-/// Music is being found, and it is worth telling.
 /// What goes on, at the foot of the list, and what its key Stop is called and does.
 fn App.low_strip(a: App) -> Option<(str, str, Button)> {
     if a.seeks() { return .Some(("Looking for music, ${tracks(a.lookups.fold(0u64, |n, l| n + l.added))} so far", "Stop looking", .Enough)) }
@@ -326,6 +325,7 @@ fn App.low_strip(a: App) -> Option<(str, str, Button)> {
     .Some(("Saving ${name}, ${(s.done * 100.0).to_u64()}%", "Stop saving", .StopSaving))
 }
 
+/// Music is being found, and it is worth telling.
 pub fn App.seeks(a: App) -> bool { a.lookups.len() > 0 && a.finding >= FINDING_TICKS }
 
 /// Leaves it at what was found so far.
