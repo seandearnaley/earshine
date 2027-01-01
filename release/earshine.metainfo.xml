@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What software centres show. release/linux.sh fills in the two words between @ signs. -->
+<component type="desktop-application">
+  <id>@ID@</id>
+  <name>Earshine</name>
+  <summary>Plays your music, with visuals</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="@ID@">
+    <name>The Earshine authors</name>
+  </developer>
+  <description>
+    <p>Earshine plays the music files on your computer, without gaps between the tracks of an album. It draws to the music while it plays, and people can add visuals of their own.</p>
+    <p>A small editor cuts songs, fades them and evens out how loud they are. It saves a copy or replaces the song, and keeps your songs' names and covers.</p>
+    <ul>
+      <li>MP3, M4A, FLAC and WAV</li>
+      <li>Nothing to sign in to, and nothing is sent anywhere</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">earshine.desktop</launchable>
+  <provides>
+    <binary>earshine</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

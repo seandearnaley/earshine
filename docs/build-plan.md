@@ -7,7 +7,8 @@ It rests on the [first-sound test](../spikes/first-sound/README.md), which playe
 
 Everything here is a proposal except where it quotes a Decided item. [Stage 1](plans/stage-1-sound.md),
 [stage 2](plans/stage-2-player.md), [stage 3](plans/stage-3-visualizer.md), [stage 4](plans/stage-4-visuals-from-anyone.md) and
-[stage 5](plans/stage-5-editor.md) are built. [Stage 6](plans/stage-6-release.md) is planned. Each stage got its own
+[stage 5](plans/stage-5-editor.md) are built. Of [stage 6](plans/stage-6-release.md) the packages are
+built and nothing is signed or published. Each stage got its own
 detailed plan when the one before it was finished, because Blood releases every day or two and the details would be
 out of date.
 

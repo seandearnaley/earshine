@@ -21,4 +21,10 @@ case "$list" in
 *"not found"*)
     sorry "Earshine needs parts of the system that are not installed: $(echo "$list" | sed -n 's/^[[:space:]]*\([^ ]*\) => not found.*/\1/p' | tr '\n' ' ')" ;;
 esac
-exec "$program" "$@"
+"$program" "$@"
+status=$?
+# The only reason for 2 is that no window opened (see app/main.blood).
+if [ $status = 2 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    sorry "Earshine could not open its window. It needs Vulkan, which comes with the graphics driver or with the package mesa-vulkan-drivers."
+fi
+exit $status

@@ -30,6 +30,7 @@ ASKS_FIRST = ("libavcodec", "libavformat", "libavutil", "libswresample", "vcrunt
 
 HOMES = re.compile(rb"(?:/Users/|/home/|[A-Za-z]:[\\/]Users[\\/])(?!runner\b)[A-Za-z0-9_.-]+", re.I)
 MAIL = re.compile(rb"[A-Za-z0-9_.+-]{2,}@[A-Za-z0-9-]{2,}\.(?:com|org|net|dev|io|de|edu|gov|zone|dk|me)\b")
+PUBLIC = (b"ffmpeg-devel@ffmpeg.org",)  # where FFmpeg wants to hear of trouble
 TEXTS = (".txt", ".md", ".html")  # licences name their authors
 
 wrong = []
@@ -48,7 +49,7 @@ def private(name, data, is_text):
     for what, found in (("a home folder", HOMES), ("an email address", MAIL)):
         if is_text and found is MAIL:
             continue
-        for hit in sorted(set(found.findall(data)) | set(found.findall(wide)))[:3]:
+        for hit in sorted((set(found.findall(data)) | set(found.findall(wide))) - set(PUBLIC))[:3]:
             bad(name, f"contains {what}: {hit.decode('utf-8', 'replace')}")
     for what, word in (("the builder's name", getpass.getuser()), ("this computer's name", platform.node().split(".")[0])):
         if len(word) > 3 and word.lower() not in ("root", "runner", "build") and not (is_text and what == "the builder's name"):

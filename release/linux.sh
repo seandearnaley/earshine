@@ -8,12 +8,18 @@ version="$(sed -n 's/^ *version: "\(.*\)"$/\1/p' app/package.blood)"
 [ -d "$out/ffmpeg" ] || sh release/ffmpeg.sh
 [ -f visual/wgpu/libwgpu_native.so ] || sh tools/build_wgpu.sh
 
+# Blood takes headers only from its packages and the system's folders. This is the room's own system.
+mkdir -p /usr/local/include/webgpu
+cp -R "$out/ffmpeg/usr/include/." /usr/local/include/
+cp visual/native/webgpu/*.h /usr/local/include/webgpu/
 # Blood links what it is told to; the folders and the path to our own libraries come from here.
 tools="$(mktemp -d /usr/local/bin/es.XXXX)"
 trap 'rm -rf "$tools"' EXIT
 cat >"$tools/clang" <<END
 #!/bin/sh
-exec /usr/bin/clang -DUI_LINUX_HAS_WGPU=1 -ffile-prefix-map=$root=earshine -I$out/ffmpeg/usr/include $(pkg-config --cflags libpipewire-0.3 dbus-1 freetype2 harfbuzz fontconfig) \\
+# Blood also has programs look in /usr/local/lib, where anything may lie.
+for a; do shift; case "\$a" in -Wl,-rpath,/usr/local/lib | -Wl,-rpath=/usr/local/lib) ;; *) set -- "\$@" "\$a" ;; esac; done
+exec /usr/bin/clang -DUI_LINUX_HAS_WGPU=1 -ffile-prefix-map=$root=earshine $(pkg-config --cflags libpipewire-0.3 dbus-1 freetype2 harfbuzz fontconfig) \\
     -L$out/ffmpeg/usr/lib -L$root/visual/wgpu -Wl,-rpath-link,$out/ffmpeg/usr/lib -Wl,--disable-new-dtags -Wl,-rpath,'\$ORIGIN' "\$@"
 END
 chmod +x "$tools/clang"
@@ -35,6 +41,9 @@ cp LICENSE NOTICES.txt "$dir/share/doc/earshine/"
 cp "$out/ffmpeg/BUILT.txt" "$dir/share/doc/earshine/FFmpeg.txt"
 cp release/earshine.desktop "$dir/share/applications/"
 desktop-file-validate "$dir/share/applications/earshine.desktop"
+id="${ES_ID:-test.earshine}" # the owner gives the real one for a release, the same as for the Mac
+mkdir -p "$dir/share/metainfo"
+sed "s/@ID@/$id/g; s/@VERSION@/$version/; s/@DATE@/$(date -u +%F)/" release/earshine.metainfo.xml >"$dir/share/metainfo/$id.metainfo.xml"
 for size in 16 32 48 64 128 256 512; do
     [ -f "art/icons/$size.png" ] || continue
     mkdir -p "$dir/share/icons/hicolor/${size}x$size/apps" && cp "art/icons/$size.png" "$dir/share/icons/hicolor/${size}x$size/apps/earshine.png"

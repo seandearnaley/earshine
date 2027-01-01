@@ -8,5 +8,5 @@ Icon=earshine
 StartupWMClass=earshine
 Terminal=false
 Categories=AudioVideo;Audio;Player;
-MimeType=audio/mpeg;audio/mp4;audio/x-m4a;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/vnd.wave;audio/aac;audio/x-m4b;audio/mpegurl;audio/x-mpegurl;inode/directory;
+MimeType=audio/mpeg;audio/mp4;audio/x-m4a;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/vnd.wave;audio/aac;audio/x-m4b;audio/mpegurl;audio/x-mpegurl;
 Keywords=music;player;visualizer;

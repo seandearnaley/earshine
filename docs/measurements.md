@@ -264,7 +264,8 @@ The M1 Pro Mac, the Ubuntu computer and the Windows PC (i7, NVIDIA). A song of 4
 | Scrolling in the editor, 99 of 100 pictures within | 10.3 ms, with Beam 11.8 | 8.8 ms, with Beam 12.3 | 33.2 ms, with Beam 33.7: the remote session's own pace | 16.7 ms |
 | Size of the program | 9.4 MB | 5.1 MB | 5.4 MB | |
 
-- **Windows is 2 MB over its limit** with the editor open. The same PC, one version after the other, three times each, playing without the editor: 97 MB with stage 4, 98 MB now. The editor adds 1 MB when
+- **Cured in stage 6: 65 MB on Windows,** with and without the editor. Letters smoothed in colour kept two pictures of 16 MB each, and only the list used them. They are smoothed in grey now, as on the other systems.
+- **Windows was 2 MB over its limit** with the editor open. The same PC, one version after the other, three times each, playing without the editor: 97 MB with stage 4, 98 MB now. The editor adds 1 MB when
   it opens and up to 4 MB in use. So most of it was there before.
 - **Do cuts click?** Tried again with Earshine's own reader: 2,400 places in 12 real songs. A place counts when it sticks out from the music around it: 35 with our cut, 31 with no cut at all. The limit was 41.
 - **Replacing the song that is playing** works on all three without a gap, tried again after the review's fixes. No part is left behind, and the old file lies in the wastebasket.
@@ -276,3 +277,19 @@ The M1 Pro Mac, the Ubuntu computer and the Windows PC (i7, NVIDIA). A song of 4
 Closing a visual while the computer was very busy could end the program: a thread of NVIDIA's driver (582.78) began to run after everything it needed was gone. Ten busy loops on the 8 cores show it each time.
 Earshine now keeps the way to the driver (the Vulkan instance) open until it ends, and only gives back the graphics card itself. Under the same load all 12 runs that closed it ended
 in the crash (2 with the old version, 10 with a first try at a cure), and none of the 13 with the version that keeps it. The memory of a visual is still given back when it is closed.
+
+## Stage 6: the packages (2027-01-01, version 0.1.0, unsigned)
+
+| | Mac | Windows | Linux |
+|---|---|---|---|
+| To download | 4.6 MB disk image | 5.9 MB installer, 4.8 MB ZIP | 6.5 MB AppImage, 6.1 MB `.tar.gz` |
+| On the disk | 9.7 MB | 11.5 MB | 14.0 MB |
+
+The limit was 25 MB.
+
+- **Linux on fresh systems** (Ubuntu 24.04, Debian 13, Fedora 45, in containers): the archive starts, and says in a sentence when PipeWire, other libraries or Vulkan are missing. The AppImage could not be tried there, because the Mac's emulation does not run that kind of file.
+- **Linux on a real computer** (Ubuntu 26.04, hidden desktop, volume 0): the archive and the AppImage both play all four kinds. Beam in the glass drew 462 pictures in 7 s with 61 MB, Corona in its own window 467 with 76 MB. No gaps.
+- **Our small FFmpeg against Ubuntu's:** the same number of samples, loudness and peak for all 41 test files.
+- **Old and new on one folder** (stage 5 and 0.1.0, in turns, on Linux): every track stays.
+- **Windows:** the installer was tried on a computer in use, not on a clean one. It leaves the lists in place and nothing of its own in the registry.
+- **Mac:** tried from the read-only disk image on the computer that built it, not on a clean one.
