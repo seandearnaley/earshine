@@ -109,6 +109,11 @@ fn thrown(path: str) -> Option<str> needs { Files } {
     if n < 0 { .None } else { .Some(std.text.from_utf8_lossy(place[0..n.to_u64()])) }
 }
 
+/// The wastebasket, for whoever needs another one in a test.
+pub shareable service Waste { fn throw_away(path: str) -> bool; }
+
+pub layer SystemWaste: Waste needs { Files } { fn throw_away(path: str) -> bool { throw_away(path) } }
+
 /// What the system knows of a window.
 @derive(Copy, Eq, Show)
 pub struct Window {

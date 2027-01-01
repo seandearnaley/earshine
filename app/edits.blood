@@ -41,6 +41,9 @@ pub enum Fit {
     Aside { why: str }
 }
 
+/// What people know the wastebasket as.
+pub const BIN_NAME: str = if std.os.target() == .Windows { "Recycle Bin" } else { "Trash" }
+
 priv const EDITS_FORMAT: u32 = 1
 priv const EDITS_FILE: str = "edits.json"
 priv const EDITS_BROKEN: str = "edits.broken.json"
@@ -210,6 +213,38 @@ pub fn Edits.note_draft(mut e: Edits, path: str, whole: bool) {
 }
 
 pub fn Edits.end_draft(mut e: Edits, path: str) { e.drafts.retain(|d| d.path != path) }
+
+/// The song at `path` is replaced by the finished part beside it, which nobody reads or writes now, and the old file goes to the
+/// wastebasket. Wherever this is ended, `tidy` leaves one whole file in its place. Gives why it did not work, or "".
+/// Nobody else may write the file with the edits meanwhile.
+pub fn Edits.swap(mut e: Edits, folder: str, path: str) -> str needs { desk.Waste, std.sys.Fs, std.tasks.Tasks } {
+    let part = sound.part_of(path)
+    let noted = !e.locked && folder != ""
+    e.note_draft(path, true)
+    e.save(folder) catch { _ => { noted = false } }
+    // It may say no and do it a little later.
+    if !noted || !desk.Waste.throw_away(path) && (std.sys.Fs.exists(path) ?? true) {
+        std.sys.Fs.remove(part) ?? ()
+        e.end_draft(path)
+        e.save(folder) ?? ()
+        return if noted { "The old file cannot be put in the ${BIN_NAME}, so nothing was replaced. Save a copy instead." }
+            else { "Earshine cannot write its notes at the moment, so nothing was replaced. Save a copy instead." }
+    }
+    // On Windows a virus scanner may have a look at a new file just now.
+    let named = false
+    for i in 0..20 {
+        named = true
+        std.sys.Fs.rename(part, path) catch { _ => { named = false } }
+        if named { break }
+        std.tasks.sleep(std.time.millis(100)) ?? ()
+    }
+    // Then the note stays, and the next start tries again.
+    if !named { return "The new file could not get its name yet. It is beside the old place, and the old file is in the ${BIN_NAME}." }
+    e.forget(path)
+    e.end_draft(path)
+    e.save(folder) ?? ()
+    ""
+}
 
 /// After a start: what an Earshine that was ended in the middle left behind. A whole file whose place is free gets its name, for
 /// it may be the only copy there. Any other is removed. What is on a drive that is not there stays noted.

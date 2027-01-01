@@ -182,3 +182,110 @@ test "what an ended Earshine left is put in order" {
         assert exists("/m/e.wav.earshine-part") && exists("/m/f.wav") && !exists("/m/g.wav")
     }
 }
+
+/// The disk of a program that is ended after so many changes: what it still tries then does not happen. "/left" counts them.
+priv layer Ending: std.sys.Fs needs { std.sys.Fs } {
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        one_less()?
+        std.sys.Fs.rename_os(from, to)?
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        one_less()?
+        std.sys.Fs.rename(from, to)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        one_less()?
+        std.sys.Fs.remove(path)?
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        one_less()?
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    ..
+}
+
+fn one_less() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n = std.sys.Fs.read("/left")?.len()
+    if n == 0 { fail std.sys.io_of(std.os.EIO, "") }
+    std.sys.Fs.write("/left", [0u8 for _ in 1..n])?
+}
+
+/// A wastebasket that is a folder. Without that folder there is none.
+priv layer Bin: desk.Waste needs { std.sys.Fs } {
+    fn throw_away(path: str) -> bool {
+        std.sys.Fs.rename(path, "/bin/old") catch { _ => return false }
+        true
+    }
+}
+
+/// A song, its finished edit beside it, and a kept edit of it.
+fn about_to_swap(bin: bool) -> Edits needs { std.sys.Fs } {
+    for f in ["/m", "/s"] { std.sys.Fs.make_dir_all(f) ?? () }
+    if bin { std.sys.Fs.make_dir_all("/bin") ?? () }
+    write_text("/m/a.wav", "old")
+    write_text("/m/a.wav.earshine-part", "new")
+    let e = Edits {}
+    let edit = core.Edit.of("/m/a.wav", 1000, 10000)
+    let _ = edit.delete(0, 10)
+    let _ = e.put("/m/a.wav", edit, false, [("/m/a.wav", stamp_of("/m/a.wav"))])
+    e.note_draft("/m/a.wav", false)
+    e.save("/s") ?? ()
+    e
+}
+
+test "a replaced file is the edit, and the old one is in the wastebasket" {
+    provide { std.sys.MemFs } {
+        let e = about_to_swap(true)
+        let why = provide { Bin, std.tasks.PoolTasks } { e.swap("/s", "/m/a.wav") }
+        std.test.assert_eq("why", why, "")
+        assert text_of("/m/a.wav") == "new" && text_of("/bin/old") == "old" && !exists("/m/a.wav.earshine-part")
+        // The song is the edit now, so there is none any more, also after a restart.
+        assert !e.has("/m/a.wav") && e.drafts.is_empty() && Edits.load("/s", true) == e
+    }
+}
+
+test "without a wastebasket nothing is replaced" {
+    provide { std.sys.MemFs } {
+        let e = about_to_swap(false)
+        let why = provide { Bin, std.tasks.PoolTasks } { e.swap("/s", "/m/a.wav") }
+        assert why.contains("so nothing was replaced. Save a copy instead.")
+        assert text_of("/m/a.wav") == "old" && !exists("/m/a.wav.earshine-part") && e.has("/m/a.wav") && e.drafts.is_empty()
+        assert Edits.load("/s", true) == e
+    }
+}
+
+test "what cannot be noted first is not replaced" {
+    for folder in ["", "/s"] {
+        provide { std.sys.MemFs } {
+            let e = about_to_swap(true)
+            e.locked = folder != ""
+            let why = provide { Bin, std.tasks.PoolTasks } { e.swap(folder, "/m/a.wav") }
+            assert why.contains("nothing was replaced")
+            assert text_of("/m/a.wav") == "old" && !exists("/m/a.wav.earshine-part") && !exists("/bin/old")
+        }
+    }
+}
+
+test "ended at every step, one whole file is left" {
+    let done = false
+    let old: u64 = 0
+    let new: u64 = 0
+    for steps in 0..30 {
+        provide { std.sys.MemFs } {
+            let e = about_to_swap(true)
+            std.sys.Fs.write("/left", [0u8 for _ in 0..steps]) ?? ()
+            let why = provide { Ending, Bin, std.tasks.PoolTasks } { e.swap("/s", "/m/a.wav") }
+            done = (std.sys.Fs.read("/left") ?? []).len() > 0
+            // Started again.
+            let again = Edits.load("/s", true)
+            again.tidy()
+            let now = text_of("/m/a.wav")
+            std.test.assert_eq("${steps} steps: ${now} ${why}", (now == "old" || now == "new", exists("/m/a.wav.earshine-part"), again.drafts.is_empty()), (true, false, true))
+            // The old one is there or in the wastebasket, and then the new one has its place.
+            std.test.assert_eq("${steps} steps", exists("/bin/old"), now == "new")
+            if now == "old" { old += 1 } else { new += 1 }
+        }
+        if done { break }
+    }
+    assert done && old >= 3 && new >= 3
+}
