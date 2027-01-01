@@ -332,7 +332,9 @@ test "only time in which the window runs makes a picture late" {
 
 test "a chip that is reset in the middle of a picture ends nothing" {
     provide { Gpu, std.sys.Host, std.tasks.PoolTasks } {
-        for at in 0..4 {
+        // Again and again: what goes wrong here does so now and then.
+        for turn in 0u64..12 {
+            let at = turn % 4
             if !opened_with(PLAIN) { return () }
             assert made(paint("return vec4f(1.0);")) == 1 && shot(16, 16, NONE, 1).tag == 1
             // While nothing is on its way, while something is, with new sizes, and while another visual is made ready.

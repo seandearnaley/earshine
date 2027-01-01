@@ -374,7 +374,7 @@ static int open_device(void) {
 #endif
     WGPUInstanceDescriptor id = WGPU_INSTANCE_DESCRIPTOR_INIT;
     id.nextInChain = &ex.chain;
-    inst = wgpuCreateInstance(&id);
+    if (!inst) inst = wgpuCreateInstance(&id);
     if (!inst) return 0;
     WGPURequestAdapterOptions ao = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
     ao.powerPreference = WGPUPowerPreference_HighPerformance;
@@ -941,10 +941,10 @@ static RUNS close_run(void *x) {
         wgpuQueueRelease(queue);
         wgpuDeviceRelease(dev);
     }
-    if (back) {
-        if (adapter) wgpuAdapterRelease(adapter);
-        if (inst) wgpuInstanceRelease(inst);
-    }
+    // The way to the driver stays open, and the next one takes it. When it is closed while the computer is busy, NVIDIA's driver on
+    // Windows still begins a thread of its own, finds nothing there any more, and ends the program.
+    // One that led to no graphics card, or to one that never answers, is left where it is: the next one looks afresh.
+    if (back && adapter) wgpuAdapterRelease(adapter); else inst = NULL;
     for (int i = 0; i < 3; i++) shots[i] = NULL;
     for (int i = 0; i < 2; i++) { deep[i] = NULL; deep_view[i] = NULL; look_group[i] = guard_group[i] = finish_group[i] = NULL; }
     use = made = finish_pipe = NULL;
@@ -958,7 +958,6 @@ static RUNS close_run(void *x) {
     queue = NULL;
     dev = NULL;
     adapter = NULL;
-    inst = NULL;
     sent_out = 0;
     deep_w = deep_h = 0;
     deep_at = 0;
