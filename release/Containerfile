@@ -1,0 +1,6 @@
+# The oldest system the Linux package has to run on, with what building it needs. Rust and Blood are given from outside.
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+    binutils ca-certificates clang curl desktop-file-utils file git lld libclang-18-dev make nasm pkg-config python3 squashfs-tools xz-utils zstd \
+    libdbus-1-dev libfontconfig-dev libfreetype-dev libharfbuzz-dev libpipewire-0.3-dev libwayland-dev libxcb-randr0-dev libxcb1-dev libxkbcommon-dev \
+    && rm -rf /var/lib/apt/lists/*

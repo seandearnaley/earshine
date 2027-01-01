@@ -116,7 +116,7 @@ fn run(o: Options) -> u8
     if o.volume is .Some(v) { a.volume = v }
     a.output = found > 0
     if o.files.is_empty() { a.resume() } else { on(mut a, .Opened { paths: whole_paths(o.files), begun }) }
-    let ours = near_program(["visuals", "../Resources/visuals", "../visuals"], "") ?? ""
+    let ours = near_program(["visuals", "../Resources/visuals", "../../share/earshine/visuals", "../visuals"], "") ?? ""
     let theirs = if o.visuals != "" { whole_paths([o.visuals.clone()])[0].clone() } else if folder == "" { "" } else { std.path.join_in(std.path.host_flavor(), folder, "visuals") }
     visual.make_folder(theirs)
     let places = visual.find(ours, theirs)
@@ -516,7 +516,7 @@ fn show_cover(mut r: ui.app.Runner<Win, Msg>, mut a: App) needs { ui.WindowHost 
 fn fonts() -> Vec<(u8, str, u8)> needs { std.sys.Fs, std.sys.Process } {
     let out: Vec<(u8, str, u8)> = []
     for (face, file, weight) in look.FONTS {
-        if near_program(["fonts", "../Resources/fonts", "../look/fonts"], file) is .Some(path) { out.push((face, path, weight)) }
+        if near_program(["fonts", "../Resources/fonts", "../../share/earshine/fonts", "../look/fonts"], file) is .Some(path) { out.push((face, path, weight)) }
     }
     out
 }
