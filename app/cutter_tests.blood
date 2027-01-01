@@ -1,0 +1,161 @@
+/// The editor's rules, without a window.
+namespace earshine
+
+/// Ten seconds at 1,000 Hz in 500 points: 20 frames to a point.
+fn cutting() -> Cutter {
+    let c = Cutter.new(core.Edit.of("/m/song.wav", 1000, 10000))
+    c.fit(500.0)
+    c
+}
+
+/// Presses, moves and lets go.
+fn sweep(mut c: Cutter, from: f64, to: f64, shift: bool, at: u64) -> Option<u64> {
+    c.press(from, shift, at)
+    c.turn((from + to) / 2.0)
+    c.turn(to)
+    c.release()
+}
+
+test "zooming keeps what is under the pointer" {
+    let c = cutting()
+    for (x, by) in [(250.0f64, 2.0f64), (100.0, 1.7), (430.0, 3.0), (250.0, 0.8), (250.0, 5.0)] {
+        let before = c.view.from + x * c.view.per
+        c.zoom(by, x, 0)
+        let after = c.view.from + x * c.view.per
+        std.test.assert_eq("at ${x} by ${by}", std.f64.abs(before - after) < 0.001, true)
+    }
+}
+
+test "it stops at the whole song and at single frames" {
+    let c = cutting()
+    c.zoom(0.01, 100.0, 0)
+    assert c.view == View { from: 0.0, per: 20.0 }
+    for _ in 0..40 { c.zoom(2.0, 500.0, 0) }
+    assert c.view.per == 0.125 && c.view.from == 10000.0 - 62.5
+    for _ in 0..40 { c.zoom(0.5, 0.0, 0) }
+    assert c.view == View { from: 0.0, per: 20.0 }
+    c.zoom(2.0, 0.0, 0)
+    c.scroll(100000.0, 0)
+    assert c.view.from == 5000.0
+    c.scroll(-100000.0, 0)
+    assert c.view.from == 0.0
+    // A song of three frames does not fill the panel.
+    let tiny = Cutter.new(core.Edit.of("/m/t.wav", 1000, 3))
+    tiny.fit(500.0)
+    assert tiny.view == View { from: 0.0, per: 0.125 }
+    tiny.zoom(4.0, 300.0, 0)
+    assert tiny.view == View { from: 0.0, per: 0.125 }
+}
+
+test "another width keeps the whole song whole" {
+    let c = cutting()
+    c.fit(1000.0)
+    assert c.view == View { from: 0.0, per: 10.0 }
+    c.zoom(4.0, 1000.0, 0)
+    let from = c.view.from
+    c.fit(900.0)
+    assert c.view == View { from, per: 2.5 }
+    c.fit(1200.0)
+    assert c.view == View { from: 7000.0, per: 2.5 }
+}
+
+test "a drag to the left selects too" {
+    let c = cutting()
+    assert sweep(mut c, 100.0, 200.0, false, 0) == .None && c.edit.picked == .Some((2000, 4000))
+    assert sweep(mut c, 400.0, 300.0, false, 0) == .None && c.edit.picked == .Some((6000, 8000))
+    // A click goes there, and takes the selection away.
+    assert sweep(mut c, 50.0, 52.0, false, 0) == .Some(1000) && c.edit.picked == .None
+}
+
+test "the ends of a selection can be moved" {
+    let c = cutting()
+    let _ = sweep(mut c, 100.0, 200.0, false, 0)
+    // By taking hold of one, even over the other.
+    let _ = sweep(mut c, 204.0, 250.0, false, 0)
+    assert c.edit.picked == .Some((2000, 5000))
+    let _ = sweep(mut c, 97.0, 300.0, false, 0)
+    assert c.edit.picked == .Some((5000, 6000))
+    // A press on the end alone changes nothing.
+    assert sweep(mut c, 251.0, 251.0, false, 0) == .None
+    // With Shift it is the nearer one.
+    c.press(260.0, true, 0)
+    assert c.release() == .None && c.edit.picked == .Some((5200, 6000))
+    c.press(400.0, true, 0)
+    assert c.release() == .None && c.edit.picked == .Some((5200, 8000))
+    // Without a selection it goes from the place that is heard.
+    let _ = c.pick_none()
+    c.press(100.0, true, 7000)
+    assert c.release() == .None && c.edit.picked == .Some((2000, 7000))
+}
+
+test "a drag beyond the edge scrolls" {
+    let c = cutting()
+    c.zoom(10.0, 0.0, 0)
+    c.press(400.0, false, 0)
+    assert !c.tick(0.05)
+    c.turn(520.0)
+    assert c.edit.picked == .Some((800, 1000))
+    for _ in 0..20 { assert c.tick(0.05) }
+    assert c.view.from == 400.0 && c.edit.picked == .Some((800, 1400))
+    // To the end, and no farther.
+    c.turn(5000.0)
+    for _ in 0..400 { let _ = c.tick(0.05) }
+    assert c.edit.picked == .Some((800, 10000)) && !c.tick(0.05)
+    c.turn(-5000.0)
+    for _ in 0..400 { let _ = c.tick(0.05) }
+    assert c.edit.picked == .Some((0, 800)) && c.view.from == 0.0
+    c.cancel()
+    assert c.edit.picked == .None && c.release() == .None
+}
+
+test "the view goes along with the music, unless someone looks elsewhere" {
+    let c = cutting()
+    c.zoom(4.0, 0.0, 0)          // 2,500 frames
+    c.follow(2000)
+    assert c.view.from == 0.0
+    c.follow(2510)
+    assert c.view.from == 2510.0 - 125.0
+    c.scroll(-10000.0, 2600)
+    c.follow(2700)
+    assert c.view.from == 0.0    // they look elsewhere
+    c.follow(1000)               // the music comes back into sight
+    c.follow(2600)
+    assert c.view.from == 2475.0
+    c.scroll(10000.0, 2600)
+    c.look(1000)                 // they went there
+    assert c.view.from == 875.0
+    // While something is dragged, and very close up, it stands still.
+    c.press(10.0, false, 1000)
+    c.follow(9000)
+    assert c.view.from == 875.0
+    c.cancel()
+    c.zoom(2.0, 0.0, 1000)
+    c.follow(9000)
+    assert c.view.from == 875.0
+}
+
+test "the keys select from where the music is" {
+    let c = cutting()
+    c.begin_at(3000)
+    assert c.edit.picked == .Some((3000, 10000))
+    c.end_at(5000)
+    assert c.edit.picked == .Some((3000, 5000))
+    c.begin_at(6000)
+    assert c.edit.picked == .Some((6000, 10000))
+    c.end_at(2000)
+    assert c.edit.picked == .Some((0, 2000))
+    c.widen(1.0, 0)
+    assert c.edit.picked == .Some((0, 2020))
+    c.widen(-2.0, 0)
+    assert c.edit.picked == .Some((0, 1980))
+    for _ in 0..200 { c.widen(-1.0, 0) }
+    assert c.edit.picked == .None
+    c.widen(1.0, 9990)
+    assert c.edit.picked == .Some((9990, 10000))
+    // Close up it is a frame at a time.
+    for _ in 0..20 { c.zoom(2.0, 0.0, 0) }
+    c.widen(-1.0, 0)
+    assert c.edit.picked == .Some((9990, 9999))
+    c.pick_all()
+    assert c.edit.picked == .Some((0, 10000)) && c.pick_none() && !c.pick_none()
+}
